@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import ctypes
+import os
+import subprocess
 import sys
 import threading
 import time
@@ -41,11 +43,58 @@ def is_admin() -> bool:
         return False
 
 
+def relaunch_params(argv: list[str]) -> str:
+    """以管理员重启时传给 python.exe 的参数。
+
+    一律用 -m betterpp 启动：用 uv run betterpp 启动时 sys.argv[0] 是一个不带 .exe 的不存在路径，
+    直接拿它当脚本会立刻报错退出。
+    """
+    return subprocess.list2cmdline(["-m", "betterpp", *argv[1:]])
+
+
+class SHELLEXECUTEINFOW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("fMask", wintypes.ULONG),
+        ("hwnd", wintypes.HWND),
+        ("lpVerb", wintypes.LPCWSTR),
+        ("lpFile", wintypes.LPCWSTR),
+        ("lpParameters", wintypes.LPCWSTR),
+        ("lpDirectory", wintypes.LPCWSTR),
+        ("nShow", ctypes.c_int),
+        ("hInstApp", wintypes.HINSTANCE),
+        ("lpIDList", ctypes.c_void_p),
+        ("lpClass", wintypes.LPCWSTR),
+        ("hkeyClass", wintypes.HKEY),
+        ("dwHotKey", wintypes.DWORD),
+        ("hIconOrMonitor", wintypes.HANDLE),
+        ("hProcess", wintypes.HANDLE),
+    ]
+
+
+SEE_MASK_NOCLOSEPROCESS = 0x40
+STILL_ACTIVE = 259
+
+
 def relaunch_as_admin() -> bool:
-    """以管理员身份重新启动自己。成功发起返回 True（调用方应随后退出）。"""
-    params = " ".join(f'"{a}"' for a in sys.argv)
-    rc = shell32.ShellExecuteW(None, "runas", sys.executable, params, None, 1)
-    return rc > 32
+    """以管理员身份重新启动自己。新进程 1.5 秒后还在运行才返回 True（调用方这时再退出）。"""
+    info = SHELLEXECUTEINFOW()
+    info.cbSize = ctypes.sizeof(info)
+    info.fMask = SEE_MASK_NOCLOSEPROCESS
+    info.lpVerb = "runas"
+    info.lpFile = sys.executable
+    info.lpParameters = relaunch_params(sys.argv)
+    info.lpDirectory = os.getcwd()
+    info.nShow = 1
+    if not shell32.ShellExecuteExW(ctypes.byref(info)) or not info.hProcess:
+        return False  # 用户在 UAC 弹窗点了「否」等
+    try:
+        kernel32.WaitForSingleObject(info.hProcess, 1500)
+        code = wintypes.DWORD()
+        kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
+        return code.value == STILL_ACTIVE
+    finally:
+        kernel32.CloseHandle(info.hProcess)
 
 
 # ---------------------------------------------------------------- 窗口
@@ -195,30 +244,43 @@ def _mouse(flags: int) -> INPUT:
 
 
 class SendInputSink:
-    """把自动对话的「按键 / 点击」发给游戏。坐标是游戏画面（客户区）坐标。"""
+    """把自动对话的「按键 / 点击」发给游戏。坐标是游戏画面（客户区）坐标。
 
-    def __init__(self, get_window: Callable[[], GameWindow | None]) -> None:
+    SendInput 发给的是当前前台窗口，所以每次真正按下前都用 can_send 再查一次
+    （游戏还在前台、自动对话还开着）：识别 / OCR 期间玩家切走了窗口，按键也不会落到别的程序里。
+    """
+
+    def __init__(self, get_window: Callable[[], GameWindow | None], can_send: Callable[[], bool]) -> None:
         self._get_window = get_window
+        self._can_send = can_send
 
-    def press_key(self, vk: int) -> None:
+    def press_key(self, vk: int) -> bool:
+        if not self._can_send():
+            return False
         _send(_key(vk, False))
         time.sleep(0.03)
-        _send(_key(vk, True))
+        _send(_key(vk, True))  # 按下了就一定松开，不管中途状态
+        return True
 
-    def click(self, x: int, y: int) -> None:
+    def click(self, x: int, y: int) -> bool:
         win = self._get_window()
-        if win is None:
-            return
+        if win is None or not self._can_send():
+            return False
         old = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(old))
         user32.SetCursorPos(win.left + x, win.top + y)
         time.sleep(0.03)
+        if not self._can_send():
+            user32.SetCursorPos(old.x, old.y)
+            return False
         _send(_mouse(MOUSEEVENTF_LEFTDOWN))
         time.sleep(0.05)
         _send(_mouse(MOUSEEVENTF_LEFTUP))
-        time.sleep(0.03)
-        # 点完把鼠标放回原处，少打扰玩家
+        # 游戏每帧才读一次输入，松开后马上把鼠标挪回去，游戏可能在挪回去的位置读到松开，点击就丢了。
+        # 多等几帧再放回原处。
+        time.sleep(0.15)
         user32.SetCursorPos(old.x, old.y)
+        return True
 
 
 # ---------------------------------------------------------------- 全局热键
@@ -255,26 +317,41 @@ def parse_hotkey(text: str) -> tuple[int, int]:
 class HotkeyThread(threading.Thread):
     """在自己的线程里 RegisterHotKey + 消息循环，按下热键就调 callback。"""
 
-    def __init__(self, hotkey: str, callback: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        hotkey: str,
+        callback: Callable[[], None],
+        on_error: Callable[[str], None] | None = None,
+    ) -> None:
         super().__init__(daemon=True, name="hotkey")
         self.mods, self.vk = parse_hotkey(hotkey)
         self.callback = callback
+        self.on_error = on_error
         self.thread_id = 0
         self.ok = threading.Event()
         self.failed = False
 
     def run(self) -> None:
         self.thread_id = kernel32.GetCurrentThreadId()
-        if not user32.RegisterHotKey(None, 1, self.mods | MOD_NOREPEAT, self.vk):
-            self.failed = True
-            self.ok.set()
-            return
+        # 以管理员重启时，旧进程可能还没放掉这个热键：多试 3 秒
+        deadline = time.monotonic() + 3
+        while not user32.RegisterHotKey(None, 1, self.mods | MOD_NOREPEAT, self.vk):
+            if time.monotonic() >= deadline:
+                self.failed = True
+                self.ok.set()
+                return
+            time.sleep(0.2)
         self.ok.set()
         msg = wintypes.MSG()
         try:
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
                 if msg.message == WM_HOTKEY:
-                    self.callback()
+                    # callback 出错不能让线程退出，否则热键从此失灵
+                    try:
+                        self.callback()
+                    except Exception as e:  # noqa: BLE001
+                        if self.on_error:
+                            self.on_error(f"热键处理出错：{e!r}")
         finally:
             user32.UnregisterHotKey(None, 1)
 

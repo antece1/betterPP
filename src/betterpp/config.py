@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
+import threading
+import time
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
@@ -79,22 +83,91 @@ class AppConfig:
     auto_dialogue: AutoDialogueConfig = field(default_factory=AutoDialogueConfig)
 
     def save(self, path: Path = CONFIG_PATH) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+        """写到临时文件再替换，两个线程同时保存、或保存到一半退出都不会留下半截文件。"""
+        text = json.dumps(asdict(self), ensure_ascii=False, indent=2)
+        with _SAVE_LOCK:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, path)
 
     @classmethod
     def load(cls, path: Path = CONFIG_PATH) -> AppConfig:
-        """读设置；文件不存在或字段缺失时用默认值，多余字段忽略。"""
+        """读设置，见 load_checked。"""
+        return cls.load_checked(path)[0]
+
+    @classmethod
+    def load_checked(cls, path: Path = CONFIG_PATH) -> tuple[AppConfig, bool]:
+        """读设置；文件不存在、字段缺失或类型不对时用默认值，多余字段忽略。
+
+        返回 (设置, 能不能保存)。文件坏了（手改出错、记事本存成带 BOM 等读不了）时，
+        先改名成 config.json.bad-时间 留底再用默认值；连改名都失败（文件被占用等）就返回「不能保存」，
+        调用方这次别保存，免得把用户的文件用默认值覆盖掉。
+        """
         if not path.exists():
-            return cls()
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        dialogue_raw = raw.get("auto_dialogue", {})
-        dialogue = AutoDialogueConfig(**_known(AutoDialogueConfig, dialogue_raw))
+            return cls(), True
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
+            if not isinstance(raw, dict):
+                raise TypeError("最外层不是对象")
+        except (OSError, ValueError, TypeError) as e:
+            backup = path.with_name(f"{path.name}.bad-{time.strftime('%Y%m%d-%H%M%S')}")
+            try:
+                os.replace(path, backup)
+            except OSError:
+                print(f"设置文件读不了（{e}），也没法备份，这次用默认设置且不保存", file=sys.stderr)
+                return cls(), False
+            print(f"设置文件读不了（{e}），已改名为 {backup.name}，改用默认设置", file=sys.stderr)
+            return cls(), True
+        dialogue_raw = raw.get("auto_dialogue")
+        dialogue = AutoDialogueConfig(
+            **_known(AutoDialogueConfig, dialogue_raw if isinstance(dialogue_raw, dict) else {})
+        )
         top = _known(cls, raw)
         top.pop("auto_dialogue", None)
-        return cls(**top, auto_dialogue=dialogue)
+        return cls(**top, auto_dialogue=dialogue), True
+
+
+_SAVE_LOCK = threading.Lock()
+
+# 有固定取值的字段
+_CHOICES = {
+    "advance": {ADVANCE_SPACE, ADVANCE_F, ADVANCE_CLICK},
+    "option_mode": {OPTION_FIRST, OPTION_LAST, OPTION_RANDOM, OPTION_NONE},
+}
+# 数值字段的范围
+_RANGES = {
+    "interval_ms": (50, 5000),
+    "before_advance_delay_ms": (0, 3000),
+    "option_stable_checks": (1, 10),
+    "after_option_delay_ms": (0, 5000),
+    "option_loop_limit": (1, 100),
+    "capture_interval_ms": (10, 1000),
+}
 
 
 def _known(klass: type, raw: dict) -> dict:
-    names = {f.name for f in fields(klass)}
-    return {k: v for k, v in raw.items() if k in names}
+    """只留 klass 认识、类型和默认值一致的字段；数值超范围的夹到范围内。类型不对的丢掉，用默认值。"""
+    defaults = klass()
+    out: dict = {}
+    for f in fields(klass):
+        if f.name not in raw:
+            continue
+        value = raw[f.name]
+        default = getattr(defaults, f.name)
+        if isinstance(default, bool):
+            ok = isinstance(value, bool)
+        elif isinstance(default, int):
+            ok = isinstance(value, int) and not isinstance(value, bool)
+            if ok and f.name in _RANGES:
+                lo, hi = _RANGES[f.name]
+                value = min(max(value, lo), hi)
+        elif isinstance(default, str):
+            ok = isinstance(value, str) and (f.name not in _CHOICES or value in _CHOICES[f.name])
+        elif isinstance(default, list):
+            ok = isinstance(value, list) and all(isinstance(v, str) for v in value)
+        else:
+            ok = False  # 嵌套的 auto_dialogue 由调用方单独处理
+        if ok:
+            out[f.name] = value
+    return out

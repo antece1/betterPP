@@ -6,6 +6,7 @@ import queue
 import sys
 import time
 import tkinter as tk
+from pathlib import Path
 from tkinter import ttk
 
 from betterpp import win32
@@ -33,6 +34,9 @@ class App:
         self.engine = Engine(config, self._log)
         self.root = tk.Tk()
         self.root.title("BetterPP · 星布谷地自动对话")
+        icon = Path(__file__).parent / "assets" / "betterpp.ico"
+        if icon.exists():
+            self.root.iconbitmap(default=str(icon))
         self.root.geometry("460x560")
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         self._build()
@@ -108,23 +112,58 @@ class App:
         cfg.advance = next(k for k, v in ADVANCE_LABELS.items() if v == self.advance_var.get())
         cfg.option_mode = next(k for k, v in OPTION_LABELS.items() if v == self.option_var.get())
         try:
-            cfg.before_advance_delay_ms = max(0, int(self.delay_var.get()))
+            cfg.before_advance_delay_ms = min(3000, max(0, int(self.delay_var.get())))
+            self.delay_var.set(cfg.before_advance_delay_ms)
         except (tk.TclError, ValueError):
             pass
         cfg.ocr_enabled = bool(self.ocr_var.get())
         cfg.click_black_screen = bool(self.black_var.get())
         cfg.priority_keywords = _split(self.priority_var.get())
         cfg.pause_keywords = _split(self.pause_var.get())
-        self.config.save()
-        self._log("设置已保存")
+        if self._save():
+            self._log("设置已保存")
+
+    def _save(self) -> bool:
+        try:
+            self.config.save()
+            return True
+        except OSError as e:
+            self._log(f"保存设置失败：{e}")
+            return False
 
     def _toggle(self) -> None:
+        # 可能在热键线程里调用
         self.engine.toggle()
-        self.config.save()
+        self._save()
 
     def _relaunch_admin(self) -> None:
+        # 新进程起来要注册同一个热键、操作同一个游戏：先把这边的热键放掉、截图循环暂停
+        self.engine.paused.set()
+        self._stop_hotkey()
         if win32.relaunch_as_admin():
             self._close()
+            return
+        self.engine.paused.clear()
+        self._start_hotkey()
+        self._log("以管理员重启没有成功（UAC 被取消，或新进程启动后立即退出）")
+
+    def _start_hotkey(self) -> None:
+        try:
+            self.hotkey = win32.HotkeyThread(self.config.toggle_hotkey, self._toggle, on_error=self._log)
+        except ValueError as e:
+            self.hotkey = None
+            self._log(str(e))
+            return
+        self.hotkey.start()
+        self.hotkey.ok.wait(4)
+        if self.hotkey.failed:
+            self._log(f"热键 {self.config.toggle_hotkey} 注册失败（可能被别的程序占用）")
+
+    def _stop_hotkey(self) -> None:
+        if self.hotkey:
+            self.hotkey.stop()
+            self.hotkey.join(1)
+            self.hotkey = None
 
     def _log(self, text: str) -> None:
         # 可能从截图线程 / 热键线程调用，放进队列由界面线程显示
@@ -148,20 +187,12 @@ class App:
 
     def _close(self) -> None:
         self.engine.stop()
-        if self.hotkey:
-            self.hotkey.stop()
+        self._stop_hotkey()
         self.root.destroy()
 
     def run(self) -> None:
         self.engine.start()
-        try:
-            self.hotkey = win32.HotkeyThread(self.config.toggle_hotkey, self._toggle)
-            self.hotkey.start()
-            self.hotkey.ok.wait(1)
-            if self.hotkey.failed:
-                self._log(f"热键 {self.config.toggle_hotkey} 注册失败（可能被别的程序占用）")
-        except ValueError as e:
-            self._log(str(e))
+        self._start_hotkey()
         self._log(f"已启动。在游戏里按 {self.config.toggle_hotkey} 开关自动对话")
         self._poll()
         self.root.mainloop()

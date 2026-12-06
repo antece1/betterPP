@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import random
+import re
 import time
 from collections import deque
 from collections.abc import Callable
@@ -40,14 +41,23 @@ PLAYING_FLAG_DISAPPEAR_SECONDS = 10.0
 BLACK_CLICK_INTERVAL = 1.2
 # 判断「绕回同一个菜单」的时间窗
 OPTION_LOOP_WINDOW = 60.0
+# 推进前等待的上限
+MAX_DELAY_MS = 3000
+
+
+def _normalize(text: str) -> str:
+    """OCR 结果只留汉字和字母，去掉标点和偶尔多读出的数字，避免同一个选项每次读出来不一样。"""
+    return re.sub(r"[^一-鿿A-Za-z]", "", text)
 
 
 class InputSink(Protocol):
     """自动对话往游戏发操作的接口。坐标是游戏画面坐标。"""
 
-    def press_key(self, vk: int) -> None: ...
+    def press_key(self, vk: int) -> bool:
+        """发出去了返回 True；游戏已不在前台 / 已关掉自动对话时不发，返回 False。"""
+        ...
 
-    def click(self, x: int, y: int) -> None: ...
+    def click(self, x: int, y: int) -> bool: ...
 
 
 class OptionReader(Protocol):
@@ -65,7 +75,6 @@ class AutoDialogue:
         sink: InputSink,
         reader: OptionReader | None = None,
         clock: Callable[[], float] = time.monotonic,
-        sleep: Callable[[float], None] = time.sleep,
         log: Callable[[str], None] = print,
         rng: random.Random | None = None,
     ) -> None:
@@ -73,7 +82,6 @@ class AutoDialogue:
         self.sink = sink
         self.reader = reader
         self.clock = clock
-        self.sleep = sleep
         self.log = log
         self.rng = rng or random.Random()
         self.reset()
@@ -84,6 +92,7 @@ class AutoDialogue:
         self._prev_playing = float("-inf")
         self._prev_black_click = float("-inf")
         self._wait_until = float("-inf")
+        self._advance_due: float | None = None
         self._option_sig: tuple | None = None
         self._option_seen = 0
         self._option_clicks: dict[tuple, deque[float]] = {}
@@ -103,27 +112,36 @@ class AutoDialogue:
         if state.in_dialogue:
             self._prev_playing = now
             if state.options:
+                self._advance_due = None
                 return self._choose_option(frame, state.options, now)
             self._option_sig = None
             self._option_seen = 0
-            return self._advance(frame)
+            return self._advance(frame, now)
 
+        self._advance_due = None
         self._option_sig = None
         self._option_seen = 0
         return self._click_black_screen(frame, now)
 
     # ------------------------------------------------------------ 推进对话
 
-    def _advance(self, frame: np.ndarray) -> str:
-        if self.config.before_advance_delay_ms > 0:
-            self.sleep(self.config.before_advance_delay_ms / 1000)
+    def _advance(self, frame: np.ndarray, now: float) -> str | None:
+        # 推进前等待：不在截图线程里 sleep，
+        # 而是记一个到点时间，到点那一帧重新看过画面还在对话才按，等待期间切走窗口 / 关掉也不会误发。
+        delay = min(max(self.config.before_advance_delay_ms, 0), MAX_DELAY_MS) / 1000
+        if delay > 0:
+            if self._advance_due is None:
+                self._advance_due = now + delay
+            if now < self._advance_due:
+                return None
+            self._advance_due = None
         if self.config.advance == ADVANCE_CLICK:
-            self.sink.click(*vision.scaled_point(frame, vision.BOX_CENTER))
+            sent = self.sink.click(*vision.scaled_point(frame, vision.BOX_CENTER))
         elif self.config.advance == ADVANCE_F:
-            self.sink.press_key(VK_F)
+            sent = self.sink.press_key(VK_F)
         else:
-            self.sink.press_key(VK_SPACE)
-        return "advance"
+            sent = self.sink.press_key(VK_SPACE)
+        return "advance" if sent else None
 
     # ------------------------------------------------------------ 选项
 
@@ -179,24 +197,35 @@ class AutoDialogue:
         now: float,
         reason: str,
     ) -> str:
-        # 同一组选项反复出现 → 多半是选完又回到同一个菜单（比如邻居的「聊一聊」），停下等人
-        key = (sig, tuple(texts) if texts else None)
-        clicks = self._option_clicks.setdefault(key, deque())
-        while clicks and now - clicks[0] > OPTION_LOOP_WINDOW:
-            clicks.popleft()
-        if len(clicks) >= max(1, self.config.option_loop_limit):
-            self._log_once("同一组选项反复出现，可能在绕圈，已停止自动选择，请手动选择")
-            return "options-loop"
-        clicks.append(now)
+        # 同一组选项反复出现 → 多半是选完又回到同一个菜单（比如邻居的「聊一聊」），停下等人。
+        # 只在读得出文字、而且不止一个选项时判断：不读文字的话，所有「两个选项」长得都一样，
+        # 正常剧情也会被拦；只有一个选项的是普通回话（「嗯。」这种会反复出现），不会绕圈。
+        key = None
+        if texts is not None and len(options) > 1:
+            key = tuple(_normalize(t) for t in texts)
+            clicks = self._option_clicks.setdefault(key, deque())
+            while clicks and now - clicks[0] > OPTION_LOOP_WINDOW:
+                clicks.popleft()
+            if len(clicks) >= max(1, self.config.option_loop_limit):
+                self._log_once("同一组选项反复出现，可能在绕圈，已停止自动选择，请手动选择")
+                return "options-loop"
 
         option = options[idx]
-        self.sink.click(*option.rect.center)
+        if not self.sink.click(*option.rect.center):
+            return None
+        if key is not None:
+            self._option_clicks[key].append(now)
+            self._forget_old_clicks(now)
         label = f"「{texts[idx]}」" if texts else f"第 {idx + 1}/{len(options)} 个"
         self._log(f"选择{label}（{reason}）")
         self._wait_until = now + self.config.after_option_delay_ms / 1000
         self._option_sig = None
         self._option_seen = 0
         return f"option {idx}"
+
+    def _forget_old_clicks(self, now: float) -> None:
+        for k in [k for k, v in self._option_clicks.items() if not v or now - v[-1] > OPTION_LOOP_WINDOW]:
+            del self._option_clicks[k]
 
     def _read_texts(self, frame: np.ndarray, options: list[vision.DialogueOption]) -> list[str] | None:
         if not self.config.ocr_enabled or self.reader is None:
@@ -221,7 +250,8 @@ class AutoDialogue:
         if not (0.5 <= rate < 0.99):
             return None
         h, w = frame.shape[:2]
-        self.sink.click(w // 2, h // 2)
+        if not self.sink.click(w // 2, h // 2):
+            return None
         self._prev_black_click = now
         self._log(f"点击黑屏（黑色占比 {rate:.2f}）")
         return "black"

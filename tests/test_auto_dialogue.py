@@ -20,12 +20,18 @@ def load(name: str) -> np.ndarray:
 class FakeSink:
     def __init__(self) -> None:
         self.events: list[tuple] = []
+        # False = 游戏已不在前台 / 自动对话已关，真正的 sink 会拒绝发送
+        self.allow = True
 
-    def press_key(self, vk: int) -> None:
-        self.events.append(("key", vk))
+    def press_key(self, vk: int) -> bool:
+        if self.allow:
+            self.events.append(("key", vk))
+        return self.allow
 
-    def click(self, x: int, y: int) -> None:
-        self.events.append(("click", x, y))
+    def click(self, x: int, y: int) -> bool:
+        if self.allow:
+            self.events.append(("click", x, y))
+        return self.allow
 
 
 class FakeClock:
@@ -46,9 +52,7 @@ class FakeReader:
 
 def make(cfg: AutoDialogueConfig | None = None, reader=None) -> tuple[AutoDialogue, FakeSink, FakeClock]:
     sink, clock = FakeSink(), FakeClock()
-    ad = AutoDialogue(
-        cfg or AutoDialogueConfig(), sink, reader=reader, clock=clock, sleep=lambda _: None, log=lambda _: None
-    )
+    ad = AutoDialogue(cfg or AutoDialogueConfig(), sink, reader=reader, clock=clock, log=lambda _: None)
     return ad, sink, clock
 
 
@@ -155,16 +159,78 @@ def test_ocr_disabled_ignores_reader() -> None:
 
 
 def test_loop_guard_stops_after_repeated_same_options() -> None:
-    ad, sink, clock = make(AutoDialogueConfig(option_loop_limit=3))
     frame = load("dialogue_two_options")
+    # OCR 偶尔多读出一个数字，归一化后还是同一组选项
+    texts = iter([["聊聊天", "买东西"], ["聊聊天1", "买东西"]] * 4)
+
+    class NoisyReader:
+        def read(self, frame: np.ndarray, rect: vision.Rect) -> str:
+            if rect.y < 760 * vision.scale_of(frame):  # 两个选项在 2560 画面里 y≈707 / 820
+                self.pair = next(texts)
+                return self.pair[0]
+            return self.pair[1]
+
+    ad, sink, clock = make(AutoDialogueConfig(option_loop_limit=3, pause_keywords=[]), reader=NoisyReader())
     results = []
     for _ in range(4):
         step(ad, clock, frame, dt=1.0)
         results.append(step(ad, clock, frame, dt=1.0))
     assert results[:3] == ["option 0"] * 3
     assert results[3] == "options-loop"
-    clicks = [e for e in sink.events if e[0] == "click"]
-    assert len(clicks) == 3
+    assert len([e for e in sink.events if e[0] == "click"]) == 3
+
+
+def test_no_loop_guard_without_ocr() -> None:
+    # 不读文字时分不清两组选项，正常剧情里连续多次「两个选项」不能被拦
+    ad, _sink, clock = make(AutoDialogueConfig(option_loop_limit=3))
+    frame = load("dialogue_two_options")
+    for _ in range(5):
+        step(ad, clock, frame, dt=1.0)
+        assert step(ad, clock, frame, dt=1.0) == "option 0"
+
+
+def test_no_loop_guard_for_single_option() -> None:
+    frame = load("dialogue_one_option")
+    reader = _reader_for(frame, ["嗯。"])
+    ad, _sink, clock = make(AutoDialogueConfig(option_loop_limit=2), reader=reader)
+    for _ in range(4):
+        step(ad, clock, frame, dt=1.0)
+        assert step(ad, clock, frame, dt=1.0) == "option 0"
+
+
+def test_refused_input_is_not_counted() -> None:
+    # 游戏切到后台时 sink 拒绝发送：不算推进、不算选过、也不进入点完选项后的等待
+    ad, sink, clock = make()
+    sink.allow = False
+    assert step(ad, clock, load("dialogue_plain")) is None
+    frame = load("dialogue_two_options")
+    step(ad, clock, frame)
+    assert step(ad, clock, frame) is None
+    sink.allow = True
+    assert step(ad, clock, frame, dt=0.25) == "option 0"
+
+
+def test_before_advance_delay_does_not_block() -> None:
+    ad, sink, clock = make(AutoDialogueConfig(before_advance_delay_ms=500))
+    frame = load("dialogue_plain")
+    assert step(ad, clock, frame) is None  # 开始等
+    assert step(ad, clock, frame) is None  # 250ms，还没到
+    assert step(ad, clock, frame) == "advance"  # 500ms 到了
+    assert sink.events == [("key", VK_SPACE)]
+
+
+def test_before_advance_delay_cancelled_when_dialogue_ends() -> None:
+    ad, sink, clock = make(AutoDialogueConfig(before_advance_delay_ms=500))
+    step(ad, clock, load("dialogue_plain"))
+    step(ad, clock, load("world_beach"), dt=0.6)
+    assert sink.events == []
+
+
+def test_no_advance_while_box_closing() -> None:
+    ad, sink, clock = make(AutoDialogueConfig(advance=ADVANCE_F))
+    for name in ("dialogue_closing_with_interact_prompt", "dialogue_closing_with_hud"):
+        assert step(ad, clock, load(name)) is None
+    assert sink.events == []
 
 
 def test_black_screen_click_only_shortly_after_dialogue() -> None:

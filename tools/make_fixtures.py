@@ -19,6 +19,7 @@ PICK = {
     62: "dialogue_closing_with_interact_prompt",
     63: "chapter_banner",
     66: "world_two_interact_prompts",
+    173: "dialogue_closing_with_hud",
     195: "catch_popup",
     380: "black_screen",
     506: "dialogue_one_option",

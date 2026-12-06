@@ -26,7 +26,6 @@ def load(name: str) -> np.ndarray:
         "dialogue_two_options",
         "dialogue_two_options_1080p",
         "dialogue_two_options_touching_legs",
-        "dialogue_closing_with_interact_prompt",
     ],
 )
 def test_in_dialogue(name: str) -> None:
@@ -43,6 +42,9 @@ def test_in_dialogue(name: str) -> None:
         "black_screen",
         # 「上钩了！」的米色弹窗没有名字牌，不算对话
         "catch_popup",
+        # 对话框正在收起、大世界界面已经出来了：不能再按推进键（按 F 会又跟 NPC 搭话）
+        "dialogue_closing_with_interact_prompt",
+        "dialogue_closing_with_hud",
     ],
 )
 def test_not_in_dialogue(name: str) -> None:
@@ -58,8 +60,6 @@ def test_not_in_dialogue(name: str) -> None:
         ("dialogue_two_options", 2),
         ("dialogue_two_options_1080p", 2),
         ("dialogue_two_options_touching_legs", 2),
-        # 对话框收起时大世界的「F 查看」提示已经出来了，不能当成选项
-        ("dialogue_closing_with_interact_prompt", 0),
     ],
 )
 def test_option_count(name: str, count: int) -> None:
@@ -86,3 +86,55 @@ def test_interact_prompts_are_not_options() -> None:
 def test_black_ratio() -> None:
     assert vision.black_ratio(load("black_screen")) > 0.99
     assert vision.black_ratio(load("world_beach")) < 0.1
+
+
+@pytest.mark.parametrize("name", ["dialogue_closing_with_interact_prompt", "dialogue_closing_with_hud"])
+def test_closing_box_is_world(name: str) -> None:
+    state = vision.analyze(load(name))
+    assert state.world_ui
+    assert state.options == []
+
+
+def test_interact_prompt_never_an_option_even_if_box_seen() -> None:
+    # 直接调 find_options（绕过 world_ui 判断）也不能把「F 查看」当选项
+    assert vision.find_options(load("dialogue_closing_with_interact_prompt")) == []
+
+
+def _draw_pill(frame: np.ndarray, x: int, y: int, w: int, h: int) -> None:
+    """在画面上画一个深色胶囊（坐标按 2560 宽），里面放几块浅色「字」。"""
+    s = vision.scale_of(frame)
+    x, y, w, h = round(x * s), round(y * s), round(w * s), round(h * s)
+    r = h // 2
+    color = vision.OPTION_DARK_BGR
+    cv2.rectangle(frame, (x + r, y), (x + w - r, y + h - 1), color, -1)
+    cv2.circle(frame, (x + r, y + r), r, color, -1)
+    cv2.circle(frame, (x + w - r, y + r), r, color, -1)
+    for i in range(2):
+        cx = x + r + round(i * 30 * s)
+        cv2.rectangle(frame, (cx, y + h // 3), (cx + round(22 * s), y + 2 * h // 3), (230, 240, 245), -1)
+
+
+def test_short_one_character_option_found() -> None:
+    # 「嗯。」这种很短的选项：实测胶囊约 135x94
+    frame = load("dialogue_plain").copy()
+    _draw_pill(frame, 1900, 600, 135, 94)
+    opts = vision.find_options(frame)
+    assert len(opts) == 1
+    cx, cy = opts[0].rect.center
+    s = vision.scale_of(frame)
+    assert 1900 * s < cx < 2035 * s and 600 * s < cy < 694 * s
+
+
+def test_pill_without_text_is_not_option() -> None:
+    frame = load("dialogue_plain").copy()
+    s = vision.scale_of(frame)
+    x, y = round(1900 * s), round(600 * s)
+    cv2.rectangle(frame, (x, y), (x + round(400 * s), y + round(94 * s)), vision.OPTION_DARK_BGR, -1)
+    assert vision.find_options(frame) == []
+
+
+def test_long_option_reaching_screen_edge_found() -> None:
+    # 很长的选项（英文客户端）胶囊会一直伸到屏幕右边，不能因为贴边被丢掉
+    frame = load("dialogue_plain").copy()
+    _draw_pill(frame, 1730, 600, 830, 94)
+    assert len(vision.find_options(frame)) == 1
