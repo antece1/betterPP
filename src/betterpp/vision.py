@@ -1,10 +1,12 @@
-"""星布谷地画面识别：对话框、对话选项、黑屏。
+"""星布谷地画面识别：对话框、对话选项、黑屏、大世界的交互提示（「F 拾取」等）。
 
 所有坐标按 2560x1440 量出，运行时按窗口宽度等比缩放（要求 16:9 窗口）。
 颜色一律是 BGR（OpenCV 习惯）。
 
 - 正在对话：底部那块米色对话框 + 左上角的土黄色名字牌 / 右上角引号水印。
 - 选项：屏幕右侧一排深色（或金色）胶囊，用颜色 + 形状找。
+- 交互提示：大世界里靠近物品 / NPC 时，屏幕中间偏右出现一排深色胶囊，当前选中的那条左边有个「F」图标。
+  拾取提示和「查看」、NPC 名字长得一样，只有文字不同，所以先找「F」图标，再看它右边的文字是不是「拾取」。
 """
 
 from __future__ import annotations
@@ -46,9 +48,24 @@ OPTION_ROI = (1500, 120, 2560, 1000)
 # 左上角手机图标（「Esc」那个），模板取自 2560x1440 画面 (72, 22)
 HUD_PHONE_ROI = (0, 0, 320, 220)
 HUD_PHONE_THRESHOLD = 0.7
-# 交互提示左边的「F」按键图标
+# 交互提示左边的「F」按键图标。模板只取按键方块里面（36x30，2560 画面里左上角在 (1682, 872)），
+# 不带方块外的背景：带上背景的话分数随地面颜色变，草地上只有 0.5-0.8。只取里面时，
+# 录下的 28 帧交互提示都在 0.96 以上，其他画面最高 0.74。
 KEY_F_ROI = (1400, 300, 2500, 1200)
-KEY_F_THRESHOLD = 0.8
+KEY_F_THRESHOLD = 0.88
+
+# ---- 交互提示（「F 拾取」）。偏移都是相对「F」模板左上角，按 2560x1440 量。
+# 「F」图标只会出现在这一竖条里（实测在 x 1682，y 随选中的那一条上下移动）
+PROMPT_COLUMN = (1620, 200, 1780, 1300)
+# 「拾取」两个字的模板（110x56），左上角在 F 的 (+98, -12)。胶囊是不透明的，字在什么背景上都一模一样：
+# 「拾取」1.0，「查看」0.65，「格连」0.73，「艾莎莎尼」0.49
+PICK_TEXT_OFFSET = (98, -12)
+PICK_TEXT_THRESHOLD = 0.9
+# 「拾取」左边那段空的胶囊（用来确认 F 右边确实是一条交互提示），以及整条提示的文字区域
+PROMPT_PILL_SAMPLE = (68, 3, 93, 28)
+PROMPT_TEXT_BOX = (98, -12, 458, 44)
+# 「拾取」后面还有没有字（「拾取雪球」这种）：两个字的提示到 F+192 就结束了
+PROMPT_EXTRA_TEXT_BOX = (204, -3, 438, 35)
 
 
 @dataclass(frozen=True)
@@ -127,12 +144,20 @@ def _template(name: str, scale: float) -> np.ndarray:
 
 def _match(frame: np.ndarray, name: str, box: tuple[int, int, int, int]) -> float:
     """在 box 区域里找模板，返回最高匹配分（TM_CCOEFF_NORMED）。"""
+    return _match_at(frame, name, _scaled_box(frame, box))[0]
+
+
+def _match_at(frame: np.ndarray, name: str, px_box: tuple[int, int, int, int]) -> tuple[float, tuple[int, int]]:
+    """在 px_box（当前画面像素坐标）里找模板，返回 (最高分, 最高分处模板左上角的画面坐标)。"""
     tpl = _template(name, round(scale_of(frame), 4))
-    x0, y0, x1, y1 = _scaled_box(frame, box)
+    h, w = frame.shape[:2]
+    x0, y0 = max(px_box[0], 0), max(px_box[1], 0)
+    x1, y1 = min(px_box[2], w), min(px_box[3], h)
     roi = frame[y0:y1, x0:x1]
     if roi.shape[0] < tpl.shape[0] or roi.shape[1] < tpl.shape[1]:
-        return 0.0
-    return float(cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED).max())
+        return 0.0, (0, 0)
+    _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(roi, tpl, cv2.TM_CCOEFF_NORMED))
+    return float(score), (x + x0, y + y0)
 
 
 def world_ui_visible(frame: np.ndarray) -> bool:
@@ -266,6 +291,67 @@ def analyze(frame: np.ndarray) -> DialogueState:
     in_dialogue = has_box and not world_ui
     options = find_options(frame) if in_dialogue else []
     return DialogueState(in_dialogue, box, plate, world_ui, options)
+
+
+@dataclass(frozen=True)
+class InteractPrompt:
+    """大世界里当前选中的交互提示（左边带「F」图标的那一条）。"""
+
+    key: Rect  # 「F」图标
+    text_rect: Rect  # 整条提示的文字区域（给 OCR 读）
+    pick_score: float  # 文字和「拾取」模板的匹配分
+    pick: bool  # 文字开头是「拾取」
+    extra_text: bool  # 「拾取」后面还有字（「拾取雪球」这种），要读出来才知道是什么
+
+
+def find_interact_prompt(frame: np.ndarray) -> InteractPrompt | None:
+    """找当前选中的交互提示；没有「F」图标（不在大世界、附近没东西）时返回 None。
+
+    只看选中的那一条：按 F 只会对它起作用。叠在下面、没选中的几条（半透明、没有 F）不管。
+    """
+    s = scale_of(frame)
+    score, (fx, fy) = _match_at(frame, "key_f.png", _scaled_box(frame, PROMPT_COLUMN))
+    if score < KEY_F_THRESHOLD:
+        return None
+
+    def box(offset: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+        return (
+            fx + round(offset[0] * s),
+            fy + round(offset[1] * s),
+            fx + max(round(offset[2] * s), round(offset[0] * s) + 1),
+            fy + max(round(offset[3] * s), round(offset[1] * s) + 1),
+        )
+
+    # F 右边要真的是一条不透明的深色胶囊（防止别的界面上碰巧有个「F」按键图标）
+    x0, y0, x1, y1 = box(PROMPT_PILL_SAMPLE)
+    pill = frame[max(y0, 0) : y1, max(x0, 0) : x1].astype(np.int16)
+    if pill.size == 0:
+        return None
+    pill_ratio = float((np.abs(pill - np.array(OPTION_DARK_BGR, dtype=np.int16)).max(axis=2) <= 8).mean())
+    if pill_ratio < 0.8:
+        return None
+
+    tpl = _template("pick_text.png", round(s, 4))
+    tx, ty = fx + round(PICK_TEXT_OFFSET[0] * s), fy + round(PICK_TEXT_OFFSET[1] * s)
+    m = round(10 * s) + 2  # F 和字的相对位置有一两个像素的误差，搜索范围放宽一点
+    pick_score, _ = _match_at(frame, "pick_text.png", (tx - m, ty - m, tx + tpl.shape[1] + m, ty + tpl.shape[0] + m))
+    pick = pick_score >= PICK_TEXT_THRESHOLD
+
+    # 「拾取」后面那一段有没有浅色的字
+    x0, y0, x1, y1 = box(PROMPT_EXTRA_TEXT_BOX)
+    extra = cv2.cvtColor(frame[max(y0, 0) : y1, max(x0, 0) : x1], cv2.COLOR_BGR2GRAY)
+    extra_text = extra.size > 0 and float((extra > 150).mean()) >= 0.02
+
+    x0, y0, x1, y1 = box(PROMPT_TEXT_BOX)
+    h, w = frame.shape[:2]
+    x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, w), min(y1, h)
+    return InteractPrompt(
+        key=Rect(fx, fy, round(36 * s), round(30 * s)),
+        text_rect=Rect(x0, y0, x1 - x0, y1 - y0),
+        pick_score=pick_score,
+        pick=pick,
+        extra_text=extra_text,
+    )
 
 
 def black_ratio(frame: np.ndarray) -> float:

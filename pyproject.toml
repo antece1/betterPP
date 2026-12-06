@@ -1,7 +1,7 @@
 [project]
 name = "betterpp"
 version = "0.1.0"
-description = "星布谷地（Petit Planet）自动对话：自动推进对话、自动选择选项"
+description = "星布谷地（Petit Planet）自动对话、自动拾取"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11,<3.13"

@@ -13,7 +13,7 @@ def test_roundtrip_and_unknown_fields(tmp_path: Path) -> None:
     cfg = AppConfig()
     cfg.auto_dialogue.priority_keywords = ["想看"]
     cfg.save(path)
-    text = path.read_text(encoding="utf-8").replace('"toggle_hotkey"', '"old_field": 1, "toggle_hotkey"')
+    text = path.read_text(encoding="utf-8").replace('"window_titles"', '"old_field": 1, "window_titles"')
     path.write_text(text, encoding="utf-8")
     loaded = AppConfig.load(path)
     assert loaded.auto_dialogue.priority_keywords == ["想看"]
@@ -23,14 +23,9 @@ def test_missing_file_gives_defaults(tmp_path: Path) -> None:
     assert AppConfig.load(tmp_path / "nope.json") == AppConfig()
 
 
-def test_parse_hotkey() -> None:
-    assert win32.parse_hotkey("F10") == (0, 0x79)
-    assert win32.parse_hotkey("Ctrl+Alt+K") == (0x3, ord("K"))
-
-
 def test_bad_file_is_backed_up_and_defaults_used(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
-    path.write_text('{"toggle_hotkey": "F9",', encoding="utf-8")
+    path.write_text('{"capture_interval_ms": 30,', encoding="utf-8")
     cfg, can_save = AppConfig.load_checked(path)
     assert cfg == AppConfig()
     assert can_save  # 已经备份走了，可以保存
@@ -41,13 +36,14 @@ def test_bad_file_is_backed_up_and_defaults_used(tmp_path: Path) -> None:
 def test_bom_and_wrong_types(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
     text = (
-        '{"toggle_hotkey": "F9", "capture_interval_ms": "50", '
+        '{"hotkeys": {"toggle_pick": "F9", "toggle_all": 5}, "capture_interval_ms": "50", '
         '"auto_dialogue": {"advance": "jump", "option_mode": "last", "before_advance_delay_ms": 99999, '
         '"ocr_enabled": 1}}'
     )
     path.write_text("\ufeff" + text, encoding="utf-8")
     cfg = AppConfig.load(path)
-    assert cfg.toggle_hotkey == "F9"
+    assert cfg.hotkeys.toggle_pick == "F9"
+    assert cfg.hotkeys.toggle_all == ""  # 5 不是字符串，用默认值
     assert cfg.capture_interval_ms == 50  # 字符串 "50" 不认，用默认值
     assert cfg.auto_dialogue.advance == "space"  # 不认识的取值用默认值
     assert cfg.auto_dialogue.option_mode == "last"
@@ -66,3 +62,68 @@ def test_relaunch_params_use_module() -> None:
     assert win32.relaunch_params([venv_script]) == "-m betterpp"
     assert win32.relaunch_params([venv_script, "--nogui"]) == "-m betterpp --nogui"
     assert win32.relaunch_params(["a", "C:\\with space\\"]) == '-m betterpp "C:\\with space\\\\"'
+
+
+def test_defaults_pick_on_with_hotkeys() -> None:
+    cfg = AppConfig()
+    assert cfg.auto_pick.enabled
+    assert cfg.hotkeys.toggle_dialogue == "F10"
+    assert cfg.hotkeys.toggle_pick == "F8"
+    assert cfg.hotkeys.toggle_all == ""
+
+
+def test_old_toggle_hotkey_moves_to_dialogue(tmp_path: Path) -> None:
+    # 旧版设置只有 toggle_hotkey（开关自动对话）
+    path = tmp_path / "config.json"
+    path.write_text('{"toggle_hotkey": "Ctrl+F7", "auto_dialogue": {"enabled": false}}', encoding="utf-8")
+    cfg = AppConfig.load(path)
+    assert cfg.hotkeys.toggle_dialogue == "Ctrl+F7"
+    assert cfg.hotkeys.toggle_pick == "F8"
+    assert not cfg.auto_dialogue.enabled
+    cfg.save(path)
+    assert "toggle_hotkey" not in path.read_text(encoding="utf-8")
+
+
+def test_new_hotkeys_win_over_old_field(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text('{"toggle_hotkey": "F9", "hotkeys": {"toggle_dialogue": ""}}', encoding="utf-8")
+    assert AppConfig.load(path).hotkeys.toggle_dialogue == ""
+
+
+def test_auto_pick_section(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(
+        '{"auto_pick": {"enabled": false, "repress_ms": 1, "blacklist": ["拾取雪球", "拾取石头"]}}', encoding="utf-8"
+    )
+    cfg = AppConfig.load(path).auto_pick
+    assert not cfg.enabled
+    assert cfg.repress_ms == 100  # 夹到下限
+    assert cfg.blacklist == ["拾取雪球", "拾取石头"]
+
+
+def test_old_f8_hotkey_does_not_clash_with_pick(tmp_path: Path) -> None:
+    # 旧版把自动对话设成了 F8，正好是新版自动拾取的默认热键
+    path = tmp_path / "config.json"
+    path.write_text('{"toggle_hotkey": "f8"}', encoding="utf-8")
+    hk = AppConfig.load(path).hotkeys
+    assert (hk.toggle_dialogue, hk.toggle_pick) == ("f8", "")
+
+
+def test_hotkey_thread_reports_problems_with_labels() -> None:
+    # 只构造不启动：不会真的注册热键
+    t = win32.HotkeyThread(
+        {
+            "toggle_dialogue": ("F7", lambda: None),
+            "toggle_pick": ("f7", lambda: None),
+            "toggle_all": ("K", lambda: None),
+            "unused": ("", lambda: None),
+        },
+        labels={"toggle_dialogue": "自动对话开关"},
+    )
+    assert t.failures["toggle_pick"] == "和「自动对话开关」的热键重复"
+    assert "Ctrl" in t.failures["toggle_all"]
+    assert "unused" not in t.failures
+
+
+def test_stop_unstarted_hotkey_thread_returns() -> None:
+    win32.HotkeyThread({"a": ("F7", lambda: None)}).stop()

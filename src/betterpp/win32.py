@@ -20,6 +20,8 @@ from dataclasses import dataclass
 import mss
 import numpy as np
 
+from betterpp import hotkey
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -191,10 +193,6 @@ KEYEVENTF_KEYUP = 0x0002
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
 
-VK_SPACE = 0x20
-VK_F = 0x46
-VK_ESCAPE = 0x1B
-
 
 class MOUSEINPUT(ctypes.Structure):
     _fields_ = [
@@ -288,73 +286,120 @@ class SendInputSink:
 MOD_NOREPEAT = 0x4000
 WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
+PM_NOREMOVE = 0x0000
 
-_FKEYS = {f"F{i}": 0x6F + i for i in range(1, 13)}
+VK_SHIFT = 0x10
+VK_CONTROL = 0x11
+VK_MENU = 0x12  # Alt
+VK_LWIN = 0x5B
+VK_RWIN = 0x5C
 
 
-def parse_hotkey(text: str) -> tuple[int, int]:
-    """'F10' / 'Ctrl+Alt+K' → (modifiers, vk)。"""
+def modifier_state() -> int:
+    """现在按着哪些修饰键（hotkey.MOD_* 的组合）。"""
+
+    def down(vk: int) -> bool:
+        return bool(user32.GetKeyState(vk) & 0x8000)
+
     mods = 0
-    vk = 0
-    for part in (p.strip().upper() for p in text.split("+")):
-        if part in ("CTRL", "CONTROL"):
-            mods |= 0x2
-        elif part == "ALT":
-            mods |= 0x1
-        elif part == "SHIFT":
-            mods |= 0x4
-        elif part in _FKEYS:
-            vk = _FKEYS[part]
-        elif len(part) == 1 and part.isalnum():
-            vk = ord(part)
-        else:
-            raise ValueError(f"不认识的热键：{text}")
-    if not vk:
-        raise ValueError(f"热键里没有按键：{text}")
-    return mods, vk
+    if down(VK_CONTROL):
+        mods |= hotkey.MOD_CONTROL
+    if down(VK_MENU):
+        mods |= hotkey.MOD_ALT
+    if down(VK_SHIFT):
+        mods |= hotkey.MOD_SHIFT
+    if down(VK_LWIN) or down(VK_RWIN):
+        mods |= hotkey.MOD_WIN
+    return mods
 
 
 class HotkeyThread(threading.Thread):
-    """在自己的线程里 RegisterHotKey + 消息循环，按下热键就调 callback。"""
+    """在自己的线程里注册几个全局热键 + 消息循环，按下哪个就调哪个的回调。
+
+    bindings：{名字: (热键文字, 回调)}，热键文字为空的跳过。labels：名字 → 给人看的叫法（报错时用）。
+    start() 之后等 ok 事件，再看 failures（{名字: 原因}）知道哪些没注册上。
+    RegisterHotKey 绑在调用它的线程上，所以注册、消息循环、注销都在这个线程里做；
+    要换热键就 stop() 掉整个线程再起一个新的。
+    """
 
     def __init__(
         self,
-        hotkey: str,
-        callback: Callable[[], None],
+        bindings: dict[str, tuple[str, Callable[[], None]]],
         on_error: Callable[[str], None] | None = None,
+        retry_seconds: float = 3.0,
+        labels: dict[str, str] | None = None,
     ) -> None:
         super().__init__(daemon=True, name="hotkey")
-        self.mods, self.vk = parse_hotkey(hotkey)
-        self.callback = callback
         self.on_error = on_error
+        self.retry_seconds = retry_seconds
         self.thread_id = 0
         self.ok = threading.Event()
-        self.failed = False
+        self._started = threading.Event()
+        self._quit = threading.Event()
+        labels = labels or {}
+        self.failures: dict[str, str] = {}
+        # (名字, 修饰键, 键码, 回调)
+        self._keys: list[tuple[str, int, int, Callable[[], None]]] = []
+        seen: dict[tuple[int, int], str] = {}
+        for name, (text, callback) in bindings.items():
+            if not text.strip():
+                continue
+            problem = hotkey.check_hotkey(text)
+            if problem:
+                self.failures[name] = problem
+                continue
+            mods, vk = hotkey.parse_hotkey(text)
+            if (mods, vk) in seen:
+                other = seen[(mods, vk)]
+                self.failures[name] = f"和「{labels.get(other, other)}」的热键重复"
+                continue
+            seen[(mods, vk)] = name
+            self._keys.append((name, mods, vk, callback))
 
     def run(self) -> None:
-        self.thread_id = kernel32.GetCurrentThreadId()
-        # 以管理员重启时，旧进程可能还没放掉这个热键：多试 3 秒
-        deadline = time.monotonic() + 3
-        while not user32.RegisterHotKey(None, 1, self.mods | MOD_NOREPEAT, self.vk):
-            if time.monotonic() >= deadline:
-                self.failed = True
-                self.ok.set()
-                return
-            time.sleep(0.2)
-        self.ok.set()
         msg = wintypes.MSG()
+        # 先让系统给这个线程建好消息队列，stop() 发来的退出消息才不会丢（没有队列时 PostThreadMessage 会失败）
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_NOREMOVE)
+        self.thread_id = kernel32.GetCurrentThreadId()
+        self._started.set()
+        registered: list[int] = []
+        # 以管理员重启时，旧进程可能还没放掉这些热键：没注册上的多试几秒（stop() 了就不试了）
+        pending = list(enumerate(self._keys, start=1))
+        deadline = time.monotonic() + self.retry_seconds
+        while pending and not self._quit.is_set():
+            still: list[tuple[int, tuple[str, int, int, Callable[[], None]]]] = []
+            for hid, key in pending:
+                if user32.RegisterHotKey(None, hid, key[1] | MOD_NOREPEAT, key[2]):
+                    registered.append(hid)
+                else:
+                    still.append((hid, key))
+            pending = still
+            if pending and time.monotonic() >= deadline:
+                for _, key in pending:
+                    self.failures[key[0]] = "注册失败，可能被别的程序占用了"
+                break
+            if pending:
+                self._quit.wait(0.2)
+        callbacks = {hid: self._keys[hid - 1][3] for hid in registered}
+        self.ok.set()
         try:
-            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-                if msg.message == WM_HOTKEY:
-                    # callback 出错不能让线程退出，否则热键从此失灵
+            while not self._quit.is_set() and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == WM_HOTKEY and msg.wParam in callbacks:
+                    # 回调出错不能让线程退出，否则热键从此失灵
                     try:
-                        self.callback()
+                        callbacks[msg.wParam]()
                     except Exception as e:  # noqa: BLE001
                         if self.on_error:
                             self.on_error(f"热键处理出错：{e!r}")
         finally:
-            user32.UnregisterHotKey(None, 1)
+            for hid in registered:
+                user32.UnregisterHotKey(None, hid)
 
     def stop(self) -> None:
+        """让线程退出（热键随之注销）。不会卡住：还在重试注册的话直接停下。"""
+        self._quit.set()
+        if not self.is_alive():
+            return
+        self._started.wait(5)
         if self.thread_id:
             user32.PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0)

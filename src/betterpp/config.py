@@ -71,21 +71,45 @@ class AutoDialogueConfig:
 
 
 @dataclass
+class AutoPickConfig:
+    """自动拾取设置：出现「F 拾取」提示就按 F。"""
+
+    enabled: bool = True
+    # 提示要连续几帧都是「拾取」才按（提示刚弹出 / 正在消失的那一帧不按）
+    stable_checks: int = 2
+    # 按完以后提示还在（比如一堆东西叠在一起），隔多久再按一次
+    repress_ms: int = 400
+    # 不拾取：提示文字含这些词就不按。只对「拾取」后面还带字的提示有用（要装 OCR 才读得出来）
+    blacklist: list[str] = field(default_factory=lambda: ["拾取雪球"])
+
+
+@dataclass
+class HotkeyConfig:
+    """全局热键，空字符串 = 不设。格式如 F10、Ctrl+Alt+K。"""
+
+    # 自动对话、自动拾取一起开关（有任何一个开着就全关，都关着就全开）
+    toggle_all: str = ""
+    toggle_dialogue: str = "F10"
+    toggle_pick: str = "F8"
+
+
+@dataclass
 class AppConfig:
     """整个程序的设置。"""
 
-    # 开关自动对话的全局热键
-    toggle_hotkey: str = "F10"
+    hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)
     # 游戏窗口标题（任一匹配即可）
     window_titles: list[str] = field(default_factory=lambda: ["PetitPlanet", "星布谷地", "Petit Planet"])
     # 截图间隔
     capture_interval_ms: int = 50
     auto_dialogue: AutoDialogueConfig = field(default_factory=AutoDialogueConfig)
+    auto_pick: AutoPickConfig = field(default_factory=AutoPickConfig)
 
     def save(self, path: Path = CONFIG_PATH) -> None:
         """写到临时文件再替换，两个线程同时保存、或保存到一半退出都不会留下半截文件。"""
-        text = json.dumps(asdict(self), ensure_ascii=False, indent=2)
         with _SAVE_LOCK:
+            # 在锁里取快照：两个线程先后保存时，后写的一定是最新的设置
+            text = json.dumps(asdict(self), ensure_ascii=False, indent=2)
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(path.name + ".tmp")
             tmp.write_text(text, encoding="utf-8")
@@ -119,16 +143,29 @@ class AppConfig:
                 return cls(), False
             print(f"设置文件读不了（{e}），已改名为 {backup.name}，改用默认设置", file=sys.stderr)
             return cls(), True
-        dialogue_raw = raw.get("auto_dialogue")
-        dialogue = AutoDialogueConfig(
-            **_known(AutoDialogueConfig, dialogue_raw if isinstance(dialogue_raw, dict) else {})
-        )
-        top = _known(cls, raw)
-        top.pop("auto_dialogue", None)
-        return cls(**top, auto_dialogue=dialogue), True
+        sections = {}
+        for name, klass in _SECTIONS.items():
+            section_raw = raw.get(name)
+            sections[name] = klass(**_known(klass, section_raw if isinstance(section_raw, dict) else {}))
+        # 旧版只有一个热键 toggle_hotkey（开关自动对话），搬到新的 hotkeys.toggle_dialogue
+        old = raw.get("toggle_hotkey")
+        if isinstance(old, str) and not isinstance(raw.get("hotkeys"), dict):
+            hk = sections["hotkeys"]
+            hk.toggle_dialogue = old
+            # 旧版正好用的是 F8（新版自动拾取的默认热键）：自动拾取先不设热键，免得两个撞在一起
+            if old.strip().upper() == hk.toggle_pick.upper():
+                hk.toggle_pick = ""
+        return cls(**_known(cls, raw), **sections), True
 
 
 _SAVE_LOCK = threading.Lock()
+
+# 嵌套的几段设置
+_SECTIONS: dict[str, type] = {
+    "hotkeys": HotkeyConfig,
+    "auto_dialogue": AutoDialogueConfig,
+    "auto_pick": AutoPickConfig,
+}
 
 # 有固定取值的字段
 _CHOICES = {
@@ -143,6 +180,8 @@ _RANGES = {
     "after_option_delay_ms": (0, 5000),
     "option_loop_limit": (1, 100),
     "capture_interval_ms": (10, 1000),
+    "stable_checks": (1, 10),
+    "repress_ms": (100, 5000),
 }
 
 
@@ -167,7 +206,7 @@ def _known(klass: type, raw: dict) -> dict:
         elif isinstance(default, list):
             ok = isinstance(value, list) and all(isinstance(v, str) for v in value)
         else:
-            ok = False  # 嵌套的 auto_dialogue 由调用方单独处理
+            ok = False  # 嵌套的几段（_SECTIONS）由调用方单独处理
         if ok:
             out[f.name] = value
     return out

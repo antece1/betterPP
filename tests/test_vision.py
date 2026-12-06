@@ -138,3 +138,72 @@ def test_long_option_reaching_screen_edge_found() -> None:
     frame = load("dialogue_plain").copy()
     _draw_pill(frame, 1730, 600, 830, 94)
     assert len(vision.find_options(frame)) == 1
+
+
+# ---------------------------------------------------------------- 交互提示（自动拾取）
+
+
+@pytest.mark.parametrize("name", ["world_prompt_pick_grass", "world_prompt_pick_sand", "world_prompt_pick_1080p"])
+def test_pick_prompt_found(name: str) -> None:
+    prompt = vision.find_interact_prompt(load(name))
+    assert prompt is not None
+    assert prompt.pick
+    assert not prompt.extra_text
+    # 选中的那一条：F 图标中心在 2560 画面的 (1700, 887) 附近
+    frame = load(name)
+    s = vision.scale_of(frame)
+    cx, cy = prompt.key.center
+    assert abs(cx - 1700 * s) < 6 * s and abs(cy - 887 * s) < 6 * s
+
+
+@pytest.mark.parametrize(
+    ("name", "extra"),
+    [
+        ("world_prompt_inspect", False),  # 查看
+        ("world_prompt_npc", False),  # 格连（两个字，和「拾取」最像的一个）
+        ("world_prompt_npc_long_name", True),  # 艾莎莎尼
+        ("world_two_interact_prompts", False),  # 查看 / 莫白，选中的是「查看」
+        ("dialogue_closing_with_interact_prompt", False),  # 对话框还没收完，已经出来「查看」
+        ("chapter_banner", False),  # 章节标题下面也露着「查看」
+    ],
+)
+def test_other_prompts_are_not_pick(name: str, extra: bool) -> None:
+    prompt = vision.find_interact_prompt(load(name))
+    assert prompt is not None
+    assert not prompt.pick
+    assert prompt.extra_text == extra
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "world_after_pick",  # 刚捡完，提示已经没了
+        "world_beach",
+        "world_inventory",
+        "dialogue_plain",
+        "dialogue_two_options",  # 对话选项胶囊颜色一样，但左边没有 F
+        "dialogue_two_options_1080p",
+        "black_screen",
+        "catch_popup",
+    ],
+)
+def test_no_prompt(name: str) -> None:
+    assert vision.find_interact_prompt(load(name)) is None
+
+
+def test_pick_with_more_text_flags_extra() -> None:
+    # 「拾取雪球」这种：在「拾取」后面画两块浅色「字」
+    frame = load("world_prompt_pick_grass").copy()
+    s = vision.scale_of(frame)
+    for x in (1890, 1930):
+        cv2.rectangle(frame, (round(x * s), round(872 * s)), (round((x + 30) * s), round(905 * s)), (206, 237, 242), -1)
+    prompt = vision.find_interact_prompt(frame)
+    assert prompt is not None and prompt.pick and prompt.extra_text
+
+
+def test_f_icon_without_prompt_pill_is_ignored() -> None:
+    # F 图标右边不是深色胶囊（比如别的界面上的按键说明），不算交互提示
+    frame = load("world_prompt_pick_grass").copy()
+    s = vision.scale_of(frame)
+    cv2.rectangle(frame, (round(1737 * s), round(837 * s)), (round(2151 * s), round(939 * s)), (200, 160, 90), -1)
+    assert vision.find_interact_prompt(frame) is None

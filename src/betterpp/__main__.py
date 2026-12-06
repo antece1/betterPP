@@ -27,9 +27,15 @@ def _check(paths: list[str]) -> None:
             continue
         st = vision.analyze(frame)
         opts = ", ".join(f"({o.rect.x},{o.rect.y},{o.rect.w}x{o.rect.h}{' 金' if o.gold else ''})" for o in st.options)
+        pr = vision.find_interact_prompt(frame)
+        prompt = (
+            "无"
+            if pr is None
+            else f"{'拾取' if pr.pick else '其他'}{'（后面还有字）' if pr.extra_text else ''} 分数={pr.pick_score:.2f}"
+        )
         print(
             f"{Path(p).name}: {'对话中' if st.in_dialogue else '不在对话'}"
-            f"  对话框={st.box_ratio:.2f} 名字牌={st.plate_ratio:.2f}  选项=[{opts}]"
+            f"  对话框={st.box_ratio:.2f} 名字牌={st.plate_ratio:.2f}  选项=[{opts}]  交互提示={prompt}"
         )
 
 
@@ -40,20 +46,25 @@ def _nogui(config) -> None:
     def log(text: str) -> None:
         print(f"{time.strftime('%H:%M:%S')} {text}", flush=True)
 
-    try:
-        hotkey = win32.HotkeyThread(config.toggle_hotkey, lambda: None, on_error=log)
-    except ValueError as e:
-        log(f"{e}，请改 user/config.json 里的 toggle_hotkey")
-        return
     engine = Engine(config, log)
-    hotkey.callback = engine.toggle
+    hk = config.hotkeys
+    labels = {"toggle_dialogue": "自动对话开关", "toggle_pick": "自动拾取开关", "toggle_all": "全部开关"}
+    hotkey = win32.HotkeyThread(
+        {
+            "toggle_dialogue": (hk.toggle_dialogue, engine.toggle_dialogue),
+            "toggle_pick": (hk.toggle_pick, engine.toggle_pick),
+            "toggle_all": (hk.toggle_all, engine.toggle_all),
+        },
+        on_error=log,
+        labels=labels,
+    )
     engine.start()
     hotkey.start()
     hotkey.ok.wait(4)
-    if hotkey.failed:
-        log(f"热键 {config.toggle_hotkey} 注册失败（可能被别的程序占用），只能按 Ctrl+C 退出")
-    else:
-        log(f"已启动（无界面）。按 {config.toggle_hotkey} 开关自动对话，Ctrl+C 退出")
+    for name, reason in hotkey.failures.items():
+        log(f"热键「{labels[name]}」{getattr(hk, name)} 不能用：{reason}（改 user/config.json 里的 hotkeys）")
+    keys = "，".join(f"{labels[n]} {getattr(hk, n)}" for n in labels if getattr(hk, n) and n not in hotkey.failures)
+    log(f"已启动（无界面）。热键：{keys or '没有'}。Ctrl+C 退出")
     try:
         while True:
             time.sleep(0.5)
@@ -79,7 +90,7 @@ def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    parser = argparse.ArgumentParser(prog="betterpp", description="星布谷地自动对话")
+    parser = argparse.ArgumentParser(prog="betterpp", description="星布谷地自动对话 / 自动拾取")
     parser.add_argument("--nogui", action="store_true", help="不开窗口，只在命令行运行")
     parser.add_argument("--check", nargs="+", metavar="图片", help="对截图跑一遍识别并打印结果")
     args = parser.parse_args()
