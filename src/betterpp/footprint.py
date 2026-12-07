@@ -35,7 +35,7 @@ FRAME_GAP = 2.0
 OPEN_WAIT = 2.0
 TAB_WAIT = 1.5
 # 每日页一打开数字和进度条要滚一会儿，气泡上的礼物最后才出来
-DAILY_WAIT = 3.0
+DAILY_WAIT = 5.0  # 点完「每日」标签等 5 秒再点礼物：每日页的动画要放一会儿
 # 点完卡片以后卡片要翻面、冒星星，等它放完再看
 CARD_WAIT = 3.0
 JUMP_WAIT = 2.0
@@ -117,6 +117,7 @@ class FootprintClaim:
         self._unknown_since: float | None = None
         self._unknown_escapes = 0
         self._world_seen = 0
+        self._notes: set[str] = set()  # 上次操作以后记过的「看到了什么」，同一句只记一次
 
     # ------------------------------------------------------------ 内部
 
@@ -131,6 +132,7 @@ class FootprintClaim:
         if self.step == "close" or (tab is None and vision.footprint_entry(frame) is None):
             self._finish(False, message)
             return None
+        self.log(f"出问题了，先关掉页面再停（{message}）")
         self._failure = message
         self._close_deadline = self.clock() + CLOSE_TIMEOUT
         self._goto("close")
@@ -143,16 +145,28 @@ class FootprintClaim:
         if progress:
             self._last_progress = now
 
-    def _click(self, point: tuple[int, int], wait: float, progress: bool = False) -> bool:
+    def _note(self, text: str) -> None:
+        """记下看到了什么。上次操作以后记过的就不再记（等画面的时候每帧都会走到这里）。"""
+        if text not in self._notes:
+            self._notes.add(text)
+            self.log(text)
+
+    def _click(self, point: tuple[int, int], wait: float, what: str, progress: bool = False) -> bool:
         if not self.sink.click(*point):
+            self._note(f"想点{what}，但游戏不在前台，等切回来")
             return False  # 游戏不在前台等，下一帧再试
         self._acted(wait, progress)
+        self._notes.clear()
+        self.log(f"点{what} ({point[0]},{point[1]})，等 {wait:g} 秒")
         return True
 
-    def _key(self, vk: int, wait: float) -> bool:
+    def _key(self, vk: int, wait: float, what: str) -> bool:
         if not self.sink.press_key(vk):
+            self._note(f"想按 Esc {what}，但游戏不在前台，等切回来")
             return False
         self._acted(wait, progress=False)
+        self._notes.clear()
+        self.log(f"按 Esc {what}，等 {wait:g} 秒")
         return True
 
     def _goto(self, step: str) -> None:
@@ -209,15 +223,18 @@ class FootprintClaim:
 
     def _open(self, frame: np.ndarray, tab: str | None) -> str | None:
         if tab is not None:
-            self.log("已打开络米足迹")
+            self.log(f"看到络米足迹页面（{_TAB_NAMES[tab]}）")
             self._goto("resident")
             return self._resident(frame, tab)
         entry = vision.footprint_entry(frame)
         if entry is not None:
-            return "footprint-open" if self._click(entry, OPEN_WAIT) else None
+            self._note("看到手机菜单")
+            return "footprint-open" if self._click(entry, OPEN_WAIT, "「络米足迹」图标") else None
         if vision.world_ui_visible(frame):
-            return "footprint-open" if self._key(VK_ESCAPE, OPEN_WAIT) else None
+            self._note("在大世界")
+            return "footprint-open" if self._key(VK_ESCAPE, OPEN_WAIT, "打开手机") else None
         # 正在对话、过场等：等它结束。这期间别的自动功能照常跑（帮着推对话），卡太久按超时停
+        self._note("还不在大世界（对话 / 过场 / 弹窗？），等它结束")
         self.waiting = True
         return None
 
@@ -227,11 +244,13 @@ class FootprintClaim:
             # 被关掉了（或者刚才那下 Esc 把页面关了）：重新打开，从常驻页再来一遍
             if self._reopen >= MAX_REOPEN:
                 return self._fail("络米足迹被关掉好几次了，停下了", frame, tab)
+            self.log("络米足迹页面不见了（回到了手机 / 大世界），重新打开")
             self._reopen += 1
             self._goto("open")
             return self._open(frame, None)
         if self._unknown_since is None:
             self._unknown_since = now
+            self._note(f"看不出是什么画面，等 {UNKNOWN_ESC_SECONDS:g} 秒还这样就按 Esc")
             return None
         if now - self._unknown_since < UNKNOWN_ESC_SECONDS:
             return None
@@ -240,7 +259,7 @@ class FootprintClaim:
                 "领络米足迹时出现了认不出的画面，按了几次 Esc 也没回来，停下了（页面可能还开着）", frame, tab
             )
         # 可能弹了个窗（奖励详情之类），按 Esc 关掉
-        if not self._key(VK_ESCAPE, OPEN_WAIT):
+        if not self._key(VK_ESCAPE, OPEN_WAIT, "关掉认不出的画面（可能是弹窗）"):
             return None
         self._unknown_since = None
         self._unknown_escapes += 1
@@ -248,7 +267,8 @@ class FootprintClaim:
 
     def _resident(self, frame: np.ndarray, tab: str) -> str | None:
         if tab != "resident":
-            return "footprint-open" if self._click(vision.tab_point(frame, "resident"), TAB_WAIT) else None
+            point = vision.tab_point(frame, "resident")
+            return "footprint-open" if self._click(point, TAB_WAIT, "「常驻」标签") else None
         s = vision.scale_of(frame)
         cards = []
         for card in vision.find_claimable_cards(frame):
@@ -260,7 +280,8 @@ class FootprintClaim:
             self._empty_since = None
             point, base = cards[0]
             same = self._last_card is not None and _near(base, self._last_card)
-            if not self._click(point, CARD_WAIT, progress=not same):
+            what = "同一张卡片的下一档" if same else f"能领的卡片（屏幕上能领的 {len(cards)} 张）"
+            if not self._click(point, CARD_WAIT, what, progress=not same):
                 return None
             self._same_card = self._same_card + 1 if same else 1
             self._last_card = base
@@ -280,18 +301,21 @@ class FootprintClaim:
             return "footprint-claim"
         if self._still_empty():
             return None
+        self._note("屏幕上没有能领的卡片了")
         # 1. 刚跳到一个分类，屏幕上却没有能领的：往下翻一点（能领的卡片可能在下面）
         if self._nav_scrolls_left > 0:
             self._nav_scrolls_left -= 1
-            return self._scroll(frame, NAV_SCROLL)
+            return self._scroll(frame, NAV_SCROLL, "刚切过来的分类里没看到能领的，往下翻")
         # 2. 左边分类栏上带礼物角标的图标：先点分类（01 02 …），再点没选中的分组（点开以后它的分类就露出来了）
         if self._navs < MAX_NAV_WITHOUT_CLAIM:
             badges = sorted((b for b in vision.sidebar_badges(frame) if not b.selected), key=lambda b: b.header)
-            for badge in badges:
-                base = (round(badge.icon[0] / s), round(badge.icon[1] / s))
-                if any(_near(base, p) for p in self._tried_nav):
-                    continue
-                if not self._click(badge.icon, NAV_WAIT, progress=True):
+            todo = [b for b in badges if not any(_near(_base(b.icon, s), p) for p in self._tried_nav)]
+            if todo:
+                badge = todo[0]
+                base = _base(badge.icon, s)
+                kind = "分组" if badge.header else "分类"
+                what = f"左边带礼物角标的{kind}（还没点过的 {len(todo)} 个）"
+                if not self._click(badge.icon, NAV_WAIT, what, progress=True):
                     return None
                 self._tried_nav.append(base)
                 self._navs += 1
@@ -301,7 +325,8 @@ class FootprintClaim:
         # 3. 右下角的大礼物按钮：跳到别的分类里能领的卡片
         jump = vision.find_jump_gift(frame)
         if jump is not None and self._jumps < MAX_JUMPS_WITHOUT_CLAIM:
-            if not self._click(jump, JUMP_WAIT, progress=True):
+            what = f"右下角的礼物按钮（第 {self._jumps + 1} 次）"
+            if not self._click(jump, JUMP_WAIT, what, progress=True):
                 return None
             self._jumps += 1
             self._last_card = None
@@ -311,45 +336,54 @@ class FootprintClaim:
         if vision.resident_has_rewards(frame):
             if self._scrolls < len(SCROLL_PLAN):
                 self._scrolls += 1
-                return self._scroll(frame, SCROLL_PLAN[self._scrolls - 1])
+                why = f"「常驻」上还有礼物角标，翻一翻找（{self._scrolls}/{len(SCROLL_PLAN)}）"
+                return self._scroll(frame, SCROLL_PLAN[self._scrolls - 1], why)
             self.log("常驻还有没领到的（分类、礼物按钮都点过了，也翻过了，还是没找到能点的卡片），先不领了")
         self.log(f"常驻领完了（点了 {self.claimed} 张能领的卡片）")
         self._goto("daily")
-        return "footprint-daily" if self._click(vision.tab_point(frame, "daily"), DAILY_WAIT) else None
+        point = vision.tab_point(frame, "daily")
+        return "footprint-daily" if self._click(point, DAILY_WAIT, "「每日」标签") else None
 
-    def _scroll(self, frame: np.ndarray, notches: int) -> str | None:
+    def _scroll(self, frame: np.ndarray, notches: int, why: str) -> str | None:
         x, y = vision.scaled_point(frame, SCROLL_POINT)
         if not self.sink.scroll(x, y, notches):
+            self._note("想翻页，但游戏不在前台，等切回来")
             return None
         self._acted(SCROLL_WAIT, progress=True)
         self._last_card = None
+        self._notes.clear()
+        direction = "下" if notches < 0 else "上"
+        self.log(f"{why}：在 ({x},{y}) 往{direction}滚 {abs(notches)} 格，等 {SCROLL_WAIT:g} 秒")
         return "footprint-scroll"
 
     def _daily(self, frame: np.ndarray, tab: str) -> str | None:
         if tab != "daily":
-            return "footprint-daily" if self._click(vision.tab_point(frame, "daily"), DAILY_WAIT) else None
+            point = vision.tab_point(frame, "daily")
+            return "footprint-daily" if self._click(point, DAILY_WAIT, "「每日」标签") else None
         gift = vision.find_daily_gift(frame) if self.daily_clicks < MAX_DAILY_CLICKS else None
         if gift is not None:
             self._empty_since = None
-            if self._click(gift, CARD_WAIT, progress=True):
+            if self._click(gift, CARD_WAIT, "每日奖励气泡上的礼物", progress=True):
                 self.daily_clicks += 1
-                self.log("领了每日足迹奖励")
                 return "footprint-daily"
             return None
         if self._still_empty():
             return None
         if self.daily_clicks == 0:
             self.log("每日没有能领的奖励")
+        else:
+            self.log(f"每日领完了（点了 {self.daily_clicks} 次礼物）")
         self._goto("close")
         return self._close(frame, tab)
 
     def _close(self, frame: np.ndarray, tab: str | None) -> str | None:
         if tab is not None:
             self._world_seen = 0
-            return "footprint-close" if self._click(vision.close_button(frame), OPEN_WAIT) else None
+            point = vision.close_button(frame)
+            return "footprint-close" if self._click(point, OPEN_WAIT, "右上角的 X 关掉络米足迹") else None
         if vision.footprint_entry(frame) is not None:
             self._world_seen = 0
-            return "footprint-close" if self._key(VK_ESCAPE, OPEN_WAIT) else None
+            return "footprint-close" if self._key(VK_ESCAPE, OPEN_WAIT, "关掉手机") else None
         if vision.world_ui_visible(frame):
             self._world_seen += 1
         if self._world_seen >= 2 or self.clock() - self._last_progress > CLOSED_SECONDS:
@@ -358,6 +392,14 @@ class FootprintClaim:
             else:
                 self._finish(True, "络米足迹领完了，回到大世界")
         return None
+
+
+_TAB_NAMES = {"resident": "常驻", "daily": "每日"}
+
+
+def _base(point: tuple[int, int], s: float) -> tuple[int, int]:
+    """画面坐标换算成 2560 宽时的坐标。"""
+    return round(point[0] / s), round(point[1] / s)
 
 
 def _near(a: tuple[int, int], b: tuple[int, int]) -> bool:

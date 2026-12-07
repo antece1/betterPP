@@ -155,3 +155,21 @@ def test_footprint_section(tmp_path: Path) -> None:
     assert cfg.hotkeys.claim_footprint == "F7"
     cfg.save(path)
     assert json.loads(path.read_text(encoding="utf-8"))["footprint"] == {"after_enter": True}
+
+
+def test_log_section(tmp_path: Path) -> None:
+    cfg = AppConfig()
+    assert (cfg.log.overlay, cfg.log.file, cfg.log.keep_days) == (True, True, 7)
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"log": {"overlay": False, "keep_days": 9999}}), encoding="utf-8")
+    cfg = AppConfig.load(path)
+    assert (cfg.log.overlay, cfg.log.file, cfg.log.keep_days) == (False, True, 365)
+
+
+def test_pick_long_press(tmp_path: Path) -> None:
+    cfg = AppConfig()
+    assert (cfg.auto_pick.long_press, cfg.auto_pick.hold_ms) == (True, 1000)
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"auto_pick": {"long_press": False, "hold_ms": 50}}), encoding="utf-8")
+    cfg = AppConfig.load(path)
+    assert (cfg.auto_pick.long_press, cfg.auto_pick.hold_ms) == (False, 200)

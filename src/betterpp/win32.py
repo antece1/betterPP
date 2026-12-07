@@ -175,6 +175,75 @@ def bring_to_front(hwnd: int) -> bool:
     return bool(user32.SetForegroundWindow(hwnd))
 
 
+# 日志浮窗用：盖在游戏上面、不抢焦点，而且 BetterPP 自己截图时截不到它（不挡识别）
+WDA_EXCLUDEFROMCAPTURE = 0x11
+HWND_TOPMOST = -1
+SWP_NOACTIVATE = 0x0010
+_set_display_affinity = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.DWORD, use_last_error=True)(
+    ("SetWindowDisplayAffinity", user32)
+)
+_get_display_affinity = ctypes.WINFUNCTYPE(
+    wintypes.BOOL, wintypes.HWND, ctypes.POINTER(wintypes.DWORD), use_last_error=True
+)(("GetWindowDisplayAffinity", user32))
+_set_window_pos = ctypes.WINFUNCTYPE(
+    wintypes.BOOL,
+    wintypes.HWND,
+    wintypes.HWND,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    wintypes.UINT,
+    use_last_error=True,
+)(("SetWindowPos", user32))
+
+
+# Windows 10 2004（build 19041）以前，WDA_EXCLUDEFROMCAPTURE 会被当成 WDA_MONITOR：调用照样成功，
+# 但窗口在截图里变成一块黑的（会挡住识别），所以旧系统直接当作不支持
+EXCLUDE_FROM_CAPTURE_BUILD = 19041
+
+
+_window_from_point = ctypes.WINFUNCTYPE(wintypes.HWND, wintypes.POINT)(("WindowFromPoint", user32))
+_get_ancestor = ctypes.WINFUNCTYPE(wintypes.HWND, wintypes.HWND, wintypes.UINT)(("GetAncestor", user32))
+GA_ROOT = 2
+VK_TAB = 0x09
+
+
+def key_held(vk: int) -> bool:
+    """这个键现在是不是按着（实际按着的，不分哪个线程）。"""
+    return bool(user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+def system_keys_held() -> bool:
+    """按着 Ctrl / Alt / Win 吗。这时候再发 Tab 会变成 Alt+Tab 之类的系统快捷键，点鼠标也会变成 Alt+点击。
+    Shift 不算：跑步时可能一直按着。"""
+    return any(key_held(vk) for vk in (0x11, 0x12, 0x5B, 0x5C))  # Ctrl、Alt、左右 Win
+
+
+def cursor_over(hwnd: int) -> bool:
+    """鼠标现在是不是在这个窗口上（左键点下去会落到它身上）。"""
+    pt = wintypes.POINT()
+    if not user32.GetCursorPos(ctypes.byref(pt)):
+        return False
+    under = _window_from_point(pt)
+    return bool(under) and _get_ancestor(under, GA_ROOT) == hwnd
+
+
+def exclude_from_capture(hwnd: int) -> bool:
+    """让窗口在截图 / 录屏里看不到（人眼照样看得到）。系统太旧或没设上返回 False。"""
+    if sys.getwindowsversion().build < EXCLUDE_FROM_CAPTURE_BUILD:
+        return False
+    if not _set_display_affinity(hwnd, WDA_EXCLUDEFROMCAPTURE):
+        return False
+    got = wintypes.DWORD()
+    return bool(_get_display_affinity(hwnd, ctypes.byref(got))) and got.value == WDA_EXCLUDEFROMCAPTURE
+
+
+def place_topmost(hwnd: int, x: int, y: int, width: int, height: int) -> bool:
+    """把窗口放到最上层的这个位置（物理像素），不激活它。"""
+    return bool(_set_window_pos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE))
+
+
 def process_running(name: str) -> bool:
     """有没有叫 name（如 PetitPlanet.exe）的进程在运行。窗口还没出来的那几秒也算。"""
     psapi = ctypes.WinDLL("psapi")
@@ -216,6 +285,7 @@ class ScreenCapture:
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
+MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
 MOUSEEVENTF_WHEEL = 0x0800
@@ -265,9 +335,9 @@ def _key(vk: int, up: bool) -> INPUT:
     return INPUT(INPUT_KEYBOARD, _INPUTUNION(ki=KEYBDINPUT(vk, scan, KEYEVENTF_KEYUP if up else 0, 0, 0)))
 
 
-def _mouse(flags: int, data: int = 0) -> INPUT:
-    # mouseData 是 DWORD：往下滚的负数按补码放进去
-    return INPUT(INPUT_MOUSE, _INPUTUNION(mi=MOUSEINPUT(0, 0, data & 0xFFFFFFFF, flags, 0, 0)))
+def _mouse(flags: int, data: int = 0, dx: int = 0, dy: int = 0) -> INPUT:
+    # mouseData 是 DWORD：往下滚的负数按补码放进去。dx / dy 是相对移动（配 MOUSEEVENTF_MOVE）
+    return INPUT(INPUT_MOUSE, _INPUTUNION(mi=MOUSEINPUT(dx, dy, data & 0xFFFFFFFF, flags, 0, 0)))
 
 
 class SendInputSink:
@@ -289,13 +359,81 @@ class SendInputSink:
         _send(_key(vk, True))  # 按下了就一定松开，不管中途状态
         return True
 
+    def hold_key(self, vk: int, seconds: float) -> bool:
+        """按住 seconds 秒再松开。按住期间每 20ms 查一次 can_send：游戏切走了、功能关了、程序要退出了就马上松开。
+
+        在调用的线程里等（截图循环会停这么久）：松开写在 finally 里，不管怎么结束都一定松开，不会留下按死的键。
+        按满了返回 True；没按下去或中途松开返回 False。
+        """
+        if not self._can_send():
+            return False
+        _send(_key(vk, False))
+        try:
+            return self._wait(seconds)
+        finally:
+            _send(_key(vk, True))
+
+    def _wait(self, seconds: float) -> bool:
+        """等 seconds 秒，每 20ms 查一次 can_send；中途不能发了返回 False。"""
+        end = time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0:
+            time.sleep(min(0.02, left))
+            if not self._can_send():
+                return False
+        return True
+
+    def input_busy(self) -> bool:
+        """玩家正按着 Ctrl / Alt / Win 或 Tab（工具轮盘开着）：这时候不发 Tab、不点左键，等松开再说。"""
+        return system_keys_held() or key_held(VK_TAB)
+
+    def left_click(self) -> bool:
+        """在鼠标现在的位置点一下左键（游戏里鼠标是藏起来的，左键 = 用手上的工具）。一定会松开。
+
+        左键会落到鼠标下面的窗口上，不一定是前台窗口：鼠标不在游戏上（按 Alt 放出了鼠标、挪到别的窗口上）就不点。
+        """
+        win = self._get_window()
+        if win is None or not self._can_send() or self.input_busy() or not cursor_over(win.hwnd):
+            return False
+        _send(_mouse(MOUSEEVENTF_LEFTDOWN))
+        try:
+            time.sleep(0.05)
+        finally:
+            _send(_mouse(MOUSEEVENTF_LEFTUP))
+        return True
+
+    def wheel_select(self, vk: int, center: tuple[int, int], target: tuple[int, int]) -> bool:
+        """按住 vk（Tab）打开工具轮盘，把鼠标从轮盘中心挪到 target（游戏画面坐标），再松开选中它。
+
+        游戏可能看鼠标的移动方向（原始输入），也可能看鼠标停在哪：先分几步相对移动过去，最后再把鼠标放到 target 上。
+        Tab 的松开写在 finally 里，一定会松开。中途不能发了（切走了 / 功能关了）返回 False。
+        """
+        win = self._get_window()
+        if win is None or not self._can_send() or self.input_busy():
+            return False
+        _send(_key(vk, False))
+        try:
+            if not self._wait(0.35):  # 等轮盘弹出来
+                return False
+            steps = 6
+            dx, dy = target[0] - center[0], target[1] - center[1]
+            done_x = done_y = 0
+            for i in range(1, steps + 1):
+                step_x, step_y = round(dx * i / steps) - done_x, round(dy * i / steps) - done_y
+                done_x, done_y = done_x + step_x, done_y + step_y
+                _send(_mouse(MOUSEEVENTF_MOVE, dx=step_x, dy=step_y))
+                time.sleep(0.02)
+            user32.SetCursorPos(int(win.left + target[0]), int(win.top + target[1]))
+            return self._wait(0.25)  # 让游戏看到选中了哪个
+        finally:
+            _send(_key(vk, True))
+
     def click(self, x: int, y: int) -> bool:
         win = self._get_window()
         if win is None or not self._can_send():
             return False
         old = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(old))
-        user32.SetCursorPos(win.left + x, win.top + y)
+        user32.SetCursorPos(int(win.left + x), int(win.top + y))  # numpy 的整数 ctypes 转不了
         time.sleep(0.03)
         if not self._can_send():
             user32.SetCursorPos(old.x, old.y)
@@ -316,7 +454,7 @@ class SendInputSink:
             return False
         old = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(old))
-        user32.SetCursorPos(win.left + x, win.top + y)
+        user32.SetCursorPos(int(win.left + x), int(win.top + y))  # numpy 的整数 ctypes 转不了
         time.sleep(0.05)
         if self._can_send():
             _send(_mouse(MOUSEEVENTF_WHEEL, notches * WHEEL_DELTA))

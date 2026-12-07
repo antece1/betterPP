@@ -583,7 +583,8 @@ def find_gift_icons(
         inner = roi[y : y + h, x : x + w]
         cream = (inner[..., 2] > 235) & (inner[..., 1] > 225) & (inner[..., 0] > 170)
         if cream.mean() >= 0.12:
-            found.append((x0 + x + w // 2, y0 + y + h // 2))
+            # 转成 Python 的 int：numpy 的整数传给 Windows 的 SetCursorPos 会报错
+            found.append((int(x0 + x + w // 2), int(y0 + y + h // 2)))
     return found
 
 
@@ -637,3 +638,79 @@ def find_daily_gift(frame: np.ndarray) -> tuple[int, int] | None:
     """每日页上能领的奖励气泡的礼物角标。"""
     icons = find_gift_icons(frame, DAILY_GIFT_ROI, DAILY_GIFT_DIAMETER)
     return icons[0] if icons else None
+
+
+# ---------------------------------------------------------------- 捕虫
+
+# 拿着捕虫网走到虫子旁边，虫子头上出现的黄色圆形标记：浅黄色的圆、深一点的橙黄色描边、
+# 下面带个小尖，中间是深棕色的虫子图案。别处也有不少黄色的圆（星星、开始界面的门、手机菜单图标），
+# 靠「圆里填满、圆外没有黄色、描边是深橙黄、下面的尖很窄、中间有图案」几条一起分开
+BUG_MARKER_ROI = (160, 160, 2400, 1250)  # 避开四边的界面（左上角任务、右下角工具栏）
+BUG_MARKER_WIDTH = (55, 170)  # 标记宽度（2560 宽时的像素）
+BUG_MARKER_ASPECT = (1.02, 1.4)  # 高 / 宽：下面有个尖，比宽稍高
+BUG_MARKER_COVER = 0.95  # 圆里是黄色或图案的比例
+BUG_MARKER_OUTSIDE = 0.08  # 圆外（上半边和两侧）最多这么多黄色
+BUG_MARKER_RIM = 0.75  # 圆边一圈是深橙黄描边的比例
+BUG_MARKER_TIP = (0.1, 0.5)  # 圆下面那个尖的宽度 / 圆的宽度
+BUG_GLYPH_RATIO = (0.08, 0.35)  # 圆里深棕色图案的比例
+# 工具轮盘（按住 Tab）：中心在画面正中，捕虫网在右上
+TOOL_WHEEL_CENTER = (1280, 720)
+TOOL_WHEEL_NET = (1510, 442)
+
+
+def _bug_marker_ok(yellow: np.ndarray, glyph: np.ndarray, rim: np.ndarray, box: tuple[int, int, int, int]) -> bool:
+    x, y, w, h = box
+    r = w / 2
+    yy, xx = np.mgrid[0:h, 0:w]
+    dist = np.hypot(yy + 0.5 - r, xx + 0.5 - r)
+    ys, gs, rs = yellow[y : y + h, x : x + w], glyph[y : y + h, x : x + w], rim[y : y + h, x : x + w]
+    disc = dist <= r * 0.95
+    if float((ys | gs)[disc].mean()) < BUG_MARKER_COVER:
+        return False
+    outside = (dist > r * 1.08) & (yy < r * 1.5)
+    if outside.any() and float(ys[outside].mean()) > BUG_MARKER_OUTSIDE:
+        return False
+    band = (dist > r * 0.78) & (dist <= r) & (yy < r * 1.6)
+    if float(rs[band].mean()) < BUG_MARKER_RIM:
+        return False
+    tip = ys[w:, :]
+    if tip.size == 0 or not BUG_MARKER_TIP[0] <= tip.any(axis=0).sum() / w <= BUG_MARKER_TIP[1]:
+        return False
+    inner = gs[:w, :w][dist[:w, :w] <= r]
+    return BUG_GLYPH_RATIO[0] <= float(inner.mean()) <= BUG_GLYPH_RATIO[1]
+
+
+def find_bug_marker(frame: np.ndarray) -> tuple[int, int] | None:
+    """找虫子头上的黄色标记，返回圆心（画面坐标）。有好几个时返回离画面中心最近的。"""
+    s = scale_of(frame)
+    x0, y0, x1, y1 = _scaled_box(frame, BUG_MARKER_ROI)
+    roi = frame[y0:y1, x0:x1]
+    if roi.size == 0:
+        return None
+    # 缩到 1280 宽再找：标记很大，用不着全分辨率
+    k = min(0.5 / s, 1.0)
+    small = cv2.resize(roi, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else roi
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    h, sat, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    hue = (h >= 15) & (h <= 32)
+    yellow = hue & (sat >= 110) & (v >= 200)
+    rim = (h >= 15) & (h <= 30) & (sat >= 180) & (v >= 170)
+    glyph = (h >= 8) & (h <= 32) & (sat >= 60) & (v >= 50) & (v < 190)
+    count, _labels, stats, _ = cv2.connectedComponentsWithStats(yellow.astype(np.uint8))
+    to_base = 1 / (k * s)  # 小图像素 → 2560 宽的像素
+    center = (frame.shape[1] / 2, frame.shape[0] / 2)
+    best: tuple[float, tuple[int, int]] | None = None
+    for i in range(1, count):
+        x, y, w, hh = (int(n) for n in stats[i][:4])
+        if not BUG_MARKER_WIDTH[0] <= w * to_base <= BUG_MARKER_WIDTH[1]:
+            continue
+        if not BUG_MARKER_ASPECT[0] <= hh / w <= BUG_MARKER_ASPECT[1]:
+            continue
+        if not _bug_marker_ok(yellow, glyph, rim, (x, y, w, hh)):
+            continue
+        cx = x0 + round((x + w / 2) / k)
+        cy = y0 + round((y + w / 2) / k)
+        dist = (cx - center[0]) ** 2 + (cy - center[1]) ** 2
+        if best is None or dist < best[0]:
+            best = (dist, (cx, cy))
+    return best[1] if best else None

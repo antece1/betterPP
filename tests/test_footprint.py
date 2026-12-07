@@ -1,5 +1,6 @@
 """领取络米足迹：手机菜单 / 足迹页面的识别、领奖流程、引擎里的开始 / 停止 / 进游戏后自动领。"""
 
+import ctypes
 from pathlib import Path
 
 import cv2
@@ -663,3 +664,155 @@ def test_claim_resets_tried_sidebar() -> None:
     clock.t += 2
     assert feed(claim, clock, CLAIMABLE, 0.1) == ["footprint-claim"]
     assert claim._tried_nav == [] and claim._navs == 0
+
+
+def _action_lines(logs: list[str]) -> list[str]:
+    """日志里记操作的那几行：点 / 按 Esc / 滚轮。"""
+    return [line for line in logs if line.startswith(("点", "按 Esc")) or "格，等" in line]
+
+
+def test_every_action_is_logged_with_its_position() -> None:
+    """走完整个流程：每一次点击 / 按键都有一行日志，点击写了点在哪。"""
+    claim, sink, clock, logs = make()
+    feed(claim, clock, WORLD, 1.5)
+    feed(claim, clock, PHONE, 1.5)
+    clock.t += 1
+    feed(claim, clock, CLAIMABLE, 0.5)
+    clock.t += CARD_WAIT
+    feed(claim, clock, JUMP, 1.5)
+    clock.t += 1
+    feed(claim, clock, EMPTY, EMPTY_SECONDS + 0.5)
+    clock.t += 5
+    feed(claim, clock, DAILY_GIFT, 0.5)
+    clock.t += CARD_WAIT
+    feed(claim, clock, DAILY_COUNTING, EMPTY_SECONDS + 0.5)
+    clock.t += 5
+    feed(claim, clock, PHONE, 0.5)
+    clock.t += 5
+    feed(claim, clock, WORLD, 0.5)
+    assert claim.done and claim.ok
+    lines = _action_lines(logs)
+    assert len(lines) == len(sink.events)
+    for event, line in zip(sink.events, lines, strict=True):
+        if event[0] == "click":
+            assert f"({event[1]},{event[2]})" in line
+        else:
+            assert line.startswith("按 Esc")
+    text = "\n".join(logs)
+    for words in (
+        "按 Esc 打开手机",
+        "点「络米足迹」图标",
+        "看到络米足迹页面（常驻）",
+        "能领的卡片",
+        "左边带礼物角标的分组",
+    ):
+        assert words in text
+    for words in (
+        "「每日」标签",
+        "每日奖励气泡上的礼物",
+        "右上角的 X",
+        "按 Esc 关掉手机",
+        "每日领完了（点了 1 次礼物）",
+    ):
+        assert words in text
+
+
+def test_jump_and_scroll_are_logged() -> None:
+    claim, sink, clock, logs = make()
+    claim.step = "resident"
+    feed(claim, clock, JUMP_ONLY, 8)
+    assert any(line.startswith("点右下角的礼物按钮（第 1 次）") for line in logs)
+    scroll = next(e for e in sink.events if e[0] == "scroll")
+    assert any(f"在 ({scroll[1]},{scroll[2]}) 往下滚 3 格" in line for line in logs)
+
+
+def test_repeated_observations_logged_once() -> None:
+    """等画面 / 等游戏切回前台时每帧都会走到同一处：同一句只记一次。"""
+    claim, sink, clock, logs = make()
+    sink.allow = False
+    feed(claim, clock, WORLD, 2)
+    assert logs == ["在大世界", "想按 Esc 打开手机，但游戏不在前台，等切回来"]
+    feed(claim, clock, DIALOGUE, 2)
+    assert logs.count("还不在大世界（对话 / 过场 / 弹窗？），等它结束") == 1
+    sink.allow = True
+    feed(claim, clock, WORLD, 0.1)
+    assert logs[-1] == "按 Esc 打开手机，等 2 秒"
+
+
+def test_engine_reports_window_only_in_front(monkeypatch: pytest.MonkeyPatch) -> None:
+    """日志浮窗跟着 status.window 放：游戏在前台时是客户区位置，不在前台是 None。"""
+    engine, cfg, _logs, _sink, _ = make_engine(monkeypatch)
+    cfg.auto_pick.enabled = True
+    engine._hwnd = 42
+    engine._tick()
+    assert engine.status.window is None
+    engine.claim_footprint()
+    engine._tick()  # 领取时会把游戏提到前台
+    assert engine.status.window == (0, 0, 1280, 720)
+    engine._hwnd = None
+    engine._tick()
+    assert engine.status.window is None
+
+
+POINT_FINDERS = [
+    vision.footprint_entry,
+    vision.find_jump_gift,
+    vision.find_daily_gift,
+    vision.find_bug_marker,
+    lambda f: vision.close_button(f),
+    lambda f: vision.tab_point(f, "daily"),
+]
+
+
+@pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("*.webp")))
+def test_points_are_plain_ints(name: str) -> None:
+    """要点的位置必须是 Python 的 int：numpy 的整数传给 Windows 的 SetCursorPos 会报 ArgumentError
+    （实际碰到过：点每日礼物时报错停下）。"""
+    frame = load(name)
+    points = [finder(frame) for finder in POINT_FINDERS]
+    points += [vision.card_click_point(frame, c) for c in vision.find_claimable_cards(frame)]
+    points += [b.icon for b in vision.sidebar_badges(frame)]
+    for point in points:
+        if point is not None:
+            assert all(type(v) is int for v in point), (name, point)
+
+
+def test_sink_click_converts_numpy_ints(monkeypatch: pytest.MonkeyPatch) -> None:
+    from betterpp import win32
+
+    calls: list[tuple] = []
+
+    def set_cursor(x: object, y: object) -> int:
+        # 跟 ctypes 一样：不认识 numpy 的整数
+        if type(x) is not int or type(y) is not int:
+            raise ctypes.ArgumentError("argument 1: TypeError: Don't know how to convert parameter 1")
+        calls.append((x, y))
+        return 1
+
+    monkeypatch.setattr(win32.user32, "SetCursorPos", set_cursor)
+    monkeypatch.setattr(win32.user32, "GetCursorPos", lambda p: 1)
+    monkeypatch.setattr(win32, "_send", lambda *inputs: None)
+    monkeypatch.setattr(win32.time, "sleep", lambda s: None)
+    sink = win32.SendInputSink(lambda: win32.GameWindow(1, 10, 20, 2560, 1440), lambda: True)
+    assert sink.click(np.int32(2290), np.int32(971))
+    assert sink.scroll(np.int64(1450), np.int64(830), -3)
+    assert calls[0] == (2300, 991)
+
+
+def test_daily_gift_on_200_bubble() -> None:
+    """每日页另一种样子：走了 7 圈、200 足迹的气泡带礼物角标（玩家截图）。"""
+    frame = load("footprint_daily_200")
+    assert vision.footprint_tab(frame) == "daily"
+    assert near(vision.find_daily_gift(frame), (2290, 971), frame)
+
+
+def test_waits_five_seconds_after_daily_tab() -> None:
+    """点完「每日」标签等 5 秒（页面动画）再点礼物。"""
+    claim, sink, clock, logs = make()
+    claim.step = "resident"
+    feed(claim, clock, EMPTY, EMPTY_SECONDS + 0.5)
+    assert claim.step == "daily" and "等 5 秒" in logs[-1]
+    daily = load("footprint_daily_200")
+    assert feed(claim, clock, daily, 4.5) == []
+    assert feed(claim, clock, daily, 1.0) == ["footprint-daily"]
+    assert near(sink.events[-1][1:], (2290, 971), daily)

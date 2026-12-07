@@ -1,6 +1,7 @@
 """设置窗口：能建出来，开关 / 设置 / 热键录制和设置对得上。不显示窗口、不写设置文件、不注册真的热键。"""
 
 import os
+import re
 import threading
 from typing import ClassVar
 
@@ -36,8 +37,11 @@ class FakeHotkeyThread:
 
 
 @pytest.fixture
-def window(monkeypatch: pytest.MonkeyPatch):
+def window(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setattr(AppConfig, "save", lambda self, path=None: None)
+    monkeypatch.setattr(gui, "LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr(win32, "exclude_from_capture", lambda _h: True)
+    monkeypatch.setattr(win32, "place_topmost", lambda h, *rect: True)
     monkeypatch.setattr(win32, "HotkeyThread", FakeHotkeyThread)
     monkeypatch.setattr(win32, "modifier_state", lambda: 0)
     app = QApplication.instance() or QApplication([])
@@ -170,3 +174,90 @@ def test_claim_button_and_setting(window: gui.App) -> None:
     window.claim_after_enter.setChecked(True)
     assert window.config.footprint.after_enter is True
     assert "claim_footprint" in window._bindings()
+
+
+def test_log_lines_have_milliseconds_and_go_to_file(window: gui.App) -> None:
+    window._log("点「络米足迹」图标 (904,428)，等 2 秒")
+    window._poll()
+    line = window.log_view.toPlainText().splitlines()[-1]
+    assert re.fullmatch(r"\d\d:\d\d:\d\d\.\d{3} 点「络米足迹」图标 \(904,428\)，等 2 秒", line)
+    assert window.log_file.path().read_text(encoding="utf-8").splitlines()[-1] == line
+    assert window.overlay.entries[-1][1] == "点「络米足迹」图标 (904,428)，等 2 秒"
+
+
+def test_log_switches_saved(window: gui.App) -> None:
+    window.log_file_card.switch.setChecked(False)
+    assert window.config.log.file is False
+    window._log("关了以后不写文件")
+    assert not window.log_file.path().exists() or "关了以后" not in window.log_file.path().read_text(encoding="utf-8")
+    assert window.overlay_card.switch.isEnabled()
+    window.engine.status.window = (0, 0, 2560, 1440)
+    window._poll()
+    assert window.overlay.isVisible()
+    window.overlay_card.switch.setChecked(False)
+    assert window.config.log.overlay is False
+    window._poll()
+    assert not window.overlay.isVisible()
+
+
+def test_overlay_collapses_repeats_and_follows_game(monkeypatch: pytest.MonkeyPatch) -> None:
+    placed: list[tuple] = []
+    monkeypatch.setattr(win32, "exclude_from_capture", lambda _h: True)
+    monkeypatch.setattr(win32, "place_topmost", lambda h, *rect: placed.append(rect) or True)
+    QApplication.instance() or QApplication([])
+    from betterpp.overlay import MAX_ENTRIES, LogOverlay
+
+    o = LogOverlay()
+    try:
+        o.add("10:00:00.000 屏幕上没有能领的卡片了")
+        o.add("10:00:00.500 屏幕上没有能领的卡片了")
+        o.add("10:00:01.000 点右下角的礼物按钮（第 1 次） (2380,1290)，等 2 秒")
+        assert o.entries[0] == ("10:00:00.500", "屏幕上没有能领的卡片了", 2)
+        assert len(o.entries) == 2
+        for i in range(MAX_ENTRIES + 5):
+            o.add(f"10:00:02.{i:03d} 第 {i} 行")
+        assert len(o.entries) == MAX_ENTRIES
+        o.follow((100, 50, 2560, 1440))
+        assert o.isVisible()
+        x, y, w, h = placed[-1]
+        assert (x, w, h) == (100 + round(2560 * 0.008), round(2560 * 0.36), round(1440 * 0.30))
+        assert y + h == 50 + 1440 - round(1440 * 0.02)  # 贴着游戏画面底部
+        o.grab()  # 能画出来
+        o.follow(None)
+        assert not o.isVisible()
+    finally:
+        o.close()
+
+
+def test_overlay_not_shown_when_capture_exclusion_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """设不上「截图看不到」：浮窗会挡住识别，干脆不显示。"""
+    monkeypatch.setattr(win32, "exclude_from_capture", lambda _h: False)
+    monkeypatch.setattr(win32, "place_topmost", lambda h, *rect: True)
+    QApplication.instance() or QApplication([])
+    from betterpp.overlay import LogOverlay
+
+    o = LogOverlay()
+    try:
+        assert not o.available
+        o.follow((0, 0, 2560, 1440))
+        assert not o.isVisible()
+    finally:
+        o.close()
+
+
+def test_long_press_settings_saved(window: gui.App) -> None:
+    assert window.long_press.isChecked() and window.hold_ms.value() == 1000
+    window.hold_ms.setValue(1500)
+    assert window.config.auto_pick.hold_ms == 1500
+    window.long_press.setChecked(False)
+    assert window.config.auto_pick.long_press is False
+    assert not window.hold_ms.isEnabled()
+
+
+def test_bug_feature_card(window: gui.App) -> None:
+    assert not window.bug_card.switch.isChecked() and not window.home_switches["bug"].switch.isChecked()
+    window.bug_card.switch.setChecked(True)
+    assert window.config.auto_bug.enabled and window.home_switches["bug"].switch.isChecked()
+    window.equip_net.setChecked(False)
+    assert window.config.auto_bug.equip_net is False
+    assert "toggle_bug" in window._bindings()

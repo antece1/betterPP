@@ -39,12 +39,22 @@ LONG = with_extra_text(PICK)
 class FakeSink:
     def __init__(self) -> None:
         self.keys: list[int] = []
+        self.holds: list[float] = []  # 每次按 F 按了多久（0 = 点一下）
         self.allow = True
+        self.hold_ok = True  # False：长按中途被打断
 
     def press_key(self, vk: int) -> bool:
         if self.allow:
             self.keys.append(vk)
+            self.holds.append(0)
         return self.allow
+
+    def hold_key(self, vk: int, seconds: float) -> bool:
+        if not self.allow:
+            return False
+        self.keys.append(vk)
+        self.holds.append(seconds)
+        return self.hold_ok
 
     def click(self, x: int, y: int) -> bool:
         raise AssertionError("自动拾取不该点鼠标")
@@ -86,7 +96,7 @@ def test_presses_f_once_after_prompt_is_stable() -> None:
     ap, sink, clock, logs = make()
     assert run(ap, clock, [PICK, PICK]) == ["pick-settling", "pick"]
     assert sink.keys == [VK_F]
-    assert logs == ["自动拾取：拾取"]
+    assert logs == ["自动拾取：拾取（长按 F 1000 ms）"]
     # 提示还在，但没到 repress_ms：不再按
     assert run(ap, clock, [PICK] * 5) == [None] * 5
     assert sink.keys == [VK_F]
@@ -177,7 +187,7 @@ def test_long_text_not_blacklisted_is_picked() -> None:
     ap, sink, clock, logs = make(reader=FakeReader("拾取海贝壳"))
     run(ap, clock, [LONG, LONG])
     assert sink.keys == [VK_F]
-    assert logs == ["自动拾取：拾取海贝壳"]
+    assert logs == ["自动拾取：拾取海贝壳（长按 F 1000 ms）"]
 
 
 def test_ocr_error_counts_as_unread() -> None:
@@ -196,3 +206,48 @@ def test_reset_rearms() -> None:
     ap.reset()
     run(ap, clock, [PICK, PICK])
     assert len(sink.keys) == 2
+
+
+def test_long_press_by_default() -> None:
+    ap, sink, clock, logs = make()
+    run(ap, clock, [PICK, PICK])
+    assert sink.keys == [VK_F] and sink.holds == [1.0]
+    assert logs[-1] == "自动拾取：拾取（长按 F 1000 ms）"
+
+
+def test_tap_when_long_press_off() -> None:
+    ap, sink, clock, logs = make(AutoPickConfig(long_press=False))
+    run(ap, clock, [PICK, PICK])
+    assert sink.holds == [0] and logs[-1] == "自动拾取：拾取"
+
+
+def test_hold_ms_setting() -> None:
+    ap, sink, clock, _ = make(AutoPickConfig(hold_ms=1500))
+    run(ap, clock, [PICK, PICK])
+    assert sink.holds == [1.5]
+
+
+def test_interrupted_hold_is_retried() -> None:
+    """长按到一半被打断（切走了 / 关掉了）：不算捡过，下次看到还按。"""
+    ap, sink, clock, logs = make()
+    sink.hold_ok = False
+    assert run(ap, clock, [PICK, PICK]) == ["pick-settling", None]
+    assert logs == []
+    sink.hold_ok = True
+    assert run(ap, clock, [PICK])[-1] == "pick"
+    assert len(sink.holds) == 2
+
+
+def test_repress_counts_from_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    """长按要时间：再按的间隔从松开算起，不从按下算。"""
+    ap, sink, clock, _ = make()
+
+    def hold(vk: int, seconds: float) -> bool:
+        sink.keys.append(vk)
+        clock.t += seconds  # 按住期间时间在走
+        return True
+
+    monkeypatch.setattr(sink, "hold_key", hold)
+    run(ap, clock, [PICK, PICK])
+    released = clock.t
+    assert ap._last_press == released

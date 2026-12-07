@@ -1,0 +1,116 @@
+"""游戏里的日志浮窗：盖在游戏画面左下角，显示最近的操作（几点几分几秒、点了哪、为什么）。
+
+- 鼠标点击直接穿过它落到游戏上，也不会抢走游戏的焦点
+- BetterPP 自己截图时看不到它（SetWindowDisplayAffinity），不会挡住左下角的识别。
+  代价是截图软件 / 录屏里也看不到它；系统太旧设不上的话就不显示浮窗
+- 游戏不在前台、最小化时藏起来
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPaintEvent
+from PySide6.QtWidgets import QWidget
+
+from betterpp import win32
+
+MAX_ENTRIES = 30  # 留多少条（画的时候从最新的往上画，画满为止）
+# 浮窗占游戏画面的比例和位置
+WIDTH = 0.36
+HEIGHT = 0.30
+MARGIN_X = 0.008
+MARGIN_Y = 0.02
+LINE_COUNT = 13  # 字号按「浮窗高度能放下这么多行」算
+BACKGROUND = QColor(16, 16, 20, 165)
+TIME_COLOR = QColor(170, 170, 180)
+TEXT_COLOR = QColor(245, 245, 245)
+NEWEST_COLOR = QColor(255, 214, 120)
+
+
+class LogOverlay(QWidget):
+    def __init__(self) -> None:
+        super().__init__(None)
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowTransparentForInput
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setWindowTitle("BetterPP 日志")
+        # (时间, 内容, 连续出现了几次)
+        self.entries: list[tuple[str, str, int]] = []
+        self._rect: tuple[int, int, int, int] | None = None
+        # 先建好原生窗口、设好「截图看不到」，再显示：一帧都不能被自己截到
+        self.available = win32.exclude_from_capture(int(self.winId()))
+
+    def add(self, line: str) -> None:
+        """加一行日志（「时间 内容」）。和上一条内容一样就只把次数 +1、时间换成新的。"""
+        when, _, text = line.partition(" ")
+        if self.entries and self.entries[-1][1] == text:
+            self.entries[-1] = (when, text, self.entries[-1][2] + 1)
+        else:
+            self.entries.append((when, text, 1))
+            del self.entries[:-MAX_ENTRIES]
+        if self.isVisible():
+            self.update()
+
+    def follow(self, window: tuple[int, int, int, int] | None) -> None:
+        """跟着游戏窗口（客户区的屏幕坐标 left, top, 宽, 高，物理像素）放到左下角；None = 藏起来。"""
+        if window is None or not self.available:
+            if self.isVisible():
+                self.hide()
+            self._rect = None
+            return
+        left, top, width, height = window
+        w = round(width * WIDTH)
+        h = round(height * HEIGHT)
+        x = left + round(width * MARGIN_X)
+        y = top + height - h - round(height * MARGIN_Y)
+        rect = (x, y, w, h)
+        hwnd = int(self.winId())
+        if not self.isVisible():
+            win32.place_topmost(hwnd, *rect)
+            self.show()
+            self._rect = None  # 显示以后再放一次（Qt 显示时可能挪回它记的位置）
+        if rect != self._rect:
+            self._rect = rect
+            win32.place_topmost(hwnd, *rect)
+            self.update()
+        else:
+            # 游戏切到前台时会把自己提到最上面，每次都重新把浮窗提上来（不动位置）
+            win32.place_topmost(hwnd, *rect)
+
+    def paintEvent(self, _e: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        radius = max(4.0, self.height() * 0.025)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(BACKGROUND)
+        painter.drawRoundedRect(QRectF(self.rect()), radius, radius)
+
+        font = QFont("Microsoft YaHei UI")
+        font.setPixelSize(max(9, round(self.height() / LINE_COUNT / 1.45)))
+        painter.setFont(font)
+        fm = QFontMetrics(font)
+        pad = max(4, round(fm.height() * 0.45))
+        time_width = fm.horizontalAdvance("00:00:00.000") + pad
+        text_left = pad + time_width
+        text_width = max(10, self.width() - text_left - pad)
+        bottom = self.height() - pad
+        flags = Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        for i, (when, text, count) in enumerate(reversed(self.entries)):
+            shown = f"{text}  ×{count}" if count > 1 else text
+            box = fm.boundingRect(QRect(0, 0, text_width, 10000), flags, shown)
+            top = bottom - box.height()
+            if top < pad:
+                break
+            painter.setPen(TIME_COLOR)
+            painter.drawText(QRect(pad, top, time_width, fm.height()), Qt.AlignmentFlag.AlignLeft, when)
+            painter.setPen(NEWEST_COLOR if i == 0 else TEXT_COLOR)
+            painter.drawText(QRect(text_left, top, text_width, box.height()), flags, shown)
+            bottom = top - round(fm.height() * 0.15)
+        painter.end()

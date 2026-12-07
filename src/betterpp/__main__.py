@@ -51,14 +51,23 @@ def _check(paths: list[str]) -> None:
             )
         elif vision.footprint_entry(frame) is not None:
             print("  手机菜单：看到「络米足迹」")
+        bug = vision.find_bug_marker(frame)
+        if bug is not None:
+            print(f"  虫子头上的黄色标记：{bug}")
 
 
 def _nogui(config, start_game: bool) -> None:
     from betterpp import win32
     from betterpp.engine import Engine
+    from betterpp.logfile import LogFile, stamp
+
+    log_file = LogFile(lambda: config.log.file, config.log.keep_days)
+    log_file.cleanup()
 
     def log(text: str) -> None:
-        print(f"{time.strftime('%H:%M:%S')} {text}", flush=True)
+        line = f"{stamp()} {text}"
+        print(line, flush=True)
+        log_file.write(line)
 
     engine = Engine(config, log)
     hk = config.hotkeys
@@ -66,6 +75,7 @@ def _nogui(config, start_game: bool) -> None:
         "toggle_dialogue": "自动对话开关",
         "toggle_pick": "自动拾取开关",
         "toggle_catch": "跳过新捕获开关",
+        "toggle_bug": "半自动捕虫开关",
         "toggle_all": "全部开关",
         "claim_footprint": "领取络米足迹",
     }
@@ -74,6 +84,7 @@ def _nogui(config, start_game: bool) -> None:
             "toggle_dialogue": (hk.toggle_dialogue, engine.toggle_dialogue),
             "toggle_pick": (hk.toggle_pick, engine.toggle_pick),
             "toggle_catch": (hk.toggle_catch, engine.toggle_catch),
+            "toggle_bug": (hk.toggle_bug, engine.toggle_bug),
             "toggle_all": (hk.toggle_all, engine.toggle_all),
             "claim_footprint": (hk.claim_footprint, engine.toggle_claim),
         },

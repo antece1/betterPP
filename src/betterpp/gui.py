@@ -5,7 +5,7 @@
 - 自动功能：自动对话、自动拾取、跳过新捕获，每个一张卡片，右上角开关，展开是它的设置
 - 热键：点按钮录新热键
 - 日志
-- 设置（左下角）：主题、设置文件、关于
+- 设置（左下角）：主题、设置文件、日志（游戏里的日志浮窗、日志文件）、关于
 
 截图循环（Engine）和热键在别的线程里跑，它们改了开关、写了日志，界面每 200ms 去看一次。
 """
@@ -17,7 +17,6 @@ import io
 import os
 import queue
 import sys
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -83,7 +82,9 @@ from betterpp.config import (
 )
 from betterpp.engine import Engine
 from betterpp.game_start import GAME_EXE, find_game_exe
+from betterpp.logfile import LOG_DIR, LogFile, stamp
 from betterpp.ocr import ocr_available
+from betterpp.overlay import LogOverlay
 
 REPO_URL = "https://github.com/antece1/betterPP"
 ACCENT = "#e6a23c"  # 跟游戏里按钮的暖黄色搭
@@ -97,15 +98,17 @@ HOTKEY_ACTIONS = [
     ("toggle_dialogue", "自动对话开关", "开 / 关自动对话"),
     ("toggle_pick", "自动拾取开关", "开 / 关自动拾取"),
     ("toggle_catch", "跳过新捕获开关", "开 / 关跳过新捕获提示"),
-    ("toggle_all", "全部开关", "有任何一个开着就全关，都关着就全开"),
+    ("toggle_bug", "半自动捕虫开关", "开 / 关半自动捕虫"),
+    ("toggle_all", "全部开关", "自动对话、拾取、跳过新捕获：有任何一个开着就全关，都关着就全开"),
     ("claim_footprint", "领取络米足迹", "领一遍常驻和每日的足迹奖励；正在领时再按一次停下"),
 ]
 HOTKEY_LABELS = {name: label for name, label, _ in HOTKEY_ACTIONS}
-# 三个自动功能：(engine.set_enabled 的参数名, 图标, 名字, 启动页上的说明, 对应热键)
+# 几个自动功能：(engine.set_enabled 的参数名, 图标, 名字, 启动页上的说明, 对应热键)
 FEATURES = [
     ("dialogue", FIF.CHAT, "自动对话", "自动推进对话、选第一个选项", "toggle_dialogue"),
-    ("pick", FIF.LEAF, "自动拾取", "出现「F 拾取」就按 F", "toggle_pick"),
+    ("pick", FIF.LEAF, "自动拾取", "出现「F 拾取」就长按 F，附近的一起捡", "toggle_pick"),
     ("catch", FIF.MESSAGE, "跳过新捕获", "「抓到了！」「上钩了！」「网到了！」气泡自动关掉", "toggle_catch"),
+    ("bug", FIF.PIN, "半自动捕虫", "换上捕虫网；自己走到虫子旁边，出现黄色标记就挥网", "toggle_bug"),
 ]
 WARN_COLOR = "#e5484d"
 
@@ -289,6 +292,9 @@ class App(FluentWindow):
         self.config = config
         self._start_game_on_run = start_game
         self.logs: queue.Queue[str] = queue.Queue()
+        self.log_file = LogFile(lambda: self.config.log.file, config.log.keep_days, LOG_DIR)
+        self.log_file.cleanup()
+        self.overlay = LogOverlay()
         self.engine = Engine(config, self._log)
         self.hotkey: win32.HotkeyThread | None = None
         # 正在录哪个热键（HotkeyConfig 字段名），没在录是 None
@@ -461,12 +467,27 @@ class App(FluentWindow):
             self.config.auto_pick.enabled,
         )
         card.switch.checkedChanged.connect(lambda on: self._set_feature("pick", on))
+        pick = self.config.auto_pick
+        self.long_press = _switch(pick.long_press)
+        self.long_press.checkedChanged.connect(self._save_pick)
+        card.addGroup(
+            FIF.LEAF, "长按 F（大范围拾取）", "附近能捡的一起捡起来；关掉 = 点一下 F，只捡选中的那一个", self.long_press
+        )
+        self.hold_ms = _SpinBox()
+        self.hold_ms.setRange(200, 5000)
+        self.hold_ms.setSingleStep(100)
+        self.hold_ms.setSuffix(" ms")
+        self.hold_ms.setValue(pick.hold_ms)
+        self.hold_ms.setEnabled(pick.long_press)
+        self.hold_ms.valueChanged.connect(self._save_pick)
+        card.addGroup(FIF.STOP_WATCH, "长按多久", "长按没触发大范围拾取就调大；按住期间别的自动功能暂停", self.hold_ms)
         self.blacklist = LineEdit()
         self.blacklist.setText("；".join(self.config.auto_pick.blacklist))
         self.blacklist.setMinimumWidth(360)
         self.blacklist.editingFinished.connect(self._save_pick)
         hint = "只对「拾取」后面还带字的提示（如「拾取雪球」）有用"
         hint += "" if has_ocr else "；没装 OCR 时这种一律不捡"
+        hint += "。只看选中的那一条，长按时附近的照样会捡"
         card.addGroup(FIF.REMOVE_FROM, "不拾取", hint, self.blacklist)
         self.pick_card = page.add(card)
 
@@ -478,6 +499,18 @@ class App(FluentWindow):
         )
         card.switch.checkedChanged.connect(lambda on: self._set_feature("catch", on))
         self.catch_card = page.add(card)
+
+        card = FeatureCard(
+            FIF.PIN,
+            "半自动捕虫",
+            "自己用 WASD 走到虫子旁边，虫子头上出现黄色标记就自动点左键挥网",
+            self.config.auto_bug.enabled,
+        )
+        card.switch.checkedChanged.connect(lambda on: self._set_feature("bug", on))
+        self.equip_net = _switch(self.config.auto_bug.equip_net)
+        self.equip_net.checkedChanged.connect(self._save_bug)
+        card.addGroup(FIF.SYNC, "打开时换上捕虫网", "自动按住 Tab 在工具轮盘上选捕虫网（只换一次）", self.equip_net)
+        self.bug_card = page.add(card)
         return page
 
     # ------------------------------------------------------------ 热键页
@@ -531,6 +564,32 @@ class App(FluentWindow):
         files.addSettingCard(cfg_card)
         page.add(files)
 
+        logs = SettingCardGroup("日志")
+        self.overlay_card = SwitchCard(
+            FIF.HISTORY,
+            "游戏里显示日志",
+            "游戏画面左下角显示每一步操作：几点几分几秒、点了哪、为什么。鼠标能点穿，不挡识别",
+            self.config.log.overlay,
+        )
+        self.overlay_card.switch.checkedChanged.connect(self._save_log)
+        logs.addSettingCard(self.overlay_card)
+        self.log_file_card = SwitchCard(
+            FIF.SAVE,
+            "保存日志文件",
+            f"每天一个文件，留 {self.config.log.keep_days} 天：{LOG_DIR}",
+            self.config.log.file,
+        )
+        self.log_file_card.switch.checkedChanged.connect(self._save_log)
+        log_btn = PushButton(FIF.FOLDER, "打开文件夹")
+        log_btn.clicked.connect(lambda: _open_folder(LOG_DIR))
+        self.log_file_card.hBoxLayout.insertWidget(self.log_file_card.hBoxLayout.count() - 2, log_btn)
+        self.log_file_card.hBoxLayout.insertSpacing(self.log_file_card.hBoxLayout.count() - 2, 12)
+        logs.addSettingCard(self.log_file_card)
+        page.add(logs)
+        if not self.overlay.available:
+            self.overlay_card.contentLabel.setText("这台电脑的 Windows 太旧，浮窗会被截图截到、挡住识别，用不了")
+            self.overlay_card.switch.setEnabled(False)
+
         about = SettingCardGroup("关于")
         about_card = SettingCard(FIF.INFO, f"BetterPP v{__version__}", "星布谷地辅助工具 · GPL-3.0 开源")
         _add_right(about_card, HyperlinkButton(REPO_URL, "GitHub"))
@@ -545,6 +604,7 @@ class App(FluentWindow):
             "dialogue": self.config.auto_dialogue.enabled,
             "pick": self.config.auto_pick.enabled,
             "catch": self.config.auto_catch.enabled,
+            "bug": self.config.auto_bug.enabled,
         }[key]
 
     def _set_feature(self, key: str, on: bool) -> None:
@@ -578,6 +638,9 @@ class App(FluentWindow):
 
     def _save_pick(self, *_args: object) -> None:
         self.config.auto_pick.blacklist = split_words(self.blacklist.text())
+        self.config.auto_pick.long_press = bool(self.long_press.isChecked())
+        self.config.auto_pick.hold_ms = int(self.hold_ms.value())
+        self.hold_ms.setEnabled(self.config.auto_pick.long_press)
         self._save()
 
     def _save_quick_start(self, *_args: object) -> None:
@@ -590,6 +653,15 @@ class App(FluentWindow):
 
     def _save_footprint(self, *_args: object) -> None:
         self.config.footprint.after_enter = bool(self.claim_after_enter.isChecked())
+        self._save()
+
+    def _save_bug(self, *_args: object) -> None:
+        self.config.auto_bug.equip_net = bool(self.equip_net.isChecked())
+        self._save()
+
+    def _save_log(self, *_args: object) -> None:
+        self.config.log.overlay = bool(self.overlay_card.switch.isChecked())
+        self.config.log.file = bool(self.log_file_card.switch.isChecked())
         self._save()
 
     def _change_theme(self, *_args: object) -> None:
@@ -641,6 +713,7 @@ class App(FluentWindow):
             "toggle_dialogue": (hk.toggle_dialogue, lambda: self._toggle(self.engine.toggle_dialogue)),
             "toggle_pick": (hk.toggle_pick, lambda: self._toggle(self.engine.toggle_pick)),
             "toggle_catch": (hk.toggle_catch, lambda: self._toggle(self.engine.toggle_catch)),
+            "toggle_bug": (hk.toggle_bug, lambda: self._toggle(self.engine.toggle_bug)),
             "toggle_all": (hk.toggle_all, lambda: self._toggle(self.engine.toggle_all)),
             "claim_footprint": (hk.claim_footprint, self.engine.toggle_claim),
         }
@@ -755,8 +828,10 @@ class App(FluentWindow):
     # ------------------------------------------------------------ 日志 / 状态
 
     def _log(self, text: str) -> None:
-        # 可能从截图线程 / 热键线程调用，放进队列由界面线程显示
-        self.logs.put(f"{time.strftime('%H:%M:%S')} {text}")
+        # 可能从截图线程 / 热键线程调用，放进队列由界面线程显示。时间在这里记（精确到毫秒），不是显示的时候
+        line = f"{stamp()} {text}"
+        self.log_file.write(line)
+        self.logs.put(line)
 
     def _sync_switches(self) -> None:
         for key, card in self.home_switches.items():
@@ -764,11 +839,13 @@ class App(FluentWindow):
         _set_switch(self.dialogue_card.switch, self._feature_on("dialogue"))
         _set_switch(self.pick_card.switch, self._feature_on("pick"))
         _set_switch(self.catch_card.switch, self._feature_on("catch"))
+        _set_switch(self.bug_card.switch, self._feature_on("bug"))
 
     def _poll(self) -> None:
         while not self.logs.empty():
             line = self.logs.get()
             self.log_view.appendPlainText(line)
+            self.overlay.add(line)
             message = line.split(" ", 1)[-1]
             if message.startswith(("启动游戏失败", "没找到游戏", "保存设置失败", "领取络米足迹超时", "络米足迹被关掉")):
                 InfoBar.warning("", message, parent=self, position=InfoBarPosition.TOP_RIGHT, duration=5000)
@@ -780,6 +857,7 @@ class App(FluentWindow):
             self.window_card.contentLabel.setText("没找到（游戏没开，或者还在启动）")
             self.window_state.setText("")
         self.last_action.setText(f"上一个动作：{st.last_action or '-'}")
+        self.overlay.follow(st.window if self.config.log.overlay and not self._closing else None)
         starting = st.starting
         if self.start_btn.property("starting") != starting:
             self.start_btn.setProperty("starting", starting)
@@ -800,6 +878,7 @@ class App(FluentWindow):
     def closeEvent(self, e: QCloseEvent) -> None:
         self._closing = True
         self._timer.stop()
+        self.overlay.close()
         self.engine.stop()
         if self.recording is not None:
             self.hotkey_buttons[self.recording].releaseKeyboard()

@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from betterpp import win32
+from betterpp.auto_bug import AutoBug
 from betterpp.auto_catch import AutoCatch
 from betterpp.auto_dialogue import AutoDialogue
 from betterpp.auto_pick import AutoPick
@@ -18,6 +19,8 @@ from betterpp.ocr import RapidOcrReader, ocr_available
 
 # 游戏窗口没找到时，多久重新找一次
 FIND_WINDOW_INTERVAL = 2.0
+# 一帧截图处理到一半，前面的功能已经占了这么久（长按 F 等），剩下的功能不再用这张旧截图
+STALE_FRAME = 0.3
 
 
 @dataclass
@@ -28,9 +31,12 @@ class EngineStatus:
     game_found: bool = False
     size: tuple[int, int] = (0, 0)
     foreground: bool = False
+    # 游戏在前台时，客户区的屏幕坐标 (left, top, 宽, 高)，物理像素；不在前台 / 最小化是 None（日志浮窗跟着它放）
+    window: tuple[int, int, int, int] | None = None
     dialogue_enabled: bool = False
     pick_enabled: bool = False
     catch_enabled: bool = False
+    bug_enabled: bool = False
     starting: bool = False  # 正在自动点开始界面的按钮
     claiming: bool = False  # 正在领取络米足迹
     last_action: str = ""
@@ -46,6 +52,7 @@ class Engine(threading.Thread):
             dialogue_enabled=config.auto_dialogue.enabled,
             pick_enabled=config.auto_pick.enabled,
             catch_enabled=config.auto_catch.enabled,
+            bug_enabled=config.auto_bug.enabled,
         )
         self._stop = threading.Event()
         # 暂停：以管理员重启时，新旧两个进程别同时操作游戏
@@ -59,15 +66,18 @@ class Engine(threading.Thread):
         dialogue_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_dialogue.enabled))
         pick_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_pick.enabled))
         catch_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_catch.enabled))
+        bug_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_bug.enabled))
         self.dialogue = AutoDialogue(config.auto_dialogue, dialogue_sink, reader=reader, log=log)
         self.pick = AutoPick(config.auto_pick, pick_sink, reader=reader, log=log)
         # 跳过气泡用的键跟「推进对话」的设置一样
         self.catch = AutoCatch(config.auto_catch, catch_sink, lambda: config.auto_dialogue.advance, log=log)
+        self.bug = AutoBug(config.auto_bug, bug_sink, log=log)
         # 开关可能在热键线程里按下，状态清空交给截图线程自己做，避免和正在跑的 on_frame 抢。
         # 两个功能分开记：开关自动拾取不能顺带把自动对话的「防绕圈」记录清掉
         self._reset_dialogue = threading.Event()
         self._reset_pick = threading.Event()
         self._reset_catch = threading.Event()
+        self._reset_bug = threading.Event()
         # 几个开关可能同时从界面线程和热键线程来
         self._toggle_lock = threading.Lock()
         # 快速启动：界面线程只发请求，启动游戏、点按钮都在截图线程里做
@@ -100,19 +110,35 @@ class Engine(threading.Thread):
         with self._toggle_lock:
             self._set(catch=not self.config.auto_catch.enabled)
 
+    def toggle_bug(self) -> None:
+        with self._toggle_lock:
+            self._set(bug=not self.config.auto_bug.enabled)
+
     def toggle_all(self) -> None:
-        """有任何一个开着就全关，都关着就全开。"""
+        """自动对话、自动拾取、跳过新捕获：有任何一个开着就全关，都关着就全开（半自动捕虫不算在里面）。"""
         with self._toggle_lock:
             cfg = self.config
             on = not (cfg.auto_dialogue.enabled or cfg.auto_pick.enabled or cfg.auto_catch.enabled)
             self._set(dialogue=on, pick=on, catch=on)
 
-    def set_enabled(self, dialogue: bool | None = None, pick: bool | None = None, catch: bool | None = None) -> None:
+    def set_enabled(
+        self,
+        dialogue: bool | None = None,
+        pick: bool | None = None,
+        catch: bool | None = None,
+        bug: bool | None = None,
+    ) -> None:
         """直接设成开 / 关（界面上的开关用）。"""
         with self._toggle_lock:
-            self._set(dialogue=dialogue, pick=pick, catch=catch)
+            self._set(dialogue=dialogue, pick=pick, catch=catch, bug=bug)
 
-    def _set(self, dialogue: bool | None = None, pick: bool | None = None, catch: bool | None = None) -> None:
+    def _set(
+        self,
+        dialogue: bool | None = None,
+        pick: bool | None = None,
+        catch: bool | None = None,
+        bug: bool | None = None,
+    ) -> None:
         if dialogue is not None and dialogue != self.config.auto_dialogue.enabled:
             self.config.auto_dialogue.enabled = dialogue
             self.status.dialogue_enabled = dialogue
@@ -128,6 +154,11 @@ class Engine(threading.Thread):
             self.status.catch_enabled = catch
             self._reset_catch.set()
             self.log(f"跳过新捕获：{'开' if catch else '关'}")
+        if bug is not None and bug != self.config.auto_bug.enabled:
+            self.config.auto_bug.enabled = bug
+            self.status.bug_enabled = bug
+            self._reset_bug.set()
+            self.log(f"半自动捕虫：{'开' if bug else '关'}")
 
     def stop(self) -> None:
         self._stop.set()
@@ -313,6 +344,9 @@ class Engine(threading.Thread):
         if self._reset_catch.is_set():
             self._reset_catch.clear()
             self.catch.reset()
+        if self._reset_bug.is_set():
+            self._reset_bug.clear()
+            self.bug.reset()
         self._refresh_window()
         self._check_start()
         self._check_claim()
@@ -322,15 +356,19 @@ class Engine(threading.Thread):
         dialogue_on = st.dialogue_enabled = self.config.auto_dialogue.enabled
         pick_on = st.pick_enabled = self.config.auto_pick.enabled
         catch_on = st.catch_enabled = self.config.auto_catch.enabled
+        bug_on = st.bug_enabled = self.config.auto_bug.enabled
         if hwnd is None:
             st.foreground = False
+            st.window = None
             return
         win = self._geometry()
         # 输入用的是前台 SendInput：游戏不在前台就不截图也不操作。
         # 先算前台状态再判断窗口大小：最小化时客户区是 0x0，不然界面会一直显示「在前台」。
         st.foreground = win is not None and win32.is_foreground(hwnd) and not win32.is_minimized(hwnd)
         if win is None or win.width < 320 or win.height < 180:
+            st.window = None
             return
+        st.window = (win.left, win.top, win.width, win.height) if st.foreground else None
         st.size = (win.width, win.height)
         if not self._warned_ratio and abs(win.width / win.height - 16 / 9) > 0.02:
             self._warned_ratio = True
@@ -338,12 +376,13 @@ class Engine(threading.Thread):
         entering = self._enter is not None
         claiming = self._claim is not None
         if (
-            not (dialogue_on or pick_on or catch_on or entering or claiming)
+            not (dialogue_on or pick_on or catch_on or bug_on or entering or claiming)
             or not st.foreground
             or self.paused.is_set()
         ):
             return
         frame = self._capture.grab(win)
+        grabbed = time.monotonic()
         if self._claim is not None:
             # 领足迹的时候别的功能都停一下：它们按的空格 / F 会打乱打开手机、点卡片。
             # 只有还没开始操作、在等对话之类的画面结束时（waiting），让它们照常处理这一帧，帮着把对话推完
@@ -373,7 +412,12 @@ class Engine(threading.Thread):
         # 自动拾取、自动对话照常跑：开始界面上没有对话框和「F」提示，它们不会乱按；
         # 进游戏后没认出来（比如一进来是没有界面的过场）也不会耽误它们
         # 拾取提示只在大世界出现，对话框要有名字牌，新捕获气泡没有名字牌：三个看的画面不重叠，都跑，互不影响
-        for feature, on in ((self.pick, pick_on), (self.catch, catch_on), (self.dialogue, dialogue_on)):
+        # 捕虫只在大世界里、看到虫子头上的黄色标记才点左键，和上面几个看的画面也不重叠
+        features = ((self.pick, pick_on), (self.catch, catch_on), (self.bug, bug_on), (self.dialogue, dialogue_on))
+        for feature, on in features:
+            # 前面的功能按住了一会儿键（长按 F、换捕虫网）：这张截图已经过时了，剩下的等下一帧
+            if time.monotonic() - grabbed > STALE_FRAME:
+                break
             if on:
                 action = feature.on_frame(frame)
                 if action:

@@ -82,6 +82,10 @@ class AutoPickConfig:
     enabled: bool = True
     # 提示要连续几帧都是「拾取」才按（提示刚弹出 / 正在消失的那一帧不按）
     stable_checks: int = 2
+    # 长按 F：游戏里长按 F 会把附近能捡的一起捡起来（大范围拾取）。关掉 = 点一下 F，只捡选中的那一个
+    long_press: bool = True
+    # 长按多久
+    hold_ms: int = 1000
     # 按完以后提示还在（比如一堆东西叠在一起），隔多久再按一次
     repress_ms: int = 400
     # 不拾取：提示文字含这些词就不按。只对「拾取」后面还带字的提示有用（要装 OCR 才读得出来）
@@ -97,6 +101,19 @@ class AutoCatchConfig:
     stable_checks: int = 2
     # 按完以后气泡还在（第一下只是把字补完），隔多久再按
     interval_ms: int = 500
+
+
+@dataclass
+class AutoBugConfig:
+    """半自动捕虫：自己用 WASD 走到虫子旁边，虫子头上出现黄色标记就自动点左键挥网。"""
+
+    enabled: bool = False
+    # 打开时先按住 Tab 在工具轮盘上选好捕虫网
+    equip_net: bool = True
+    # 黄色标记要连续几帧都在才挥网
+    stable_checks: int = 2
+    # 挥完一次网标记还在（没抓到 / 虫子还没飞走），隔多久再挥
+    interval_ms: int = 1200
 
 
 @dataclass
@@ -122,6 +139,18 @@ class FootprintConfig:
 
 
 @dataclass
+class LogConfig:
+    """日志：游戏里左下角的日志浮窗、每天一个的日志文件。"""
+
+    # 游戏画面左下角显示最近的操作（每一次点击 / 按键点了哪、为什么、几点几分几秒）
+    overlay: bool = True
+    # 日志存到 user/logs/betterpp-日期.log
+    file: bool = True
+    # 日志文件留几天
+    keep_days: int = 7
+
+
+@dataclass
 class HotkeyConfig:
     """全局热键，空字符串 = 不设。格式如 F10、Ctrl+Alt+K。"""
 
@@ -130,6 +159,8 @@ class HotkeyConfig:
     toggle_dialogue: str = "F10"
     toggle_pick: str = "F8"
     toggle_catch: str = ""
+    # 半自动捕虫开关（不算在「全部开关」里）
+    toggle_bug: str = ""
     # 领取络米足迹（正在领的时候再按一次 = 停下）
     claim_footprint: str = ""
 
@@ -148,8 +179,10 @@ class AppConfig:
     auto_dialogue: AutoDialogueConfig = field(default_factory=AutoDialogueConfig)
     auto_pick: AutoPickConfig = field(default_factory=AutoPickConfig)
     auto_catch: AutoCatchConfig = field(default_factory=AutoCatchConfig)
+    auto_bug: AutoBugConfig = field(default_factory=AutoBugConfig)
     quick_start: QuickStartConfig = field(default_factory=QuickStartConfig)
     footprint: FootprintConfig = field(default_factory=FootprintConfig)
+    log: LogConfig = field(default_factory=LogConfig)
 
     def save(self, path: Path = CONFIG_PATH) -> None:
         """写到临时文件再替换，两个线程同时保存、或保存到一半退出都不会留下半截文件。"""
@@ -212,8 +245,10 @@ _SECTIONS: dict[str, type] = {
     "auto_dialogue": AutoDialogueConfig,
     "auto_pick": AutoPickConfig,
     "auto_catch": AutoCatchConfig,
+    "auto_bug": AutoBugConfig,
     "quick_start": QuickStartConfig,
     "footprint": FootprintConfig,
+    "log": LogConfig,
 }
 
 # 有固定取值的字段
@@ -233,6 +268,8 @@ _RANGES = {
     "stable_checks": (1, 10),
     "repress_ms": (100, 5000),
     "timeout_s": (60, 3600),
+    "keep_days": (1, 365),
+    "hold_ms": (200, 5000),
 }
 
 
