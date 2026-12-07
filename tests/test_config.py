@@ -173,3 +173,22 @@ def test_pick_long_press(tmp_path: Path) -> None:
     path.write_text(json.dumps({"auto_pick": {"long_press": False, "hold_ms": 50}}), encoding="utf-8")
     cfg = AppConfig.load(path)
     assert (cfg.auto_pick.long_press, cfg.auto_pick.hold_ms) == (False, 200)
+
+
+def test_cook_section(tmp_path: Path) -> None:
+    cfg = AppConfig()
+    assert (cfg.cook.recipe, cfg.cook.max_times, cfg.hotkeys.cook) == ("tea", 0, "")
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"cook": {"recipe": "cake", "max_times": 5000}}), encoding="utf-8")
+    cfg = AppConfig.load(path)
+    assert (cfg.cook.recipe, cfg.cook.max_times) == ("tea", 999)
+
+
+def test_auto_eat_section(tmp_path: Path) -> None:
+    cfg = AppConfig()
+    assert (cfg.auto_eat.enabled, cfg.auto_eat.stable_checks, cfg.auto_eat.cooldown_ms) == (True, 2, 3000)
+    assert cfg.hotkeys.toggle_eat == ""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"auto_eat": {"enabled": False, "cooldown_ms": 1}}), encoding="utf-8")
+    cfg = AppConfig.load(path)
+    assert (cfg.auto_eat.enabled, cfg.auto_eat.cooldown_ms) == (False, 500)

@@ -1,4 +1,4 @@
-"""截图循环：找游戏窗口 → 截图 → 交给自动进入游戏 / 领取络米足迹 / 自动拾取 / 跳过新捕获 / 自动对话。"""
+"""截图循环：找游戏窗口 → 截图 → 交给自动进入游戏 / 领取络米足迹 / 半自动烹饪 / 自动吃饭 / 自动拾取 / 跳过新捕获 / 自动对话。"""
 
 from __future__ import annotations
 
@@ -11,8 +11,10 @@ from betterpp import win32
 from betterpp.auto_bug import AutoBug
 from betterpp.auto_catch import AutoCatch
 from betterpp.auto_dialogue import AutoDialogue
+from betterpp.auto_eat import AutoEat
 from betterpp.auto_pick import AutoPick
 from betterpp.config import AppConfig
+from betterpp.cook import AutoCook
 from betterpp.footprint import FootprintClaim
 from betterpp.game_start import GAME_EXE, AutoEnter, find_game_exe
 from betterpp.ocr import RapidOcrReader, ocr_available
@@ -37,8 +39,10 @@ class EngineStatus:
     pick_enabled: bool = False
     catch_enabled: bool = False
     bug_enabled: bool = False
+    eat_enabled: bool = False
     starting: bool = False  # 正在自动点开始界面的按钮
     claiming: bool = False  # 正在领取络米足迹
+    cooking: bool = False  # 正在半自动烹饪
     last_action: str = ""
 
 
@@ -53,6 +57,7 @@ class Engine(threading.Thread):
             pick_enabled=config.auto_pick.enabled,
             catch_enabled=config.auto_catch.enabled,
             bug_enabled=config.auto_bug.enabled,
+            eat_enabled=config.auto_eat.enabled,
         )
         self._stop = threading.Event()
         # 暂停：以管理员重启时，新旧两个进程别同时操作游戏
@@ -62,22 +67,26 @@ class Engine(threading.Thread):
         self._warned_ratio = False
         self._capture = win32.ScreenCapture()
         reader = RapidOcrReader() if ocr_available() else None
+        self._reader = reader  # 半自动烹饪找「跳过」也用它
         # 两个功能各用各的 sink：发键前查的是各自的开关，关掉一个不会拦住另一个
         dialogue_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_dialogue.enabled))
         pick_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_pick.enabled))
         catch_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_catch.enabled))
         bug_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_bug.enabled))
+        eat_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_eat.enabled))
         self.dialogue = AutoDialogue(config.auto_dialogue, dialogue_sink, reader=reader, log=log)
         self.pick = AutoPick(config.auto_pick, pick_sink, reader=reader, log=log)
         # 跳过气泡用的键跟「推进对话」的设置一样
         self.catch = AutoCatch(config.auto_catch, catch_sink, lambda: config.auto_dialogue.advance, log=log)
         self.bug = AutoBug(config.auto_bug, bug_sink, log=log)
+        self.eat = AutoEat(config.auto_eat, eat_sink, log=log)
         # 开关可能在热键线程里按下，状态清空交给截图线程自己做，避免和正在跑的 on_frame 抢。
         # 两个功能分开记：开关自动拾取不能顺带把自动对话的「防绕圈」记录清掉
         self._reset_dialogue = threading.Event()
         self._reset_pick = threading.Event()
         self._reset_catch = threading.Event()
         self._reset_bug = threading.Event()
+        self._reset_eat = threading.Event()
         # 几个开关可能同时从界面线程和热键线程来
         self._toggle_lock = threading.Lock()
         # 快速启动：界面线程只发请求，启动游戏、点按钮都在截图线程里做
@@ -95,6 +104,14 @@ class Engine(threading.Thread):
         self._claim: FootprintClaim | None = None
         self._claim_after_enter = False
         self._claim_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(self._claim is not None))
+        # 半自动烹饪：也只在截图线程里跑。和领取络米足迹不同时跑（两个都要点界面）
+        self._cook_request = threading.Event()
+        self._cook_cancel = threading.Event()
+        self._cook: AutoCook | None = None
+        # 按了「停止烹饪」以后，这一帧剩下的点击也不发了
+        self._cook_sink = win32.SendInputSink(
+            self._geometry, lambda: self._can_send(self._cook is not None and not self._cook_cancel.is_set())
+        )
 
     # ------------------------------------------------------------ 开关
 
@@ -114,8 +131,12 @@ class Engine(threading.Thread):
         with self._toggle_lock:
             self._set(bug=not self.config.auto_bug.enabled)
 
+    def toggle_eat(self) -> None:
+        with self._toggle_lock:
+            self._set(eat=not self.config.auto_eat.enabled)
+
     def toggle_all(self) -> None:
-        """自动对话、自动拾取、跳过新捕获：有任何一个开着就全关，都关着就全开（半自动捕虫不算在里面）。"""
+        """自动对话、自动拾取、跳过新捕获：有任何一个开着就全关，都关着就全开（半自动捕虫、自动吃饭不算在里面）。"""
         with self._toggle_lock:
             cfg = self.config
             on = not (cfg.auto_dialogue.enabled or cfg.auto_pick.enabled or cfg.auto_catch.enabled)
@@ -127,10 +148,11 @@ class Engine(threading.Thread):
         pick: bool | None = None,
         catch: bool | None = None,
         bug: bool | None = None,
+        eat: bool | None = None,
     ) -> None:
         """直接设成开 / 关（界面上的开关用）。"""
         with self._toggle_lock:
-            self._set(dialogue=dialogue, pick=pick, catch=catch, bug=bug)
+            self._set(dialogue=dialogue, pick=pick, catch=catch, bug=bug, eat=eat)
 
     def _set(
         self,
@@ -138,6 +160,7 @@ class Engine(threading.Thread):
         pick: bool | None = None,
         catch: bool | None = None,
         bug: bool | None = None,
+        eat: bool | None = None,
     ) -> None:
         if dialogue is not None and dialogue != self.config.auto_dialogue.enabled:
             self.config.auto_dialogue.enabled = dialogue
@@ -159,6 +182,11 @@ class Engine(threading.Thread):
             self.status.bug_enabled = bug
             self._reset_bug.set()
             self.log(f"半自动捕虫：{'开' if bug else '关'}")
+        if eat is not None and eat != self.config.auto_eat.enabled:
+            self.config.auto_eat.enabled = eat
+            self.status.eat_enabled = eat
+            self._reset_eat.set()
+            self.log(f"自动吃饭：{'开' if eat else '关'}")
 
     def stop(self) -> None:
         self._stop.set()
@@ -178,6 +206,10 @@ class Engine(threading.Thread):
     def _begin_start(self) -> None:
         if self._enter is not None:
             self.log("已经在自动进入游戏了")
+            return
+        if self._cook is not None:
+            # 烹饪时不送帧给别的功能，自动进入游戏会一直等不到画面
+            self.log("正在半自动烹饪，先停下烹饪再启动游戏")
             return
         qs = self.config.quick_start
         if self._hwnd or win32.process_running(GAME_EXE):
@@ -259,6 +291,9 @@ class Engine(threading.Thread):
     def _begin_claim(self) -> None:
         if self._claim is not None:
             return
+        if self._cook is not None:
+            self.log("正在半自动烹饪，先停下烹饪再领络米足迹")
+            return
         if self._enter is not None:
             # 还在开始界面（或者游戏窗口还没出来）：进游戏以后再领。界面上显示「停止领取」，可以取消
             self._claim_after_enter = True
@@ -295,6 +330,66 @@ class Engine(threading.Thread):
             self._begin_claim()
         if self._claim is not None and self._hwnd is None:
             self._end_claim("游戏窗口关了，停止领取络米足迹")
+
+    # ------------------------------------------------------------ 半自动烹饪
+
+    def cook(self) -> None:
+        """在烹饪台的菜谱界面上反复做设置里选的菜，做到做不了为止。可以从任何线程调用。"""
+        self._cook_cancel.clear()
+        self._cook_request.set()
+
+    def cancel_cook(self) -> None:
+        self._cook_request.clear()
+        self._cook_cancel.set()
+
+    def toggle_cook(self) -> None:
+        """热键用：没在做就开始，正在做就停下。"""
+        if self.status.cooking or self._cook_request.is_set():
+            self.cancel_cook()
+        else:
+            self.cook()
+
+    def _begin_cook(self) -> None:
+        if self._cook is not None:
+            return
+        if self._claim is not None or self._claim_after_enter:
+            self.log("正在领取络米足迹，领完再烹饪")
+            return
+        if self._enter is not None:
+            self.log("还在自动进入游戏，进了游戏、打开烹饪台以后再烹饪")
+            return
+        if self._hwnd is None:
+            self.log("没找到游戏窗口，没法烹饪")
+            return
+        cfg = self.config.cook
+        find_text = self._reader.find if self._reader is not None else None
+        self._cook = AutoCook(
+            self._cook_sink, recipe=cfg.recipe, max_times=cfg.max_times, find_text=find_text, log=self.log
+        )
+        self.status.cooking = True
+        times = f"最多 {cfg.max_times} 份" if cfg.max_times > 0 else "做到做不了为止"
+        self.log(f"开始半自动烹饪：{self._cook.name}，{times}")
+        if not win32.is_foreground(self._hwnd):
+            # 多半是在本程序窗口上点的按钮：把游戏放到前台
+            win32.bring_to_front(self._hwnd)
+
+    def _end_cook(self, message: str | None = None) -> None:
+        self._cook = None
+        self.status.cooking = False
+        if message:
+            self.log(message)
+
+    def _check_cook(self) -> None:
+        if self._cook_cancel.is_set():
+            self._cook_cancel.clear()
+            self._cook_request.clear()
+            if self._cook is not None:
+                self._end_cook(f"已停止半自动烹饪，一共做了 {self._cook.cooked} 份")
+        if self._cook_request.is_set():
+            self._cook_request.clear()
+            self._begin_cook()
+        if self._cook is not None and self._hwnd is None:
+            self._end_cook("游戏窗口关了，停止半自动烹饪")
 
     # ------------------------------------------------------------ 循环
 
@@ -347,9 +442,13 @@ class Engine(threading.Thread):
         if self._reset_bug.is_set():
             self._reset_bug.clear()
             self.bug.reset()
+        if self._reset_eat.is_set():
+            self._reset_eat.clear()
+            self.eat.reset()
         self._refresh_window()
         self._check_start()
         self._check_claim()
+        self._check_cook()
         st = self.status
         hwnd = self._hwnd
         st.game_found = hwnd is not None
@@ -357,6 +456,7 @@ class Engine(threading.Thread):
         pick_on = st.pick_enabled = self.config.auto_pick.enabled
         catch_on = st.catch_enabled = self.config.auto_catch.enabled
         bug_on = st.bug_enabled = self.config.auto_bug.enabled
+        eat_on = st.eat_enabled = self.config.auto_eat.enabled
         if hwnd is None:
             st.foreground = False
             st.window = None
@@ -375,14 +475,27 @@ class Engine(threading.Thread):
             self.log(f"游戏窗口是 {win.width}x{win.height}，不是 16:9，识别可能不准")
         entering = self._enter is not None
         claiming = self._claim is not None
+        cooking = self._cook is not None
         if (
-            not (dialogue_on or pick_on or catch_on or bug_on or entering or claiming)
+            not (dialogue_on or pick_on or catch_on or bug_on or eat_on or entering or claiming or cooking)
             or not st.foreground
             or self.paused.is_set()
         ):
             return
         frame = self._capture.grab(win)
         grabbed = time.monotonic()
+        if self._cook is not None:
+            # 烹饪的时候别的功能都停下：F、空格、左键都会打乱点菜谱
+            try:
+                action = self._cook.on_frame(frame)
+            except Exception as e:  # noqa: BLE001 - 出错就停下，别一直挡着别的功能
+                self._end_cook(f"半自动烹饪出错，停下了：{e!r}")
+                return
+            if action:
+                st.last_action = action
+            if self._cook.done:
+                self._end_cook()
+            return
         if self._claim is not None:
             # 领足迹的时候别的功能都停一下：它们按的空格 / F 会打乱打开手机、点卡片。
             # 只有还没开始操作、在等对话之类的画面结束时（waiting），让它们照常处理这一帧，帮着把对话推完
@@ -413,7 +526,14 @@ class Engine(threading.Thread):
         # 进游戏后没认出来（比如一进来是没有界面的过场）也不会耽误它们
         # 拾取提示只在大世界出现，对话框要有名字牌，新捕获气泡没有名字牌：三个看的画面不重叠，都跑，互不影响
         # 捕虫只在大世界里、看到虫子头上的黄色标记才点左键，和上面几个看的画面也不重叠
-        features = ((self.pick, pick_on), (self.catch, catch_on), (self.bug, bug_on), (self.dialogue, dialogue_on))
+        # 吃饭排最前面：只看画面上方那条「没有力气」提示，按一下 Z 很快；没力气时捕虫挥网也没用，先吃上
+        features = (
+            (self.eat, eat_on),
+            (self.pick, pick_on),
+            (self.catch, catch_on),
+            (self.bug, bug_on),
+            (self.dialogue, dialogue_on),
+        )
         for feature, on in features:
             # 前面的功能按住了一会儿键（长按 F、换捕虫网）：这张截图已经过时了，剩下的等下一帧
             if time.monotonic() - grabbed > STALE_FRAME:

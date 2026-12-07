@@ -31,6 +31,27 @@ class RapidOcrReader:
             return "".join(item[1] for item in items)
         return "".join(getattr(result, "txts", None) or [])
 
+    def find(self, frame: np.ndarray, box: tuple[int, int, int, int], text: str) -> tuple[int, int] | None:
+        """在 box（画面像素坐标 x0, y0, x1, y1）里找含 text 的一行字，返回那行字中心的画面坐标；找不到返回 None。"""
+        h, w = frame.shape[:2]
+        x0, y0 = max(0, box[0]), max(0, box[1])
+        x1, y1 = min(w, box[2]), min(h, box[3])
+        if x1 <= x0 or y1 <= y0:
+            return None
+        result = self._get()(np.ascontiguousarray(frame[y0:y1, x0:x1]))
+        if isinstance(result, tuple):
+            items = [(item[0], item[1]) for item in (result[0] or [])]
+        else:
+            boxes = getattr(result, "boxes", None)  # 新版是 numpy 数组，不能直接拿来判断真假
+            txts = getattr(result, "txts", None)
+            items = list(zip(boxes if boxes is not None else [], txts if txts is not None else [], strict=False))
+        for corners, line in items:
+            if text in line:
+                pts = np.asarray(corners, dtype=np.float32).reshape(-1, 2)
+                cx, cy = pts.mean(axis=0)
+                return round(float(cx)) + x0, round(float(cy)) + y0
+        return None
+
 
 def ocr_available() -> bool:
     try:

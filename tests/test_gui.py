@@ -261,3 +261,28 @@ def test_bug_feature_card(window: gui.App) -> None:
     window.equip_net.setChecked(False)
     assert window.config.auto_bug.equip_net is False
     assert "toggle_bug" in window._bindings()
+
+
+def test_cook_button_and_settings(window: gui.App) -> None:
+    calls: list[str] = []
+    window.engine.cook = lambda: calls.append("cook")  # type: ignore[method-assign]
+    window.engine.cancel_cook = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    window._poll()
+    assert window.cook_btn.text() == "半自动烹饪"
+    window.cook_btn.click()
+    window.engine.status.cooking = True
+    window._poll()
+    assert window.cook_btn.text() == "停止烹饪"
+    window.cook_btn.click()
+    assert calls == ["cook", "cancel"]
+    assert window.recipe.currentData() == "tea"
+    window.cook_times.setValue(5)
+    assert window.config.cook.max_times == 5
+    assert "cook" in window._bindings()
+
+
+def test_eat_feature_card(window: gui.App) -> None:
+    assert window.eat_card.switch.isChecked() and window.home_switches["eat"].switch.isChecked()
+    window.eat_card.switch.setChecked(False)
+    assert not window.config.auto_eat.enabled and not window.home_switches["eat"].switch.isChecked()
+    assert "toggle_eat" in window._bindings()

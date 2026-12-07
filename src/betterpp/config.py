@@ -117,6 +117,17 @@ class AutoBugConfig:
 
 
 @dataclass
+class AutoEatConfig:
+    """自动吃饭：弹出「没有力气时无法使用工具…」的提示时按一下 Z，吃快捷栏里的食物。"""
+
+    enabled: bool = True
+    # 提示要连续几帧都在才按
+    stable_checks: int = 2
+    # 两次按 Z 至少隔多久（吃东西有动画，提示可能又弹一次）
+    cooldown_ms: int = 3000
+
+
+@dataclass
 class QuickStartConfig:
     """快速启动：启动游戏，并自动点「开始游戏」「进入游戏」。"""
 
@@ -136,6 +147,16 @@ class FootprintConfig:
 
     # 快速启动进到游戏里以后，自动领一次
     after_enter: bool = False
+
+
+@dataclass
+class CookConfig:
+    """半自动烹饪：在烹饪台的菜谱界面上反复做同一道菜。"""
+
+    # 做哪道菜（先只有 tea = 和煦花果茶）
+    recipe: str = "tea"
+    # 最多做几份，0 = 做到做不了为止
+    max_times: int = 0
 
 
 @dataclass
@@ -161,8 +182,12 @@ class HotkeyConfig:
     toggle_catch: str = ""
     # 半自动捕虫开关（不算在「全部开关」里）
     toggle_bug: str = ""
+    # 自动吃饭开关（不算在「全部开关」里）
+    toggle_eat: str = ""
     # 领取络米足迹（正在领的时候再按一次 = 停下）
     claim_footprint: str = ""
+    # 半自动烹饪（正在做的时候再按一次 = 停下）
+    cook: str = ""
 
 
 @dataclass
@@ -180,8 +205,10 @@ class AppConfig:
     auto_pick: AutoPickConfig = field(default_factory=AutoPickConfig)
     auto_catch: AutoCatchConfig = field(default_factory=AutoCatchConfig)
     auto_bug: AutoBugConfig = field(default_factory=AutoBugConfig)
+    auto_eat: AutoEatConfig = field(default_factory=AutoEatConfig)
     quick_start: QuickStartConfig = field(default_factory=QuickStartConfig)
     footprint: FootprintConfig = field(default_factory=FootprintConfig)
+    cook: CookConfig = field(default_factory=CookConfig)
     log: LogConfig = field(default_factory=LogConfig)
 
     def save(self, path: Path = CONFIG_PATH) -> None:
@@ -246,8 +273,10 @@ _SECTIONS: dict[str, type] = {
     "auto_pick": AutoPickConfig,
     "auto_catch": AutoCatchConfig,
     "auto_bug": AutoBugConfig,
+    "auto_eat": AutoEatConfig,
     "quick_start": QuickStartConfig,
     "footprint": FootprintConfig,
+    "cook": CookConfig,
     "log": LogConfig,
 }
 
@@ -256,6 +285,7 @@ _CHOICES = {
     "advance": {ADVANCE_SPACE, ADVANCE_F, ADVANCE_CLICK},
     "option_mode": {OPTION_FIRST, OPTION_LAST, OPTION_RANDOM, OPTION_NONE},
     "ui_theme": {THEME_DARK, THEME_LIGHT, THEME_AUTO},
+    "recipe": {"tea"},
 }
 # 数值字段的范围
 _RANGES = {
@@ -270,6 +300,8 @@ _RANGES = {
     "timeout_s": (60, 3600),
     "keep_days": (1, 365),
     "hold_ms": (200, 5000),
+    "max_times": (0, 999),
+    "cooldown_ms": (500, 30000),
 }
 
 

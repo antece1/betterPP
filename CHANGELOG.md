@@ -2,6 +2,13 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号按 [语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.修订号`，加新功能升次版本，只修 bug 升修订号。
 
+## [未发布]
+
+### 新增
+
+- 半自动烹饪：在烹饪台的菜谱界面上点「半自动烹饪」或按热键，反复「点和煦花果茶 → 点开始烹饪 → 点右上角「Esc 跳过」」，直到按钮变灰、点了没反应或者做够份数为止。菜谱界面靠左边三列菜谱卡片认（没选菜、还没有「开始烹饪」按钮时也认得出）；「跳过」用 OCR 找字、用鼠标点，没找到就过一会儿再找（只有没装 OCR 时才按 Esc）。画面闪一下、变暗不会误判，不会在菜谱界面上按 Esc 把烹饪台关掉。每一次点击 / 按键都记进日志（点在哪、等几秒），停下时说一共做了几份。配置在 `cook`（`recipe`、`max_times`），热键 `hotkeys.cook`。`betterpp --check` 也会报告截图里的菜谱卡片、「开始烹饪」按钮和看得到的菜谱。
+- 自动吃饭（默认开）：力气用光、画面上方弹出「没有力气时无法使用工具…」时按一下 Z，吃快捷栏里的食物；一条提示只按一次，两次至少隔 3 秒。配置在 `auto_eat`，热键 `hotkeys.toggle_eat`，不算在「全部开关」里。
+
 ## [0.4.0] - 2026-12-06
 
 ### 新增
@@ -55,6 +62,7 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
+[未发布]: https://github.com/antece1/betterPP/compare/v0.4.0...HEAD
 [0.4.0]: https://github.com/antece1/betterPP/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/antece1/betterPP/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/antece1/betterPP/compare/v0.1.0...v0.2.0

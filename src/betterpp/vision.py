@@ -714,3 +714,101 @@ def find_bug_marker(frame: np.ndarray) -> tuple[int, int] | None:
         if best is None or dist < best[0]:
             best = (dist, (cx, cy))
     return best[1] if best else None
+
+
+# ---------------------------------------------------------------- 烹饪
+
+# 烹饪台的菜谱界面：左边是三列菜谱卡片（往下可以一直翻），点了某道菜以后右下角才有黄色「开始烹饪」按钮
+RECIPE_GRID_ROI = (40, 150, 900, 1440)
+RECIPE_GRID_COLUMNS = (89, 352, 615)  # 三列卡片里面浅蓝绿色底的左边 x
+RECIPE_CARD_WIDTH = (190, 240)
+RECIPE_CARD_HEIGHT = (100, 275)  # 整张 258；翻到一半时上下两行只露出一截
+RECIPE_CARD_FILL = 0.3  # 浅蓝绿色占外框的比例（中间有菜的图案）
+RECIPE_GRID_MIN_CARDS = 6
+# 做菜动画右上角的「Esc 跳过 ▶|」：用 OCR 在画面上面一条里找「跳过」两个字
+COOK_SKIP_ROI = (0, 0, 2560, 300)
+COOK_SKIP_TEXT = "跳过"
+COOK_START_ROI = (1900, 1150, 2560, 1440)
+COOK_START_THRESHOLD = 0.8
+# 按钮范围（相对「开始烹饪」四个字模板的左上角），看黄色占比判断按钮能不能点（灰的 = 做不了）
+COOK_BUTTON_BOX = (-150, -35, 280, 105)
+COOK_BUTTON_YELLOW = 0.3
+RECIPE_ROI = (30, 140, 900, 1440)
+RECIPE_THRESHOLD = 0.88
+# 菜谱：名字 → (显示名, 卡片中间菜的图案模板)
+RECIPES = {"tea": ("和煦花果茶", "recipe_tea.png")}
+
+
+def recipe_cards(frame: np.ndarray) -> list[tuple[int, int]]:
+    """左边菜谱卡片（浅蓝绿色底、三列对齐）的左上角，2560 宽时的坐标。"""
+    s = scale_of(frame)
+    x0, y0, x1, y1 = _scaled_box(frame, RECIPE_GRID_ROI)
+    hsv = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    h, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    teal = ((h >= 80) & (h <= 105) & (sat >= 35) & (sat <= 120) & (val >= 150)).astype(np.uint8)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(teal, connectivity=8)
+    cards = []
+    for i in range(1, n):
+        x, y, w, hh, area = (int(v) for v in stats[i])
+        left, width, height = (x + x0) / s, w / s, hh / s
+        if (
+            RECIPE_CARD_WIDTH[0] <= width <= RECIPE_CARD_WIDTH[1]
+            and RECIPE_CARD_HEIGHT[0] <= height <= RECIPE_CARD_HEIGHT[1]
+            and area >= RECIPE_CARD_FILL * w * hh
+            and min(abs(left - c) for c in RECIPE_GRID_COLUMNS) <= 25
+        ):
+            cards.append((round(left), round((y + y0) / s)))
+    return sorted(cards, key=lambda c: (c[1], c[0]))
+
+
+def recipe_screen(frame: np.ndarray) -> bool:
+    """是不是烹饪台的菜谱界面：左边看得到一格格三列对齐的菜谱卡片。"""
+    return len(recipe_cards(frame)) >= RECIPE_GRID_MIN_CARDS
+
+
+@dataclass(frozen=True)
+class CookButton:
+    point: tuple[int, int]  # 点这里
+    enabled: bool  # 按钮是黄的（能点）
+
+
+def cook_start_button(frame: np.ndarray) -> CookButton | None:
+    """菜谱界面右下角的「开始烹饪」按钮；不在菜谱界面返回 None。"""
+    s = scale_of(frame)
+    score, (x, y) = _match_at(frame, "cook_start.png", _scaled_box(frame, COOK_START_ROI))
+    if score < COOK_START_THRESHOLD:
+        return None
+    tw, th = round(235 * s), round(75 * s)  # 模板大小（2560 宽时 235x75）
+    bx0, by0, bx1, by1 = COOK_BUTTON_BOX
+    h, w = frame.shape[:2]
+    area = frame[
+        max(0, y + round(by0 * s)) : min(h, y + round(by1 * s)), max(0, x + round(bx0 * s)) : min(w, x + round(bx1 * s))
+    ]
+    hsv = cv2.cvtColor(area, cv2.COLOR_BGR2HSV)
+    yellow = (hsv[..., 0] >= 15) & (hsv[..., 0] <= 32) & (hsv[..., 1] >= 110) & (hsv[..., 2] >= 180)
+    return CookButton((int(x + tw // 2), int(y + th // 2)), float(yellow.mean()) >= COOK_BUTTON_YELLOW)
+
+
+def find_recipe(frame: np.ndarray, recipe: str) -> tuple[int, int] | None:
+    """在左边的菜谱卡片里找某道菜，返回卡片上菜的图案中心；看不到（没解锁 / 要往下翻）返回 None。"""
+    _name, template = RECIPES[recipe]
+    score, (x, y) = _match_at(frame, template, _scaled_box(frame, RECIPE_ROI))
+    if score < RECIPE_THRESHOLD:
+        return None
+    tpl = _template(template, round(scale_of(frame), 4))
+    return int(x + tpl.shape[1] // 2), int(y + tpl.shape[0] // 2)
+
+
+# ---------------------------------------------------------------- 自动吃饭
+
+# 力气用光时画面上方的提示「没有力气时无法使用工具，试试摇树或烹饪，获得并食用食物。」，模板是前面「没有力气时无法使用工具」几个字
+HUNGRY_TOAST_ROI = (760, 250, 1800, 520)
+HUNGRY_TOAST_THRESHOLD = 0.75
+
+
+def find_hungry_toast(frame: np.ndarray) -> tuple[int, int] | None:
+    """「没有力气时无法使用工具…」提示在的话返回字的左上角（画面坐标），没有返回 None。"""
+    score, point = _match_at(frame, "hungry_toast.png", _scaled_box(frame, HUNGRY_TOAST_ROI))
+    if score < HUNGRY_TOAST_THRESHOLD:
+        return None
+    return int(point[0]), int(point[1])

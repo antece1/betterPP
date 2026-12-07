@@ -65,7 +65,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     )
     from qfluentwidgets import FluentIcon as FIF
 
-from betterpp import __version__, hotkey, win32
+from betterpp import __version__, hotkey, vision, win32
 from betterpp.config import (
     ADVANCE_CLICK,
     ADVANCE_F,
@@ -99,9 +99,12 @@ HOTKEY_ACTIONS = [
     ("toggle_pick", "自动拾取开关", "开 / 关自动拾取"),
     ("toggle_catch", "跳过新捕获开关", "开 / 关跳过新捕获提示"),
     ("toggle_bug", "半自动捕虫开关", "开 / 关半自动捕虫"),
+    ("toggle_eat", "自动吃饭开关", "开 / 关自动吃饭"),
     ("toggle_all", "全部开关", "自动对话、拾取、跳过新捕获：有任何一个开着就全关，都关着就全开"),
     ("claim_footprint", "领取络米足迹", "领一遍常驻和每日的足迹奖励；正在领时再按一次停下"),
+    ("cook", "半自动烹饪", "在烹饪台的菜谱界面上反复做选好的菜；正在做时再按一次停下"),
 ]
+RECIPE_LABELS = {key: name for key, (name, _) in vision.RECIPES.items()}
 HOTKEY_LABELS = {name: label for name, label, _ in HOTKEY_ACTIONS}
 # 几个自动功能：(engine.set_enabled 的参数名, 图标, 名字, 启动页上的说明, 对应热键)
 FEATURES = [
@@ -109,6 +112,7 @@ FEATURES = [
     ("pick", FIF.LEAF, "自动拾取", "出现「F 拾取」就长按 F，附近的一起捡", "toggle_pick"),
     ("catch", FIF.MESSAGE, "跳过新捕获", "「抓到了！」「上钩了！」「网到了！」气泡自动关掉", "toggle_catch"),
     ("bug", FIF.PIN, "半自动捕虫", "换上捕虫网；自己走到虫子旁边，出现黄色标记就挥网", "toggle_bug"),
+    ("eat", FIF.CAFE, "自动吃饭", "弹出「没有力气时无法使用工具」就按一下 Z 吃快捷栏里的食物", "toggle_eat"),
 ]
 WARN_COLOR = "#e5484d"
 
@@ -380,6 +384,27 @@ class App(FluentWindow):
         )
         game.addSettingCard(self.claim_card)
 
+        cook = self.config.cook
+        self.cook_card = ExpandGroupSettingCard(
+            FIF.CAFE,
+            "半自动烹饪",
+            "先走到烹饪台、打开菜谱界面再点：反复点菜谱、开始烹饪、点「跳过」跳过动画，做到做不了为止",
+        )
+        self.cook_btn = PushButton(FIF.CAFE, "半自动烹饪")
+        self.cook_btn.setMinimumWidth(150)
+        self.cook_btn.clicked.connect(self._cook)
+        self.cook_card.addWidget(self.cook_btn)
+        self.recipe = _combo(RECIPE_LABELS, cook.recipe)
+        self.recipe.currentIndexChanged.connect(self._save_cook)
+        self.cook_card.addGroup(FIF.BOOK_SHELF, "做哪道菜", "要在菜谱界面左边不往下翻就看得到", self.recipe)
+        self.cook_times = _SpinBox()
+        self.cook_times.setRange(0, 999)
+        self.cook_times.setSpecialValueText("做到做不了")
+        self.cook_times.setValue(cook.max_times)
+        self.cook_times.valueChanged.connect(self._save_cook)
+        self.cook_card.addGroup(FIF.SYNC, "最多做几份", "0 = 一直做到材料不够", self.cook_times)
+        game.addSettingCard(self.cook_card)
+
         self.window_card = SettingCard(FIF.GAME, "游戏窗口", "没找到")
         self.window_state = CaptionLabel("")
         _add_right(self.window_card, self.window_state)
@@ -511,6 +536,15 @@ class App(FluentWindow):
         self.equip_net.checkedChanged.connect(self._save_bug)
         card.addGroup(FIF.SYNC, "打开时换上捕虫网", "自动按住 Tab 在工具轮盘上选捕虫网（只换一次）", self.equip_net)
         self.bug_card = page.add(card)
+
+        card = SwitchCard(
+            FIF.CAFE,
+            "自动吃饭",
+            "力气用光、画面上方弹出「没有力气时无法使用工具…」时按一下 Z，吃右下角快捷栏里的食物（一条提示只按一次）",
+            self.config.auto_eat.enabled,
+        )
+        card.switch.checkedChanged.connect(lambda on: self._set_feature("eat", on))
+        self.eat_card = page.add(card)
         return page
 
     # ------------------------------------------------------------ 热键页
@@ -605,6 +639,7 @@ class App(FluentWindow):
             "pick": self.config.auto_pick.enabled,
             "catch": self.config.auto_catch.enabled,
             "bug": self.config.auto_bug.enabled,
+            "eat": self.config.auto_eat.enabled,
         }[key]
 
     def _set_feature(self, key: str, on: bool) -> None:
@@ -655,6 +690,11 @@ class App(FluentWindow):
         self.config.footprint.after_enter = bool(self.claim_after_enter.isChecked())
         self._save()
 
+    def _save_cook(self, *_args: object) -> None:
+        self.config.cook.recipe = self.recipe.currentData()
+        self.config.cook.max_times = int(self.cook_times.value())
+        self._save()
+
     def _save_bug(self, *_args: object) -> None:
         self.config.auto_bug.equip_net = bool(self.equip_net.isChecked())
         self._save()
@@ -689,10 +729,17 @@ class App(FluentWindow):
         self.engine.quick_start()
 
     def _claim_footprint(self) -> None:
-        if self.engine.status.claiming:
+        if self.claim_btn.property("claiming"):
             self.engine.cancel_claim()
         else:
             self.engine.claim_footprint()
+
+    def _cook(self) -> None:
+        # 按按钮上显示的状态来：做完自动停下的那一下、按钮还没刷新时点「停止烹饪」，不能变成又开始做
+        if self.cook_btn.property("cooking"):
+            self.engine.cancel_cook()
+        else:
+            self.engine.cook()
 
     def _relaunch_admin(self) -> None:
         # 新进程起来要注册同样的热键、操作同一个游戏：先把这边的热键放掉、截图循环暂停
@@ -714,8 +761,10 @@ class App(FluentWindow):
             "toggle_pick": (hk.toggle_pick, lambda: self._toggle(self.engine.toggle_pick)),
             "toggle_catch": (hk.toggle_catch, lambda: self._toggle(self.engine.toggle_catch)),
             "toggle_bug": (hk.toggle_bug, lambda: self._toggle(self.engine.toggle_bug)),
+            "toggle_eat": (hk.toggle_eat, lambda: self._toggle(self.engine.toggle_eat)),
             "toggle_all": (hk.toggle_all, lambda: self._toggle(self.engine.toggle_all)),
             "claim_footprint": (hk.claim_footprint, self.engine.toggle_claim),
+            "cook": (hk.cook, self.engine.toggle_cook),
         }
 
     def _start_hotkey(self, retry_seconds: float = 3.0, announce: bool = False) -> None:
@@ -840,6 +889,7 @@ class App(FluentWindow):
         _set_switch(self.pick_card.switch, self._feature_on("pick"))
         _set_switch(self.catch_card.switch, self._feature_on("catch"))
         _set_switch(self.bug_card.switch, self._feature_on("bug"))
+        _set_switch(self.eat_card.switch, self._feature_on("eat"))
 
     def _poll(self) -> None:
         while not self.logs.empty():
@@ -868,6 +918,11 @@ class App(FluentWindow):
             self.claim_btn.setProperty("claiming", claiming)
             self.claim_btn.setText("停止领取" if claiming else "领取足迹")
             self.claim_btn.setIcon(FIF.PAUSE if claiming else FIF.ACCEPT)
+        cooking = st.cooking
+        if self.cook_btn.property("cooking") != cooking:
+            self.cook_btn.setProperty("cooking", cooking)
+            self.cook_btn.setText("停止烹饪" if cooking else "半自动烹饪")
+            self.cook_btn.setIcon(FIF.PAUSE if cooking else FIF.CAFE)
         self._sync_switches()
         working = self.working_hotkeys()
         for key, _, _, _, hk_name in FEATURES:

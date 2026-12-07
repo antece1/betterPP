@@ -54,6 +54,21 @@ def _check(paths: list[str]) -> None:
         bug = vision.find_bug_marker(frame)
         if bug is not None:
             print(f"  虫子头上的黄色标记：{bug}")
+        if vision.find_hungry_toast(frame) is not None:
+            print("  看到「没有力气时无法使用工具」提示（自动吃饭会按 Z）")
+        cook = vision.cook_start_button(frame)
+        cards = len(vision.recipe_cards(frame))
+        if cards:
+            print(f"  菜谱卡片 {cards} 张（{'是' if vision.recipe_screen(frame) else '不是'}烹饪台菜谱界面）")
+        if cook is not None:
+            recipes = "、".join(
+                f"{name}{vision.find_recipe(frame, key)}"
+                for key, (name, _) in vision.RECIPES.items()
+                if vision.find_recipe(frame, key) is not None
+            )
+            print(
+                f"  烹饪：「开始烹饪」{cook.point} {'能点' if cook.enabled else '灰的'}  看到的菜谱={recipes or '无'}"
+            )
 
 
 def _nogui(config, start_game: bool) -> None:
@@ -76,8 +91,10 @@ def _nogui(config, start_game: bool) -> None:
         "toggle_pick": "自动拾取开关",
         "toggle_catch": "跳过新捕获开关",
         "toggle_bug": "半自动捕虫开关",
+        "toggle_eat": "自动吃饭开关",
         "toggle_all": "全部开关",
         "claim_footprint": "领取络米足迹",
+        "cook": "半自动烹饪",
     }
     hotkey = win32.HotkeyThread(
         {
@@ -85,8 +102,10 @@ def _nogui(config, start_game: bool) -> None:
             "toggle_pick": (hk.toggle_pick, engine.toggle_pick),
             "toggle_catch": (hk.toggle_catch, engine.toggle_catch),
             "toggle_bug": (hk.toggle_bug, engine.toggle_bug),
+            "toggle_eat": (hk.toggle_eat, engine.toggle_eat),
             "toggle_all": (hk.toggle_all, engine.toggle_all),
             "claim_footprint": (hk.claim_footprint, engine.toggle_claim),
+            "cook": (hk.cook, engine.toggle_cook),
         },
         on_error=log,
         labels=labels,
