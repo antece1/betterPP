@@ -54,6 +54,8 @@
 
 ## 运行
 
+更新记录见 [CHANGELOG.md](CHANGELOG.md)。从旧版更新后先跑一次 `uv sync --extra ocr`（0.2.0 起窗口要用 PySide6）。
+
 需要 Windows、Python 3.11/3.12、[uv](https://docs.astral.sh/uv/)。
 
 ```powershell

@@ -1,6 +1,6 @@
 [project]
 name = "betterpp"
-version = "0.1.0"
+version = "0.2.0"
 description = "星布谷地（Petit Planet）辅助工具：快速启动、自动对话、自动拾取、跳过新捕获"
 readme = "README.md"
 license = "GPL-3.0-or-later"
