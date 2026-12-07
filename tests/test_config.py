@@ -1,5 +1,8 @@
 import json
+import sys
 from pathlib import Path
+
+import pytest
 
 from betterpp import win32
 from betterpp.config import OPTION_FIRST, AppConfig
@@ -63,6 +66,19 @@ def test_relaunch_params_use_module() -> None:
     assert win32.relaunch_params([venv_script]) == "-m betterpp"
     assert win32.relaunch_params([venv_script, "--nogui"]) == "-m betterpp --nogui"
     assert win32.relaunch_params(["a", "C:\\with space\\"]) == '-m betterpp "C:\\with space\\\\"'
+    # 打包成 exe 时程序本身就是 sys.executable，只带后面的参数
+    assert win32.relaunch_params([r"C:\BetterPP\BetterPP.exe"], frozen=True) == ""
+    assert win32.relaunch_params([r"C:\BetterPP\BetterPP.exe", "--start"], frozen=True) == "--start"
+
+
+def test_user_dir_next_to_exe_when_frozen(monkeypatch: pytest.MonkeyPatch) -> None:
+    """打包成 exe 时设置放在 exe 旁边；源码运行时放在仓库根目录。"""
+    from betterpp import config
+
+    assert config.user_dir() == Path(config.__file__).resolve().parents[2] / "user"
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", r"C:\Apps\BetterPP\BetterPP.exe")
+    assert config.user_dir() == Path(r"C:\Apps\BetterPP\user")
 
 
 def test_defaults_pick_on_with_hotkeys() -> None:

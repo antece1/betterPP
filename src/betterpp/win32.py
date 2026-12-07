@@ -45,12 +45,15 @@ def is_admin() -> bool:
         return False
 
 
-def relaunch_params(argv: list[str]) -> str:
-    """以管理员重启时传给 python.exe 的参数。
+def relaunch_params(argv: list[str], frozen: bool = False) -> str:
+    """以管理员重启时的命令行参数。
 
-    一律用 -m betterpp 启动：用 uv run betterpp 启动时 sys.argv[0] 是一个不带 .exe 的不存在路径，
-    直接拿它当脚本会立刻报错退出。
+    打包成 BetterPP.exe（frozen）时 sys.executable 就是程序本身，只要原样带上后面的参数。
+    源码运行时 sys.executable 是 python.exe，一律用 -m betterpp 启动：用 uv run betterpp 启动时
+    sys.argv[0] 是一个不带 .exe 的不存在路径，直接拿它当脚本会立刻报错退出。
     """
+    if frozen:
+        return subprocess.list2cmdline(argv[1:])
     return subprocess.list2cmdline(["-m", "betterpp", *argv[1:]])
 
 
@@ -85,7 +88,7 @@ def relaunch_as_admin() -> bool:
     info.fMask = SEE_MASK_NOCLOSEPROCESS
     info.lpVerb = "runas"
     info.lpFile = sys.executable
-    info.lpParameters = relaunch_params(sys.argv)
+    info.lpParameters = relaunch_params(sys.argv, frozen=getattr(sys, "frozen", False))
     info.lpDirectory = os.getcwd()
     info.nShow = 1
     if not shell32.ShellExecuteExW(ctypes.byref(info)) or not info.hProcess:

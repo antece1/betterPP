@@ -10,7 +10,15 @@ import time
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-CONFIG_PATH = Path(__file__).resolve().parents[2] / "user" / "config.json"
+
+def user_dir() -> Path:
+    """设置 / 日志放哪：打包成 BetterPP.exe 时放在 exe 旁边的 user 文件夹，源码运行时放在仓库根目录的 user 文件夹。"""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "user"
+    return Path(__file__).resolve().parents[2] / "user"
+
+
+CONFIG_PATH = user_dir() / "config.json"
 
 # 推进对话的方式
 ADVANCE_SPACE = "space"

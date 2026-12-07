@@ -4,6 +4,30 @@
 
 窗口是 Fluent 风格（PySide6）：左边导航栏分「启动 / 自动功能 / 热键 / 日志 / 设置」，每个功能一张卡片，右上角开关，展开是它的设置；改了自动保存。默认深色，可以在「设置」里换浅色。
 
+![BetterPP 窗口：启动页](docs/images/app-home.png)
+
+## 下载安装
+
+到 [Releases](https://github.com/antece1/betterPP/releases/latest) 下载最新版，两种选一种：
+
+- **`BetterPP-版本-Setup.exe`**（推荐）：安装包。双击安装：
+  - 默认「为所有用户安装」，装在 `C:\Program Files\BetterPP`，安装时要管理员权限；也可以选「只为我安装」，装在 `%LOCALAPPDATA%\Programs\BetterPP`，安装时不用管理员。
+  - 开始菜单里会有 BetterPP；要桌面图标的话在安装时勾上「创建桌面快捷方式」（默认不勾）。
+  - 卸载在 Windows「设置 → 应用」里。
+- **`BetterPP-版本-portable.zip`**：免安装版。解压到任意文件夹，运行里面的 `BetterPP.exe`。
+
+两种都不用装 Python，OCR 也已经带上了。
+
+- 打开时会弹 UAC 问要不要允许，点「是」：游戏以管理员权限运行，不是管理员的程序发过去的按键会被 Windows 拦掉。
+- 安装包没有数字签名，Windows 可能提示「Windows 已保护你的电脑」：点「更多信息」→「仍要运行」。
+- 设置和日志在程序文件夹里的 `user` 文件夹。升级时直接装新版本，设置还在；卸载时 `user` 文件夹会留下，不要了手动删掉。
+- 升级或卸载前先关掉 BetterPP：它开着的时候安装 / 卸载程序会提示先关掉。
+- 命令行用法（`--check`、`--ocr`、`--nogui`）用程序文件夹里的 `BetterPP-cli.exe`，比如 `BetterPP-cli.exe --check 截图.png --ocr`；`BetterPP.exe` 是窗口程序，没有命令行输出。
+
+想从源码运行或者改代码，看下面的「从源码运行」。
+
+## 功能
+
 ### 快速启动
 
 - 点「启动游戏」：启动星布谷地，然后自动点开始界面的「开始游戏」（会先下载 / 加载数据）和「进入游戏」，进到游戏里就停。
@@ -98,7 +122,7 @@
 > ⚠ 官方《星布谷地》公平运营声明禁止「模拟操作」类第三方工具，违者可能被处罚（收回收益、冻结、封号）。
 > 本工具只截图 + 模拟按键鼠标，不读写游戏内存和文件，但仍属于模拟操作，**使用风险自行承担**。
 
-## 运行
+## 从源码运行
 
 更新记录见 [CHANGELOG.md](CHANGELOG.md)。从旧版更新后先跑一次 `uv sync --extra ocr`（0.2.0 起窗口要用 PySide6）。
 
@@ -177,7 +201,38 @@ uv run pytest
 uv run betterpp --check 截图1.png 截图2.png
 ```
 
-`--check` 会对截图跑一遍识别并打印「是否在对话 / 找到几个选项」，识别不准时可以用它看看问题出在哪。
+`--check` 会对截图跑一遍识别并打印「是否在对话 / 找到几个选项」，识别不准时可以用它看看问题出在哪。再加 `--ocr` 会用 OCR 把整张图里的字读出来，用来确认 OCR 能用。
+
+### GUI 测试截图
+
+`tests/test_gui_screenshots.py` 不显示窗口，在后台把主窗口建出来，摆成某个界面测试要检查的样子，检查完截一张图。游戏路径、管理员权限、热键注册都是测试里模拟的。重新生成截图：
+
+```powershell
+uv run --extra ocr python tools/make_screenshots.py
+```
+
+| 截图 | 检查什么 |
+|---|---|
+| <img src="docs/images/gui-tests/01-home.png" width="420"> | 启动页能正常建出来，快速启动按钮显示「启动游戏」。 |
+| <img src="docs/images/gui-tests/02-features.png" width="420"> | 展开「自动对话」卡片，把推进对话改成 F 键，设置马上跟着保存。 |
+| <img src="docs/images/gui-tests/03-hotkey-recording.png" width="420"> | 点热键按钮进入录制，按钮显示「请按下新热键…」，等你按下新热键。 |
+| <img src="docs/images/gui-tests/04-hotkey-duplicate.png" width="420"> | 录到已经给「自动对话开关」用的 F10 时红字提示冲突，不改设置、继续等新热键。 |
+| <img src="docs/images/gui-tests/05-log.png" width="420"> | 日志页每一行都带精确到毫秒的时间，同样的内容也写进了日志文件。 |
+| <img src="docs/images/gui-tests/06-settings.png" width="420"> | 设置页能建出来：主题、设置文件、游戏里显示日志、保存日志文件和关于。 |
+| <img src="docs/images/gui-tests/07-light-theme.png" width="420"> | 在设置里把主题换成浅色后设置跟着改，按浅色主题打开时启动页是浅色的。 |
+| <img src="docs/images/gui-tests/08-cooking.png" width="420"> | 正在半自动烹饪时按钮变成「停止烹饪」，再点一下就停下。 |
+| <img src="docs/images/gui-tests/09-overlay.png" width="420"> | 游戏里的日志浮窗显示最近的操作，连续相同的日志合成一行并标「×2」。 |
+
+## 打包
+
+安装包和免安装 zip 用 PyInstaller + [Inno Setup 6](https://jrsoftware.org/isinfo.php) 生成（Inno Setup：`winget install JRSoftware.InnoSetup`）：
+
+```powershell
+uv sync --extra ocr --group build
+uv run python tools/build_installer.py
+```
+
+生成 `dist/BetterPP-版本-Setup.exe` 和 `dist/BetterPP-版本-portable.zip`，版本号取自 `pyproject.toml`。程序文件夹 `dist/BetterPP` 里有窗口版 `BetterPP.exe`（一打开就要管理员）和命令行版 `BetterPP-cli.exe`。加 `--debug` 是调试版：带命令行窗口、不要求管理员，只生成 `dist/BetterPP` 文件夹。打包配置在 `packaging/`（`betterpp.spec` 给 PyInstaller，`betterpp.iss` 给 Inno Setup）。
 
 ## 已知限制
 

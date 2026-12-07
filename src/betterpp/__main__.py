@@ -1,4 +1,4 @@
-"""入口：python -m betterpp [--nogui] [--start] [--check 图片 ...]"""
+"""入口：python -m betterpp [--nogui] [--start] [--check 图片 ... [--ocr]]"""
 
 from __future__ import annotations
 
@@ -8,12 +8,17 @@ import time
 from pathlib import Path
 
 
-def _check(paths: list[str]) -> None:
-    """对截图跑一遍识别，打印结果（调试 / 确认识别准不准用）。"""
+def _check(paths: list[str], ocr: bool = False) -> None:
+    """对截图跑一遍识别，打印结果（调试 / 确认识别准不准用）。ocr=True 时再用 OCR 读一遍整张图的字。"""
     import cv2
     import numpy as np
 
     from betterpp import vision
+    from betterpp.ocr import RapidOcrReader, ocr_available
+
+    reader = RapidOcrReader() if ocr and ocr_available() else None
+    if ocr and reader is None:
+        print("OCR：没装（uv sync --extra ocr）")
 
     for p in paths:
         try:
@@ -40,6 +45,9 @@ def _check(paths: list[str]) -> None:
             f"  对话框={st.box_ratio:.2f} 名字牌={st.plate_ratio:.2f}  选项=[{opts}]  交互提示={prompt}"
             f"  开始界面按钮={title}  在游戏里={'是' if vision.in_game(frame) else '否'}"
         )
+        if reader is not None:
+            h, w = frame.shape[:2]
+            print(f"  OCR：{reader.read(frame, vision.Rect(0, 0, w, h)) or '（没读到字）'}")
         tab = vision.footprint_tab(frame)
         if tab is not None:
             cards = len(vision.find_claimable_cards(frame)) if tab == "resident" else 0
@@ -138,6 +146,17 @@ def _log_errors_to_file() -> None:
     sys.stderr.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} 启动 ---\n")
 
 
+NO_CONSOLE_HINT = "BetterPP.exe 是窗口程序，没有命令行窗口。\n--check、--ocr、--nogui 请在命令行里运行同一文件夹里的 BetterPP-cli.exe。"
+
+
+def _no_console_hint() -> None:
+    """打包好的 BetterPP.exe 没有命令行窗口：--check 打印的东西看不到，--nogui 会变成关不掉的后台进程。弹窗提示改用 BetterPP-cli.exe。"""
+    import ctypes
+
+    print(NO_CONSOLE_HINT, file=sys.stderr)
+    ctypes.windll.user32.MessageBoxW(None, NO_CONSOLE_HINT, "BetterPP", 0x40)
+
+
 def main() -> None:
     _log_errors_to_file()
     # 先把输出改成 UTF-8：argparse 的中文帮助在输出被重定向（cp1252）时会直接报错
@@ -148,10 +167,14 @@ def main() -> None:
     parser.add_argument("--nogui", action="store_true", help="不开窗口，只在命令行运行")
     parser.add_argument("--start", action="store_true", help="打开后马上启动游戏并自动进入")
     parser.add_argument("--check", nargs="+", metavar="图片", help="对截图跑一遍识别并打印结果")
+    parser.add_argument("--ocr", action="store_true", help="配合 --check：再用 OCR 读出整张图里的字（确认 OCR 能用）")
     args = parser.parse_args()
 
+    if sys.stdout is None and (args.check or args.nogui):
+        _no_console_hint()
+        return
     if args.check:
-        _check(args.check)
+        _check(args.check, ocr=args.ocr)
         return
 
     from betterpp import win32
