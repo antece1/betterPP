@@ -1,172 +1,546 @@
-"""简单的设置窗口（tkinter，不需要额外依赖）。"""
+"""设置窗口：PySide6 + Fluent 风格组件（左边导航栏，右边一张张设置卡片，开关、下拉框，改了自动保存）。
+
+几页：
+- 启动：快速启动游戏、游戏窗口 / 管理员状态、三个自动功能的总开关
+- 自动功能：自动对话、自动拾取、跳过新捕获，每个一张卡片，右上角开关，展开是它的设置
+- 热键：点按钮录新热键
+- 日志
+- 设置（左下角）：主题、设置文件、关于
+
+截图循环（Engine）和热键在别的线程里跑，它们改了开关、写了日志，界面每 200ms 去看一次。
+"""
 
 from __future__ import annotations
 
+import contextlib
+import io
+import os
 import queue
 import sys
 import time
-import tkinter as tk
 from collections.abc import Callable
 from pathlib import Path
-from tkinter import ttk
 
-from betterpp import hotkey, win32
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import (
+    QCloseEvent,
+    QColor,
+    QFocusEvent,
+    QFont,
+    QIcon,
+    QKeyEvent,
+    QLinearGradient,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPaintEvent,
+    QWheelEvent,
+)
+from PySide6.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
+
+# 这个组件库 import 时会往 stdout 打一行广告，吞掉
+with contextlib.redirect_stdout(io.StringIO()):
+    from qfluentwidgets import (
+        BodyLabel,
+        CaptionLabel,
+        ComboBox,
+        ExpandGroupSettingCard,
+        FluentWindow,
+        HyperlinkButton,
+        InfoBar,
+        InfoBarPosition,
+        LineEdit,
+        NavigationItemPosition,
+        PlainTextEdit,
+        PrimaryPushButton,
+        PushButton,
+        ScrollArea,
+        SettingCard,
+        SettingCardGroup,
+        SpinBox,
+        SwitchButton,
+        Theme,
+        TitleLabel,
+        setTheme,
+        setThemeColor,
+    )
+    from qfluentwidgets import FluentIcon as FIF
+
+from betterpp import __version__, hotkey, win32
 from betterpp.config import (
     ADVANCE_CLICK,
     ADVANCE_F,
     ADVANCE_SPACE,
+    CONFIG_PATH,
     OPTION_FIRST,
     OPTION_LAST,
     OPTION_NONE,
     OPTION_RANDOM,
+    THEME_AUTO,
+    THEME_DARK,
+    THEME_LIGHT,
     AppConfig,
 )
 from betterpp.engine import Engine
+from betterpp.game_start import GAME_EXE, find_game_exe
 from betterpp.ocr import ocr_available
+
+REPO_URL = "https://github.com/antece1/betterPP"
+ACCENT = "#e6a23c"  # 跟游戏里按钮的暖黄色搭
 
 ADVANCE_LABELS = {ADVANCE_SPACE: "空格", ADVANCE_F: "F 键", ADVANCE_CLICK: "点击对话框"}
 OPTION_LABELS = {OPTION_FIRST: "第一个", OPTION_LAST: "最后一个", OPTION_RANDOM: "随机", OPTION_NONE: "不自动选"}
-# 热键设置里的几项：(HotkeyConfig 字段名, 显示名)
+THEME_LABELS = {THEME_DARK: "深色", THEME_LIGHT: "浅色", THEME_AUTO: "跟随系统"}
+THEMES = {THEME_DARK: Theme.DARK, THEME_LIGHT: Theme.LIGHT, THEME_AUTO: Theme.AUTO}
+# 热键设置里的几项：(HotkeyConfig 字段名, 显示名, 说明)
 HOTKEY_ACTIONS = [
-    ("toggle_dialogue", "自动对话开关"),
-    ("toggle_pick", "自动拾取开关"),
-    ("toggle_all", "全部开关"),
+    ("toggle_dialogue", "自动对话开关", "开 / 关自动对话"),
+    ("toggle_pick", "自动拾取开关", "开 / 关自动拾取"),
+    ("toggle_catch", "跳过新捕获开关", "开 / 关跳过新捕获提示"),
+    ("toggle_all", "全部开关", "有任何一个开着就全关，都关着就全开"),
 ]
-HOTKEY_LABELS = dict(HOTKEY_ACTIONS)
-WARN = "#b91c1c"
+HOTKEY_LABELS = {name: label for name, label, _ in HOTKEY_ACTIONS}
+# 三个自动功能：(engine.set_enabled 的参数名, 图标, 名字, 启动页上的说明, 对应热键)
+FEATURES = [
+    ("dialogue", FIF.CHAT, "自动对话", "自动推进对话、选第一个选项", "toggle_dialogue"),
+    ("pick", FIF.LEAF, "自动拾取", "出现「F 拾取」就按 F", "toggle_pick"),
+    ("catch", FIF.MESSAGE, "跳过新捕获", "「抓到了！」「上钩了！」「网到了！」气泡自动关掉", "toggle_catch"),
+]
+WARN_COLOR = "#e5484d"
 
 
-class App:
-    def __init__(self, config: AppConfig) -> None:
+def split_words(text: str) -> list[str]:
+    """「分号隔开」的输入框 → 词列表（中英文分号、换行都算）。"""
+    return [p.strip() for p in text.replace(";", "；").replace("\n", "；").split("；") if p.strip()]
+
+
+def _combo(labels: dict[str, str], current: str) -> ComboBox:
+    box = ComboBox()
+    for key, label in labels.items():
+        box.addItem(label, userData=key)
+    keys = list(labels)
+    box.setCurrentIndex(keys.index(current) if current in keys else 0)
+    box.setMinimumWidth(140)
+    return box
+
+
+class _Switch(SwitchButton):
+    """开关。点到开关上的鼠标事件在这里收掉，不再传给外面的卡片（不然点「开 / 关」字会顺带展开 / 收起卡片）。"""
+
+    def mousePressEvent(self, e: QMouseEvent) -> None:
+        super().mousePressEvent(e)
+        e.accept()
+
+    def mouseReleaseEvent(self, e: QMouseEvent) -> None:
+        super().mouseReleaseEvent(e)
+        e.accept()
+
+
+class _SpinBox(SpinBox):
+    """数字框：没点进去时滚轮交给页面滚动，不改数值（不然滚页面时经过它会改掉设置并自动保存）。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, e: QWheelEvent) -> None:
+        if not self.hasFocus():
+            e.ignore()
+            return
+        super().wheelEvent(e)
+
+
+def _switch(on: bool) -> SwitchButton:
+    switch = _Switch()
+    switch.setOnText("开")
+    switch.setOffText("关")
+    switch.setChecked(on)
+    return switch
+
+
+def _set_switch(switch: SwitchButton, on: bool) -> None:
+    """不触发 checkedChanged 地改开关（热键在别的线程改了状态，界面跟着变）。"""
+    if switch.isChecked() != on:
+        switch.blockSignals(True)
+        switch.setChecked(on)
+        switch.blockSignals(False)
+
+
+def _add_right(card: SettingCard, widget: QWidget) -> None:
+    """把控件放到卡片最右边。"""
+    card.hBoxLayout.addWidget(widget, 0, Qt.AlignmentFlag.AlignRight)
+    card.hBoxLayout.addSpacing(16)
+
+
+class Banner(QWidget):
+    """启动页顶上的横幅：渐变底色 + 标题。"""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedHeight(170)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(36, 28, 36, 24)
+        title = TitleLabel("BetterPP")
+        title.setStyleSheet("color: white; font-size: 34px; font-weight: 600; background: transparent;")
+        sub = BodyLabel("星布谷地 · 一键进游戏 · 自动对话 · 自动拾取 · 跳过新捕获")
+        sub.setStyleSheet("color: rgba(255,255,255,0.88); font-size: 15px; background: transparent;")
+        layout.addWidget(title)
+        layout.addWidget(sub)
+        layout.addStretch(1)
+
+    def paintEvent(self, _e: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()), 10, 10)
+        grad = QLinearGradient(0, 0, self.width(), self.height())
+        # 夜空蓝 → 草地绿（开始界面那颗小星球的配色）
+        grad.setColorAt(0.0, QColor(28, 58, 110))
+        grad.setColorAt(0.55, QColor(32, 96, 120))
+        grad.setColorAt(1.0, QColor(58, 140, 88))
+        painter.fillPath(path, grad)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 236, 160, 200))
+        w, h = self.width(), self.height()
+        for fx, fy, r in (
+            (0.62, 0.22, 3),
+            (0.74, 0.5, 2),
+            (0.83, 0.18, 4),
+            (0.9, 0.62, 2),
+            (0.7, 0.8, 3),
+            (0.95, 0.3, 2),
+        ):
+            painter.drawEllipse(QRectF(fx * w - r, fy * h - r, 2 * r, 2 * r))
+
+
+class Page(ScrollArea):
+    """一页：可以滚动，里面从上到下排卡片。"""
+
+    def __init__(self, name: str, title: str | None = None) -> None:
+        super().__init__()
+        self.setObjectName(name)
+        self.view = QWidget()
+        self.view.setObjectName("view")
+        self.column = QVBoxLayout(self.view)
+        self.column.setContentsMargins(36, 24, 36, 36)
+        self.column.setSpacing(16)
+        if title:
+            self.column.addWidget(TitleLabel(title))
+        # 卡片都排在上面，多出来的高度留在最下面（不然几组卡片之间会被拉开）
+        self.column.addStretch(1)
+        self.setWidget(self.view)
+        self.setWidgetResizable(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # 透明底，透出窗口的主题背景
+        self.setStyleSheet("ScrollArea, #view { background: transparent; border: none; }")
+
+    def add(self, widget: QWidget) -> QWidget:
+        self.column.insertWidget(self.column.count() - 1, widget)
+        return widget
+
+
+class SwitchCard(SettingCard):
+    """标题 + 说明 + 右边一个开关。"""
+
+    def __init__(self, icon: FIF, title: str, content: str, on: bool) -> None:
+        super().__init__(icon, title, content)
+        self.base_content = content
+        self.switch = _switch(on)
+        _add_right(self, self.switch)
+
+
+class FeatureCard(ExpandGroupSettingCard):
+    """一个自动功能：右上角开关，点开是它的设置。"""
+
+    def __init__(self, icon: FIF, title: str, content: str, on: bool) -> None:
+        super().__init__(icon, title, content)
+        self.switch = _switch(on)
+        self.addWidget(self.switch)
+
+
+class HotkeyButton(PushButton):
+    """点一下进入录制：按下的下一个热键就是新的热键。Esc / 退格清空，点别处取消。"""
+
+    def __init__(self, name: str, app: App) -> None:
+        super().__init__()
+        self.name = name
+        self.app = app
+        self.setMinimumWidth(170)
+        self.clicked.connect(lambda: app.start_record(name))
+
+    def keyPressEvent(self, e: QKeyEvent) -> None:
+        if self.app.recording != self.name:
+            super().keyPressEvent(e)
+            return
+        vk = e.nativeVirtualKey()
+        if vk:
+            self.app.on_record_key(self.name, vk)
+        e.accept()
+
+    def focusOutEvent(self, e: QFocusEvent) -> None:
+        self.app.cancel_record(self.name)
+        super().focusOutEvent(e)
+
+
+class App(FluentWindow):
+    def __init__(self, config: AppConfig, start_game: bool = False) -> None:
+        super().__init__()
         self.config = config
+        self._start_game_on_run = start_game
         self.logs: queue.Queue[str] = queue.Queue()
         self.engine = Engine(config, self._log)
-        self.root = tk.Tk()
-        self.root.title("BetterPP · 星布谷地自动对话 / 自动拾取")
-        icon = Path(__file__).parent / "assets" / "betterpp.ico"
-        if icon.exists():
-            self.root.iconbitmap(default=str(icon))
-        self.root.geometry("500x780")
-        self.root.protocol("WM_DELETE_WINDOW", self._close)
         self.hotkey: win32.HotkeyThread | None = None
         # 正在录哪个热键（HotkeyConfig 字段名），没在录是 None
-        self._recording: str | None = None
-        self._build()
+        self.recording: str | None = None
+        self._closing = False
+        # 设置里没填路径时，显示自动找到的路径（没改的话仍然存成空 = 自动找）
+        self._detected_game = "" if config.quick_start.game_path else str(find_game_exe("") or "")
 
-    # ------------------------------------------------------------ 界面
+        self.setWindowTitle("BetterPP · 星布谷地")
+        icon = Path(__file__).parent / "assets" / "betterpp.ico"
+        if icon.exists():
+            self.setWindowIcon(QIcon(str(icon)))
+        self.resize(1120, 800)
+        self.setMinimumSize(820, 600)
 
-    def _build(self) -> None:
-        cfg = self.config.auto_dialogue
-        pad = {"padx": 8, "pady": 4}
-        frm = ttk.Frame(self.root)
-        frm.pack(fill="both", expand=True)
+        self.home = self._build_home()
+        self.features = self._build_features()
+        self.hotkeys_page = self._build_hotkeys()
+        self.log_page = self._build_log()
+        self.settings_page = self._build_settings()
+        self.addSubInterface(self.home, FIF.HOME, "启动")
+        self.addSubInterface(self.features, FIF.ROBOT, "自动功能")
+        self.addSubInterface(self.hotkeys_page, FIF.COMMAND_PROMPT, "热键")
+        self.addSubInterface(self.log_page, FIF.HISTORY, "日志")
+        self.addSubInterface(self.settings_page, FIF.SETTING, "设置", NavigationItemPosition.BOTTOM)
+        self.navigationInterface.setExpandWidth(180)
+        self.navigationInterface.setMinimumExpandWidth(900)
 
-        self.status_var = tk.StringVar()
-        ttk.Label(frm, textvariable=self.status_var, justify="left").pack(anchor="w", **pad)
-        if not win32.is_admin():
-            row = ttk.Frame(frm)
-            row.pack(fill="x", **pad)
-            ttk.Label(row, text="⚠ 没有以管理员身份运行，按键可能发不到游戏", foreground="#b45309").pack(side="left")
-            ttk.Button(row, text="以管理员重启", command=self._relaunch_admin).pack(side="right")
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._poll)
 
-        self.dialogue_btn = ttk.Button(frm, command=lambda: self._toggle(self.engine.toggle_dialogue))
-        self.dialogue_btn.pack(fill="x", **pad)
-        self.pick_btn = ttk.Button(frm, command=lambda: self._toggle(self.engine.toggle_pick))
-        self.pick_btn.pack(fill="x", **pad)
+    # ------------------------------------------------------------ 启动页
 
-        box = ttk.LabelFrame(frm, text="自动对话")
-        box.pack(fill="x", **pad)
+    def _build_home(self) -> Page:
+        page = Page("home")
+        page.add(Banner())
 
-        self.advance_var = tk.StringVar(value=ADVANCE_LABELS.get(cfg.advance, "空格"))
-        self._combo(box, 0, "推进对话", self.advance_var, list(ADVANCE_LABELS.values()))
-        self.option_var = tk.StringVar(value=OPTION_LABELS.get(cfg.option_mode, "第一个"))
-        self._combo(box, 1, "有选项时选", self.option_var, list(OPTION_LABELS.values()))
-
-        ttk.Label(box, text="推进前等待 (ms)").grid(row=2, column=0, sticky="w", **pad)
-        self.delay_var = tk.IntVar(value=cfg.before_advance_delay_ms)
-        ttk.Spinbox(box, from_=0, to=3000, increment=50, textvariable=self.delay_var, width=8).grid(
-            row=2, column=1, sticky="w", **pad
+        game = SettingCardGroup("游戏")
+        qs = self.config.quick_start
+        self.start_card = ExpandGroupSettingCard(
+            FIF.PLAY, "快速启动", "启动星布谷地，自动点「开始游戏」「进入游戏」，进到游戏里就停"
         )
+        self.start_btn = PrimaryPushButton(FIF.PLAY_SOLID, "启动游戏")
+        self.start_btn.setMinimumWidth(150)
+        self.start_btn.clicked.connect(self._quick_start)
+        self.start_card.addWidget(self.start_btn)
 
+        path_row = QWidget()
+        row = QHBoxLayout(path_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.game_path = LineEdit()
+        self.game_path.setPlaceholderText(f"没找到，点「浏览」选 {GAME_EXE}")
+        self.game_path.setText(qs.game_path or self._detected_game)
+        self.game_path.setMinimumWidth(300)
+        self.game_path.editingFinished.connect(self._save_quick_start)
+        browse = PushButton(FIF.FOLDER, "浏览")
+        browse.clicked.connect(self._browse_game)
+        row.addWidget(self.game_path)
+        row.addWidget(browse)
+        self.start_card.addGroup(FIF.FOLDER, "游戏路径", "空着 = 自动找（启动器的注册表、默认安装位置）", path_row)
+
+        self.auto_enter = _switch(qs.auto_enter)
+        self.auto_enter.checkedChanged.connect(self._save_quick_start)
+        self.start_card.addGroup(FIF.ROBOT, "自动进入游戏", "自动点「开始游戏」「进入游戏」", self.auto_enter)
+        self.on_launch = _switch(qs.on_launch)
+        self.on_launch.checkedChanged.connect(self._save_quick_start)
+        self.start_card.addGroup(
+            FIF.POWER_BUTTON, "打开 BetterPP 时启动游戏", "也可以用 betterpp --start", self.on_launch
+        )
+        game.addSettingCard(self.start_card)
+
+        self.window_card = SettingCard(FIF.GAME, "游戏窗口", "没找到")
+        self.window_state = CaptionLabel("")
+        _add_right(self.window_card, self.window_state)
+        game.addSettingCard(self.window_card)
+
+        admin = win32.is_admin()
+        self.admin_card = SettingCard(
+            FIF.CERTIFICATE,
+            "管理员权限",
+            "已经是管理员" if admin else "星布谷地以管理员运行，本程序不是管理员时按键会被 Windows 拦掉",
+        )
+        if not admin:
+            btn = PushButton(FIF.SYNC, "以管理员重启")
+            btn.clicked.connect(self._relaunch_admin)
+            _add_right(self.admin_card, btn)
+        game.addSettingCard(self.admin_card)
+        page.add(game)
+
+        quick = SettingCardGroup("自动功能")
+        self.home_switches: dict[str, SwitchCard] = {}
+        for key, icon, title, content, _ in FEATURES:
+            card = SwitchCard(icon, title, content, self._feature_on(key))
+            card.switch.checkedChanged.connect(lambda on, k=key: self._set_feature(k, on))
+            quick.addSettingCard(card)
+            self.home_switches[key] = card
+        page.add(quick)
+
+        self.last_action = CaptionLabel("上一个动作：-")
+        page.add(self.last_action)
+        return page
+
+    # ------------------------------------------------------------ 自动功能页
+
+    def _build_features(self) -> Page:
+        page = Page("features", "自动功能")
+        dlg = self.config.auto_dialogue
         has_ocr = ocr_available()
-        self.ocr_var = tk.BooleanVar(value=cfg.ocr_enabled and has_ocr)
-        ocr_text = "读选项文字 (OCR)" if has_ocr else "读选项文字 (OCR，未安装：uv sync --extra ocr)"
-        ttk.Checkbutton(box, text=ocr_text, variable=self.ocr_var, state="normal" if has_ocr else "disabled").grid(
-            row=3, column=0, columnspan=2, sticky="w", **pad
-        )
-        self.black_var = tk.BooleanVar(value=cfg.click_black_screen)
-        ttk.Checkbutton(box, text="对话结束后点击黑屏", variable=self.black_var).grid(
-            row=4, column=0, columnspan=2, sticky="w", **pad
-        )
 
-        ttk.Label(box, text="优先选（分号隔开）").grid(row=5, column=0, sticky="w", **pad)
-        self.priority_var = tk.StringVar(value="；".join(cfg.priority_keywords))
-        ttk.Entry(box, textvariable=self.priority_var, width=30).grid(row=5, column=1, sticky="we", **pad)
-        ttk.Label(box, text="不自动选（分号隔开）").grid(row=6, column=0, sticky="w", **pad)
-        self.pause_var = tk.StringVar(value="；".join(cfg.pause_keywords))
-        ttk.Entry(box, textvariable=self.pause_var, width=30).grid(row=6, column=1, sticky="we", **pad)
-        box.columnconfigure(1, weight=1)
+        card = FeatureCard(FIF.CHAT, "自动对话", "自动推进对话；有选项时按规则选（默认第一个）", dlg.enabled)
+        card.switch.checkedChanged.connect(lambda on: self._set_feature("dialogue", on))
+        self.advance = _combo(ADVANCE_LABELS, dlg.advance)
+        self.advance.currentIndexChanged.connect(self._save_dialogue)
+        card.addGroup(
+            FIF.RIGHT_ARROW,
+            "推进对话",
+            "空格最稳：F 在大世界是「交互」，对话刚结束时多按一下可能又搭上话。跳过新捕获也用这个键",
+            self.advance,
+        )
+        self.option_mode = _combo(OPTION_LABELS, dlg.option_mode)
+        self.option_mode.currentIndexChanged.connect(self._save_dialogue)
+        card.addGroup(FIF.MENU, "有选项时选", "任务相关的金色选项总是优先", self.option_mode)
+        self.delay = _SpinBox()
+        self.delay.setRange(0, 3000)
+        self.delay.setSingleStep(50)
+        self.delay.setSuffix(" ms")
+        self.delay.setValue(dlg.before_advance_delay_ms)
+        self.delay.valueChanged.connect(self._save_dialogue)
+        card.addGroup(FIF.STOP_WATCH, "推进前等待", "想看清台词就调大", self.delay)
+        self.ocr = _switch(dlg.ocr_enabled and has_ocr)
+        self.ocr.setEnabled(has_ocr)
+        self.ocr.checkedChanged.connect(self._save_dialogue)
+        card.addGroup(
+            FIF.FONT, "读选项文字 (OCR)", "关键词功能要用到" if has_ocr else "没装：uv sync --extra ocr", self.ocr
+        )
+        self.black = _switch(dlg.click_black_screen)
+        self.black.checkedChanged.connect(self._save_dialogue)
+        card.addGroup(FIF.BRIGHTNESS, "对话结束后点击黑屏", "对话结束 10 秒内碰到黑屏就点一下", self.black)
+        self.priority = LineEdit()
+        self.priority.setText("；".join(dlg.priority_keywords))
+        self.priority.setPlaceholderText("分号隔开")
+        self.priority.setMinimumWidth(360)
+        self.priority.editingFinished.connect(self._save_dialogue)
+        card.addGroup(FIF.ACCEPT, "优先选", "选项里有这些词就选它", self.priority)
+        self.pause_words = LineEdit()
+        self.pause_words.setText("；".join(dlg.pause_keywords))
+        self.pause_words.setMinimumWidth(360)
+        self.pause_words.editingFinished.connect(self._save_dialogue)
+        card.addGroup(FIF.PAUSE, "不自动选", "选项里有这些词就停下等你选（商店、送礼等菜单）", self.pause_words)
+        self.dialogue_card = page.add(card)
 
-        pick_box = ttk.LabelFrame(frm, text="自动拾取（出现「F 拾取」就按 F）")
-        pick_box.pack(fill="x", **pad)
-        ttk.Label(pick_box, text="不拾取（分号隔开）").grid(row=0, column=0, sticky="w", **pad)
-        self.blacklist_var = tk.StringVar(value="；".join(self.config.auto_pick.blacklist))
-        ttk.Entry(pick_box, textvariable=self.blacklist_var, width=30).grid(row=0, column=1, sticky="we", **pad)
+        card = FeatureCard(
+            FIF.LEAF,
+            "自动拾取",
+            "出现「F 拾取」提示就按 F；查看、NPC 名字等别的交互不按",
+            self.config.auto_pick.enabled,
+        )
+        card.switch.checkedChanged.connect(lambda on: self._set_feature("pick", on))
+        self.blacklist = LineEdit()
+        self.blacklist.setText("；".join(self.config.auto_pick.blacklist))
+        self.blacklist.setMinimumWidth(360)
+        self.blacklist.editingFinished.connect(self._save_pick)
         hint = "只对「拾取」后面还带字的提示（如「拾取雪球」）有用"
-        hint += "" if has_ocr else "；没装 OCR 时这种提示一律不拾取"
-        ttk.Label(pick_box, text=hint, foreground="#6b7280", wraplength=440).grid(
-            row=1, column=0, columnspan=2, sticky="w", **pad
+        hint += "" if has_ocr else "；没装 OCR 时这种一律不捡"
+        card.addGroup(FIF.REMOVE_FROM, "不拾取", hint, self.blacklist)
+        self.pick_card = page.add(card)
+
+        card = SwitchCard(
+            FIF.MESSAGE,
+            "跳过新捕获",
+            "抓到 / 钓到 / 网到新东西时的「抓到了！第一次…」气泡，字出来就关掉（没有名字的自言自语气泡也算）",
+            self.config.auto_catch.enabled,
         )
-        pick_box.columnconfigure(1, weight=1)
+        card.switch.checkedChanged.connect(lambda on: self._set_feature("catch", on))
+        self.catch_card = page.add(card)
+        return page
 
-        ttk.Button(frm, text="保存设置", command=self._apply).pack(fill="x", **pad)
+    # ------------------------------------------------------------ 热键页
 
-        hk_box = ttk.LabelFrame(frm, text="热键（点按钮，再按下新热键；Esc 清空）")
-        hk_box.pack(fill="x", **pad)
-        self.hotkey_buttons: dict[str, ttk.Button] = {}
-        self.hotkey_notes: dict[str, tk.StringVar] = {}
-        for row, (name, label) in enumerate(HOTKEY_ACTIONS):
-            ttk.Label(hk_box, text=label).grid(row=row, column=0, sticky="w", **pad)
-            btn = ttk.Button(hk_box, width=18, command=lambda n=name: self._start_record(n))
-            btn.grid(row=row, column=1, sticky="w", **pad)
-            btn.bind("<KeyPress>", lambda e, n=name: self._on_record_key(n, e))
-            btn.bind("<FocusOut>", lambda _e, n=name: self._cancel_record(n))
+    def _build_hotkeys(self) -> Page:
+        page = Page("hotkeys", "热键")
+        page.add(BodyLabel("点右边的按钮，再按下新热键；Esc / 退格清空。游戏在前台时也能用。"))
+        group = SettingCardGroup("全局热键")
+        self.hotkey_buttons: dict[str, HotkeyButton] = {}
+        self.hotkey_cards: dict[str, SettingCard] = {}
+        for name, label, content in HOTKEY_ACTIONS:
+            card = SettingCard(FIF.COMMAND_PROMPT, label, content)
+            btn = HotkeyButton(name, self)
+            _add_right(card, btn)
+            group.addSettingCard(card)
             self.hotkey_buttons[name] = btn
-            note = tk.StringVar()
-            ttk.Label(hk_box, textvariable=note, foreground=WARN, wraplength=220).grid(
-                row=row, column=2, sticky="w", **pad
-            )
-            self.hotkey_notes[name] = note
-        hk_box.columnconfigure(2, weight=1)
+            self.hotkey_cards[name] = card
+        page.add(group)
         self._refresh_hotkey_buttons()
+        return page
 
-        self.log_box = tk.Listbox(frm, height=8)
-        self.log_box.pack(fill="both", expand=True, **pad)
+    # ------------------------------------------------------------ 日志 / 设置页
 
-    def _combo(self, parent: ttk.LabelFrame, row: int, label: str, var: tk.StringVar, values: list[str]) -> None:
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=8, pady=4)
-        ttk.Combobox(parent, textvariable=var, values=values, state="readonly", width=12).grid(
-            row=row, column=1, sticky="w", padx=8, pady=4
-        )
+    def _build_log(self) -> Page:
+        page = Page("log", "日志")
+        self.log_view = PlainTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setMinimumHeight(480)
+        self.log_view.setMaximumBlockCount(1000)
+        font = QFont("Consolas")
+        font.setPointSize(10)
+        self.log_view.setFont(font)
+        page.add(self.log_view)
+        return page
 
-    # ------------------------------------------------------------ 操作
+    def _build_settings(self) -> Page:
+        page = Page("settings", "设置")
+        look = SettingCardGroup("外观")
+        theme_card = SettingCard(FIF.PALETTE, "主题", "窗口的深色 / 浅色")
+        self.theme = _combo(THEME_LABELS, self.config.ui_theme)
+        self.theme.currentIndexChanged.connect(self._change_theme)
+        _add_right(theme_card, self.theme)
+        look.addSettingCard(theme_card)
+        page.add(look)
 
-    def _apply(self) -> None:
-        cfg = self.config.auto_dialogue
-        cfg.advance = next(k for k, v in ADVANCE_LABELS.items() if v == self.advance_var.get())
-        cfg.option_mode = next(k for k, v in OPTION_LABELS.items() if v == self.option_var.get())
-        try:
-            cfg.before_advance_delay_ms = min(3000, max(0, int(self.delay_var.get())))
-            self.delay_var.set(cfg.before_advance_delay_ms)
-        except (tk.TclError, ValueError):
-            pass
-        cfg.ocr_enabled = bool(self.ocr_var.get())
-        cfg.click_black_screen = bool(self.black_var.get())
-        cfg.priority_keywords = _split(self.priority_var.get())
-        cfg.pause_keywords = _split(self.pause_var.get())
-        self.config.auto_pick.blacklist = _split(self.blacklist_var.get())
-        if self._save():
-            self._log("设置已保存")
+        files = SettingCardGroup("文件")
+        cfg_card = SettingCard(FIF.DOCUMENT, "设置文件", str(CONFIG_PATH))
+        open_btn = PushButton(FIF.FOLDER, "打开文件夹")
+        open_btn.clicked.connect(lambda: _open_folder(CONFIG_PATH.parent))
+        _add_right(cfg_card, open_btn)
+        files.addSettingCard(cfg_card)
+        page.add(files)
+
+        about = SettingCardGroup("关于")
+        about_card = SettingCard(FIF.INFO, f"BetterPP v{__version__}", "星布谷地辅助工具 · GPL-3.0 开源")
+        _add_right(about_card, HyperlinkButton(REPO_URL, "GitHub"))
+        about.addSettingCard(about_card)
+        page.add(about)
+        return page
+
+    # ------------------------------------------------------------ 开关 / 保存
+
+    def _feature_on(self, key: str) -> bool:
+        return {
+            "dialogue": self.config.auto_dialogue.enabled,
+            "pick": self.config.auto_pick.enabled,
+            "catch": self.config.auto_catch.enabled,
+        }[key]
+
+    def _set_feature(self, key: str, on: bool) -> None:
+        self.engine.set_enabled(**{key: on})
+        self._save()
+        self._sync_switches()
+
+    def _toggle(self, action: Callable[[], None]) -> None:
+        # 热键线程里调用：只改设置，界面由 _poll 跟着变
+        action()
+        self._save()
 
     def _save(self) -> bool:
         try:
@@ -176,17 +550,59 @@ class App:
             self._log(f"保存设置失败：{e}")
             return False
 
-    def _toggle(self, action: Callable[[], None]) -> None:
-        # 可能在热键线程里调用
-        action()
+    def _save_dialogue(self, *_args: object) -> None:
+        cfg = self.config.auto_dialogue
+        cfg.advance = self.advance.currentData()
+        cfg.option_mode = self.option_mode.currentData()
+        cfg.before_advance_delay_ms = int(self.delay.value())
+        cfg.ocr_enabled = bool(self.ocr.isChecked())
+        cfg.click_black_screen = bool(self.black.isChecked())
+        cfg.priority_keywords = split_words(self.priority.text())
+        cfg.pause_keywords = split_words(self.pause_words.text())
         self._save()
+
+    def _save_pick(self, *_args: object) -> None:
+        self.config.auto_pick.blacklist = split_words(self.blacklist.text())
+        self._save()
+
+    def _save_quick_start(self, *_args: object) -> None:
+        qs = self.config.quick_start
+        path = self.game_path.text().strip().strip('"')
+        qs.game_path = "" if path == self._detected_game else path
+        qs.auto_enter = bool(self.auto_enter.isChecked())
+        qs.on_launch = bool(self.on_launch.isChecked())
+        self._save()
+
+    def _change_theme(self, *_args: object) -> None:
+        self.config.ui_theme = self.theme.currentData()
+        apply_theme(self.config.ui_theme)
+        self._save()
+
+    def _browse_game(self) -> None:
+        current = Path(self.game_path.text().strip().strip('"') or ".")
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            f"选择 {GAME_EXE}",
+            str(current.parent if current.suffix else current),
+            f"{GAME_EXE} ({GAME_EXE});;程序 (*.exe)",
+        )
+        if path:
+            self.game_path.setText(str(Path(path)))
+            self._save_quick_start()
+
+    def _quick_start(self) -> None:
+        if self.engine.status.starting:
+            self.engine.cancel_start()
+            return
+        self._save_quick_start()
+        self.engine.quick_start()
 
     def _relaunch_admin(self) -> None:
         # 新进程起来要注册同样的热键、操作同一个游戏：先把这边的热键放掉、截图循环暂停
         self.engine.paused.set()
         self._stop_hotkey()
         if win32.relaunch_as_admin():
-            self._close()
+            self.close()
             return
         self.engine.paused.clear()
         self._start_hotkey(retry_seconds=0)  # 是自己刚放掉的，注册不上就是被占了，不用重试
@@ -199,40 +615,44 @@ class App:
         return {
             "toggle_dialogue": (hk.toggle_dialogue, lambda: self._toggle(self.engine.toggle_dialogue)),
             "toggle_pick": (hk.toggle_pick, lambda: self._toggle(self.engine.toggle_pick)),
+            "toggle_catch": (hk.toggle_catch, lambda: self._toggle(self.engine.toggle_catch)),
             "toggle_all": (hk.toggle_all, lambda: self._toggle(self.engine.toggle_all)),
         }
 
     def _start_hotkey(self, retry_seconds: float = 3.0, announce: bool = False) -> None:
         """起热键线程。不在这里等注册结果（注册不上时要重试几秒，等的话窗口会卡住），由 _hotkey_ready 去看。"""
-        self.hotkey = win32.HotkeyThread(
+        thread = win32.HotkeyThread(
             self._bindings(), on_error=self._log, retry_seconds=retry_seconds, labels=HOTKEY_LABELS
         )
-        self.hotkey.start()
-        self.root.after(50, self._hotkey_ready, self.hotkey, announce)
+        self.hotkey = thread
+        thread.start()
+        QTimer.singleShot(50, lambda: self._hotkey_ready(thread, announce))
 
     def _hotkey_ready(self, thread: win32.HotkeyThread, announce: bool) -> None:
-        if thread is not self.hotkey:
+        if thread is not self.hotkey or self._closing:
             return  # 已经换成新的线程了
         if not thread.ok.is_set():
-            self.root.after(100, self._hotkey_ready, thread, announce)
+            QTimer.singleShot(100, lambda: self._hotkey_ready(thread, announce))
             return
-        for name, var in self.hotkey_notes.items():
-            if name != self._recording:
-                var.set(thread.failures.get(name, ""))
+        for name in self.hotkey_cards:
+            if name != self.recording:
+                self._set_hotkey_note(name, thread.failures.get(name, ""))
         for name, reason in thread.failures.items():
             self._log(f"热键「{HOTKEY_LABELS[name]}」{getattr(self.config.hotkeys, name)} 不能用：{reason}")
         if announce:
-            keys = "，".join(f"{HOTKEY_LABELS[name]} {key}" for name, key in self._working_hotkeys().items())
+            keys = "，".join(f"{HOTKEY_LABELS[name]} {key}" for name, key in self.working_hotkeys().items())
             self._log(f"已启动。热键：{keys or '没有'}")
 
-    def _working_hotkeys(self) -> dict[str, str]:
+    def working_hotkeys(self) -> dict[str, str]:
         """真正注册上、按了会起作用的热键：{名字: 热键文字}。"""
         thread = self.hotkey
-        if thread is None or not thread.ok.is_set() or self._recording is not None:
+        if thread is None or not thread.ok.is_set() or self.recording is not None:
             return {}
         hk = self.config.hotkeys
         return {
-            name: getattr(hk, name) for name, _ in HOTKEY_ACTIONS if getattr(hk, name) and name not in thread.failures
+            name: getattr(hk, name)
+            for name, _, _ in HOTKEY_ACTIONS
+            if getattr(hk, name) and name not in thread.failures
         }
 
     def _stop_hotkey(self) -> None:
@@ -241,56 +661,69 @@ class App:
             self.hotkey.join(1)
             self.hotkey = None
 
+    def _set_hotkey_note(self, name: str, problem: str) -> None:
+        """卡片的说明行：平时是这个热键干什么，有问题时换成问题（红字）。"""
+        card = self.hotkey_cards[name]
+        default = next(content for n, _, content in HOTKEY_ACTIONS if n == name)
+        card.contentLabel.setText(f"⚠ {problem}" if problem else default)
+        card.contentLabel.setStyleSheet(f"color: {WARN_COLOR};" if problem else "")
+
     def _refresh_hotkey_buttons(self) -> None:
         for name, btn in self.hotkey_buttons.items():
-            if name != self._recording:
-                btn.configure(text=getattr(self.config.hotkeys, name) or "未设置")
+            if name != self.recording:
+                btn.setText(getattr(self.config.hotkeys, name) or "未设置")
 
-    def _start_record(self, name: str) -> None:
-        if self._recording == name:
+    def start_record(self, name: str) -> None:
+        if self.recording == name:
             return
-        if self._recording is not None:
-            self._cancel_record(self._recording)
+        if self.recording is not None:
+            self.cancel_record(self.recording)
         # 已注册的热键按下去窗口收不到（被系统拦走了），录之前先全部放掉
         self._stop_hotkey()
-        self._recording = name
-        self.hotkey_buttons[name].configure(text="请按下新热键…")
-        self.hotkey_notes[name].set("Esc / 退格清空，点别处取消")
-        self.hotkey_buttons[name].focus_set()
+        self.recording = name
+        btn = self.hotkey_buttons[name]
+        btn.setText("请按下新热键…")
+        self._set_hotkey_note(name, "")
+        self.hotkey_cards[name].contentLabel.setText("按下新热键；Esc / 退格清空，点别处取消")
+        btn.setFocus()
+        btn.grabKeyboard()
 
-    def _on_record_key(self, name: str, event: tk.Event) -> str | None:
-        if self._recording != name:
-            return None
-        result = hotkey.record_key(event.keycode, win32.modifier_state())
+    def on_record_key(self, name: str, vk: int) -> None:
+        if self.recording != name:
+            return
+        result = hotkey.record_key(vk, win32.modifier_state())
         if result.kind == "wait":
-            return "break"
+            return
         if result.kind == "reject":
-            self.hotkey_notes[name].set(result.message)
-            return "break"
+            self._set_hotkey_note(name, result.message)
+            return
         text = result.text if result.kind == "set" else ""
         if text:
             new = hotkey.parse_hotkey(text)
-            for other, label in HOTKEY_ACTIONS:
+            for other, label, _ in HOTKEY_ACTIONS:
                 value = getattr(self.config.hotkeys, other)
                 if other != name and value and hotkey.check_hotkey(value) is None and hotkey.parse_hotkey(value) == new:
-                    self.hotkey_notes[name].set(f"{text} 已经给「{label}」用了")
-                    return "break"
+                    self._set_hotkey_note(name, f"{text} 已经给「{label}」用了")
+                    return
         setattr(self.config.hotkeys, name, text)
         self._save()
         self._log(f"热键「{HOTKEY_LABELS[name]}」改为 {text or '未设置'}")
         self._finish_record()
-        # 不让 F10 / Alt 再去触发窗口菜单之类的默认行为
-        return "break"
 
-    def _cancel_record(self, name: str) -> None:
-        if self._recording == name:
+    def cancel_record(self, name: str) -> None:
+        if self.recording == name:
             self._finish_record()
 
     def _finish_record(self) -> None:
-        self._recording = None
+        name = self.recording
+        self.recording = None
+        if name is not None:
+            self.hotkey_buttons[name].releaseKeyboard()
+            self._set_hotkey_note(name, "")
         self._refresh_hotkey_buttons()
-        self.root.focus_set()
-        # 刚才是自己放掉的，不用等别的进程：注册不上就是被占用了，不重试（免得窗口卡几秒）
+        if self._closing:
+            return
+        # 刚才是自己放掉的，不用等别的进程：注册不上就是被占用了，不重试（免得卡几秒）
         self._start_hotkey(retry_seconds=0)
 
     # ------------------------------------------------------------ 日志 / 状态
@@ -299,42 +732,79 @@ class App:
         # 可能从截图线程 / 热键线程调用，放进队列由界面线程显示
         self.logs.put(f"{time.strftime('%H:%M:%S')} {text}")
 
+    def _sync_switches(self) -> None:
+        for key, card in self.home_switches.items():
+            _set_switch(card.switch, self._feature_on(key))
+        _set_switch(self.dialogue_card.switch, self._feature_on("dialogue"))
+        _set_switch(self.pick_card.switch, self._feature_on("pick"))
+        _set_switch(self.catch_card.switch, self._feature_on("catch"))
+
     def _poll(self) -> None:
         while not self.logs.empty():
-            self.log_box.insert("end", self.logs.get())
-            if self.log_box.size() > 500:
-                self.log_box.delete(0)
-            self.log_box.see("end")
+            line = self.logs.get()
+            self.log_view.appendPlainText(line)
+            message = line.split(" ", 1)[-1]
+            if message.startswith(("启动游戏失败", "没找到游戏", "保存设置失败")):
+                InfoBar.warning("", message, parent=self, position=InfoBarPosition.TOP_RIGHT, duration=5000)
         st = self.engine.status
-        game = f"{st.size[0]}x{st.size[1]}，{'在前台' if st.foreground else '不在前台'}" if st.game_found else "没找到"
-        self.status_var.set(
-            f"游戏窗口：{game}\n管理员：{'是' if st.admin else '否'}　　上一个动作：{st.last_action or '-'}"
-        )
-        working = self._working_hotkeys()
-        for btn, label, on, key in (
-            (self.dialogue_btn, "自动对话", st.dialogue_enabled, working.get("toggle_dialogue")),
-            (self.pick_btn, "自动拾取", st.pick_enabled, working.get("toggle_pick")),
-        ):
-            how = f"点这里或按 {key} 切换" if key else "点这里切换"
-            btn.configure(text=f"{label}：{'开' if on else '关'}（{how}）")
-        self.root.after(200, self._poll)
+        if st.game_found:
+            self.window_card.contentLabel.setText(f"{st.size[0]}x{st.size[1]}")
+            self.window_state.setText("在前台" if st.foreground else "不在前台")
+        else:
+            self.window_card.contentLabel.setText("没找到（游戏没开，或者还在启动）")
+            self.window_state.setText("")
+        self.last_action.setText(f"上一个动作：{st.last_action or '-'}")
+        starting = st.starting
+        if self.start_btn.property("starting") != starting:
+            self.start_btn.setProperty("starting", starting)
+            self.start_btn.setText("停止自动进入" if starting else "启动游戏")
+            self.start_btn.setIcon(FIF.PAUSE if starting else FIF.PLAY_SOLID)
+        self._sync_switches()
+        working = self.working_hotkeys()
+        for key, _, _, _, hk_name in FEATURES:
+            card = self.home_switches[key]
+            hk = working.get(hk_name)
+            card.contentLabel.setText(f"{card.base_content}　·　热键 {hk}" if hk else card.base_content)
 
-    def _close(self) -> None:
+    def closeEvent(self, e: QCloseEvent) -> None:
+        self._closing = True
+        self._timer.stop()
         self.engine.stop()
+        if self.recording is not None:
+            self.hotkey_buttons[self.recording].releaseKeyboard()
+            self.recording = None
         self._stop_hotkey()
-        self.root.destroy()
+        super().closeEvent(e)
 
     def run(self) -> None:
         self.engine.start()
         self._start_hotkey(announce=True)
+        if self._start_game_on_run:
+            self.engine.quick_start()
+        self._timer.start(200)
         self._poll()
-        self.root.mainloop()
+        self.show()
+        self.expand_navigation()
+
+    def expand_navigation(self) -> None:
+        """左边导航栏默认展开（图标 + 文字）；窗口拉窄到 900 以下会自动收起。"""
+        if self.width() >= 900:
+            self.navigationInterface.expand(useAni=False)
 
 
-def _split(text: str) -> list[str]:
-    return [p.strip() for p in text.replace(";", "；").replace("\n", "；").split("；") if p.strip()]
+def apply_theme(name: str) -> None:
+    setTheme(THEMES.get(name, Theme.DARK))
+    setThemeColor(ACCENT)
 
 
-def main(config: AppConfig) -> None:
-    App(config).run()
-    sys.exit(0)
+def _open_folder(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    os.startfile(path)
+
+
+def main(config: AppConfig, start_game: bool = False) -> None:
+    app = QApplication.instance() or QApplication(sys.argv)
+    apply_theme(config.ui_theme)
+    window = App(config, start_game)
+    window.run()
+    sys.exit(app.exec())

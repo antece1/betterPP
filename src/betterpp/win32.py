@@ -167,6 +167,32 @@ def is_minimized(hwnd: int) -> bool:
     return bool(user32.IsIconic(hwnd))
 
 
+def bring_to_front(hwnd: int) -> bool:
+    """把窗口放到前台（最小化了先还原）。Windows 不一定答应，返回是否成功。"""
+    if user32.IsIconic(hwnd):
+        # 用异步版：游戏刚启动时窗口可能好几秒不响应，同步版会一直等着，截图循环就卡住了
+        user32.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
+    return bool(user32.SetForegroundWindow(hwnd))
+
+
+def process_running(name: str) -> bool:
+    """有没有叫 name（如 PetitPlanet.exe）的进程在运行。窗口还没出来的那几秒也算。"""
+    psapi = ctypes.WinDLL("psapi")
+    pids = (wintypes.DWORD * 4096)()
+    needed = wintypes.DWORD()
+    if not psapi.EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(needed)):
+        return False
+    count = needed.value // ctypes.sizeof(wintypes.DWORD)
+    return any(_process_name(pid).lower() == name.lower() for pid in pids[:count] if pid)
+
+
+def start_program(path: str, directory: str) -> bool:
+    """启动程序（工作目录设成 directory）。游戏要管理员权限而本程序不是管理员时，会弹 UAC，点「否」返回 False。"""
+    shell32.ShellExecuteW.restype = ctypes.c_void_p
+    result = shell32.ShellExecuteW(None, "open", path, None, directory, 1)  # SW_SHOWNORMAL
+    return (result or 0) > 32
+
+
 # ---------------------------------------------------------------- 截图
 
 

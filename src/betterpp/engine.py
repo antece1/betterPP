@@ -1,4 +1,4 @@
-"""截图循环：找游戏窗口 → 截图 → 交给自动拾取、自动对话。"""
+"""截图循环：找游戏窗口 → 截图 → 交给自动进入游戏 / 自动拾取 / 跳过新捕获 / 自动对话。"""
 
 from __future__ import annotations
 
@@ -8,9 +8,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from betterpp import win32
+from betterpp.auto_catch import AutoCatch
 from betterpp.auto_dialogue import AutoDialogue
 from betterpp.auto_pick import AutoPick
 from betterpp.config import AppConfig
+from betterpp.game_start import GAME_EXE, AutoEnter, find_game_exe
 from betterpp.ocr import RapidOcrReader, ocr_available
 
 # 游戏窗口没找到时，多久重新找一次
@@ -27,6 +29,8 @@ class EngineStatus:
     foreground: bool = False
     dialogue_enabled: bool = False
     pick_enabled: bool = False
+    catch_enabled: bool = False
+    starting: bool = False  # 正在自动点开始界面的按钮
     last_action: str = ""
 
 
@@ -39,6 +43,7 @@ class Engine(threading.Thread):
             admin=win32.is_admin(),
             dialogue_enabled=config.auto_dialogue.enabled,
             pick_enabled=config.auto_pick.enabled,
+            catch_enabled=config.auto_catch.enabled,
         )
         self._stop = threading.Event()
         # 暂停：以管理员重启时，新旧两个进程别同时操作游戏
@@ -51,14 +56,27 @@ class Engine(threading.Thread):
         # 两个功能各用各的 sink：发键前查的是各自的开关，关掉一个不会拦住另一个
         dialogue_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_dialogue.enabled))
         pick_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_pick.enabled))
+        catch_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_catch.enabled))
         self.dialogue = AutoDialogue(config.auto_dialogue, dialogue_sink, reader=reader, log=log)
         self.pick = AutoPick(config.auto_pick, pick_sink, reader=reader, log=log)
+        # 跳过气泡用的键跟「推进对话」的设置一样
+        self.catch = AutoCatch(config.auto_catch, catch_sink, lambda: config.auto_dialogue.advance, log=log)
         # 开关可能在热键线程里按下，状态清空交给截图线程自己做，避免和正在跑的 on_frame 抢。
         # 两个功能分开记：开关自动拾取不能顺带把自动对话的「防绕圈」记录清掉
         self._reset_dialogue = threading.Event()
         self._reset_pick = threading.Event()
+        self._reset_catch = threading.Event()
         # 几个开关可能同时从界面线程和热键线程来
         self._toggle_lock = threading.Lock()
+        # 快速启动：界面线程只发请求，启动游戏、点按钮都在截图线程里做
+        # （本程序不是管理员时启动游戏会弹 UAC，那期间启动调用一直不返回，不能卡住界面）
+        self._start_request = threading.Event()
+        self._cancel_request = threading.Event()
+        self._enter: AutoEnter | None = None
+        self._enter_deadline = 0.0
+        self._enter_saw_window = False
+        self._enter_focused = False
+        self._enter_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(self._enter is not None))
 
     # ------------------------------------------------------------ 开关
 
@@ -70,13 +88,23 @@ class Engine(threading.Thread):
         with self._toggle_lock:
             self._set(pick=not self.config.auto_pick.enabled)
 
+    def toggle_catch(self) -> None:
+        with self._toggle_lock:
+            self._set(catch=not self.config.auto_catch.enabled)
+
     def toggle_all(self) -> None:
         """有任何一个开着就全关，都关着就全开。"""
         with self._toggle_lock:
-            on = not (self.config.auto_dialogue.enabled or self.config.auto_pick.enabled)
-            self._set(dialogue=on, pick=on)
+            cfg = self.config
+            on = not (cfg.auto_dialogue.enabled or cfg.auto_pick.enabled or cfg.auto_catch.enabled)
+            self._set(dialogue=on, pick=on, catch=on)
 
-    def _set(self, dialogue: bool | None = None, pick: bool | None = None) -> None:
+    def set_enabled(self, dialogue: bool | None = None, pick: bool | None = None, catch: bool | None = None) -> None:
+        """直接设成开 / 关（界面上的开关用）。"""
+        with self._toggle_lock:
+            self._set(dialogue=dialogue, pick=pick, catch=catch)
+
+    def _set(self, dialogue: bool | None = None, pick: bool | None = None, catch: bool | None = None) -> None:
         if dialogue is not None and dialogue != self.config.auto_dialogue.enabled:
             self.config.auto_dialogue.enabled = dialogue
             self.status.dialogue_enabled = dialogue
@@ -87,9 +115,87 @@ class Engine(threading.Thread):
             self.status.pick_enabled = pick
             self._reset_pick.set()
             self.log(f"自动拾取：{'开' if pick else '关'}")
+        if catch is not None and catch != self.config.auto_catch.enabled:
+            self.config.auto_catch.enabled = catch
+            self.status.catch_enabled = catch
+            self._reset_catch.set()
+            self.log(f"跳过新捕获：{'开' if catch else '关'}")
 
     def stop(self) -> None:
         self._stop.set()
+
+    # ------------------------------------------------------------ 快速启动
+
+    def quick_start(self) -> None:
+        """启动游戏（已经在运行就不再启动），然后自动点「开始游戏」「进入游戏」。可以从任何线程调用。"""
+        self._cancel_request.clear()
+        self._start_request.set()
+
+    def cancel_start(self) -> None:
+        """不再自动点开始界面的按钮（游戏不会被关掉）。"""
+        self._start_request.clear()
+        self._cancel_request.set()
+
+    def _begin_start(self) -> None:
+        if self._enter is not None:
+            self.log("已经在自动进入游戏了")
+            return
+        qs = self.config.quick_start
+        if self._hwnd or win32.process_running(GAME_EXE):
+            self.log("游戏已经在运行")
+        else:
+            exe = find_game_exe(qs.game_path)
+            if exe is None:
+                self.log("没找到游戏：请在「快速启动」里选 PetitPlanet.exe")
+                return
+            # 不是管理员时这里会弹 UAC，一直等到点了「是 / 否」才返回。这期间界面上显示「正在启动」
+            self.status.starting = True
+            ok = win32.start_program(str(exe), str(exe.parent))
+            # 等 UAC 那会儿又点了「启动游戏」的话，那次不算（不然点了「否」马上又弹一个 UAC）
+            self._start_request.clear()
+            if not ok:
+                self.status.starting = False
+                self.log(f"启动游戏失败（UAC 点了「否」，或者文件打不开）：{exe}")
+                return
+            self.log(f"已启动游戏：{exe}")
+            self._next_find = 0.0  # 马上开始找窗口
+        if not qs.auto_enter:
+            self.status.starting = False
+            return
+        self._enter = AutoEnter(self._enter_sink, log=self.log)
+        self._enter_deadline = time.monotonic() + qs.timeout_s
+        self._enter_saw_window = False
+        self._enter_focused = False
+        self.status.starting = True
+        self.log("自动进入游戏：看到「开始游戏」「进入游戏」就点")
+
+    def _end_start(self, message: str) -> None:
+        self._enter = None
+        self.status.starting = False
+        self.log(message)
+
+    def _check_start(self) -> None:
+        """处理开始 / 取消请求，检查超时、窗口有没有被关掉。"""
+        if self._cancel_request.is_set():
+            self._cancel_request.clear()
+            if self._enter is not None:
+                self._end_start("已停止自动进入游戏")
+        if self._start_request.is_set():
+            self._start_request.clear()
+            self._begin_start()
+        if self._enter is None:
+            return
+        if time.monotonic() > self._enter_deadline:
+            minutes = round(self.config.quick_start.timeout_s / 60)
+            self._end_start(f"等了 {minutes} 分钟还没进游戏，停止自动点击")
+        elif self._hwnd is not None:
+            self._enter_saw_window = True
+            if not self._enter_focused:
+                # 游戏窗口刚出来时放到前台一次（点按钮要游戏在前台）。只放一次，玩家切走了就不再抢
+                self._enter_focused = True
+                win32.bring_to_front(self._hwnd)
+        elif self._enter_saw_window:
+            self._end_start("游戏窗口关了，停止自动进入游戏（更新完要重启的话，再点一次「启动游戏」）")
 
     # ------------------------------------------------------------ 循环
 
@@ -136,12 +242,17 @@ class Engine(threading.Thread):
         if self._reset_pick.is_set():
             self._reset_pick.clear()
             self.pick.reset()
+        if self._reset_catch.is_set():
+            self._reset_catch.clear()
+            self.catch.reset()
         self._refresh_window()
+        self._check_start()
         st = self.status
         hwnd = self._hwnd
         st.game_found = hwnd is not None
         dialogue_on = st.dialogue_enabled = self.config.auto_dialogue.enabled
         pick_on = st.pick_enabled = self.config.auto_pick.enabled
+        catch_on = st.catch_enabled = self.config.auto_catch.enabled
         if hwnd is None:
             st.foreground = False
             return
@@ -155,11 +266,20 @@ class Engine(threading.Thread):
         if not self._warned_ratio and abs(win.width / win.height - 16 / 9) > 0.02:
             self._warned_ratio = True
             self.log(f"游戏窗口是 {win.width}x{win.height}，不是 16:9，识别可能不准")
-        if not (dialogue_on or pick_on) or not st.foreground or self.paused.is_set():
+        entering = self._enter is not None
+        if not (dialogue_on or pick_on or catch_on or entering) or not st.foreground or self.paused.is_set():
             return
         frame = self._capture.grab(win)
-        # 拾取提示只在大世界出现，对话时不会有；两个都跑，互不影响
-        for feature, on in ((self.pick, pick_on), (self.dialogue, dialogue_on)):
+        if self._enter is not None:
+            action = self._enter.on_frame(frame)
+            if action:
+                st.last_action = action
+            if self._enter.done:
+                self._end_start("已进入游戏")
+        # 自动拾取、自动对话照常跑：开始界面上没有对话框和「F」提示，它们不会乱按；
+        # 进游戏后没认出来（比如一进来是没有界面的过场）也不会耽误它们
+        # 拾取提示只在大世界出现，对话框要有名字牌，新捕获气泡没有名字牌：三个看的画面不重叠，都跑，互不影响
+        for feature, on in ((self.pick, pick_on), (self.catch, catch_on), (self.dialogue, dialogue_on)):
             if on:
                 action = feature.on_frame(frame)
                 if action:

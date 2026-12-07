@@ -7,6 +7,9 @@
 - 选项：屏幕右侧一排深色（或金色）胶囊，用颜色 + 形状找。
 - 交互提示：大世界里靠近物品 / NPC 时，屏幕中间偏右出现一排深色胶囊，当前选中的那条左边有个「F」图标。
   拾取提示和「查看」、NPC 名字长得一样，只有文字不同，所以先找「F」图标，再看它右边的文字是不是「拾取」。
+- 没有名字牌的气泡：新捕获的提示（「抓到了！」「上钩了！」「网到了！第一次…」）、角色自言自语，
+  和对话框一模一样，只是没有左上角的名字牌，也不会有选项。按推进键关掉。
+- 开始界面：底部中间一行黄字按钮「• 开始游戏 •」，点了以后下载 / 加载数据，然后同一个位置换成「• 进入游戏 •」。
 """
 
 from __future__ import annotations
@@ -38,6 +41,10 @@ BOX_LEFT_STRIP = (690, 1100, 745, 1300)
 BOX_TOP_STRIP = (1000, 1030, 1600, 1045)
 # 名字牌左边一段（名字文字从 x≈760 开始）
 PLATE_STRIP = (715, 995, 745, 1040)
+# 对话框中间写字的区域（没有名字牌的气泡用它判断字出来没有）
+BOX_TEXT_AREA = (800, 1120, 1760, 1330)
+# 字出来了：这块区域里非米色像素（字）的占比。空气泡 0，刚打出一两个字约 0.01，一整句 0.07-0.10
+BUBBLE_TEXT_MIN_RATIO = 0.02
 # 对话框中心，「点击对话框」推进时点这里
 BOX_CENTER = (1280, 1220)
 # 选项出现的范围：屏幕右侧
@@ -66,6 +73,15 @@ PROMPT_PILL_SAMPLE = (68, 3, 93, 28)
 PROMPT_TEXT_BOX = (98, -12, 458, 44)
 # 「拾取」后面还有没有字（「拾取雪球」这种）：两个字的提示到 F+192 就结束了
 PROMPT_EXTRA_TEXT_BOX = (204, -3, 438, 35)
+
+# ---- 开始界面的按钮。两个文字模板都是 172x50，2560 画面里左上角在 (1194, 1150)。
+# 录下的开始界面上都是 1.00（1080p 0.96），别的画面（加载、黑屏、大世界）最高 0.68
+TITLE_BUTTON_ROI = (1050, 1050, 1510, 1300)
+TITLE_BUTTONS = {"start_game.png": "开始游戏", "enter_game.png": "进入游戏"}
+TITLE_BUTTON_THRESHOLD = 0.85
+# 模板匹配只看明暗变化不看亮度：画面整体变暗（弹窗的半透明黑底、淡入淡出）时分数照样是 1。
+# 所以再数一下按钮里亮黄色的像素，至少要有模板的这么多倍才算按钮真的露在外面、能点
+TITLE_BUTTON_YELLOW_RATIO = 0.6
 
 
 @dataclass(frozen=True)
@@ -294,6 +310,32 @@ def analyze(frame: np.ndarray) -> DialogueState:
 
 
 @dataclass(frozen=True)
+class NamelessBubble:
+    """没有名字牌的米色气泡（新捕获提示 / 自言自语）。"""
+
+    text_ratio: float  # 气泡中间字的像素占比
+
+    @property
+    def has_text(self) -> bool:
+        """字已经开始出来了（气泡刚弹出时是空的，那时候按键没用）。"""
+        return self.text_ratio >= BUBBLE_TEXT_MIN_RATIO
+
+
+def find_nameless_bubble(frame: np.ndarray) -> NamelessBubble | None:
+    """底部有米色气泡、但没有名字牌，并且大世界界面没出来（气泡正在收起时不算）→ 返回气泡；否则 None。"""
+    left = color_ratio(frame, BOX_LEFT_STRIP, CREAM_BGR, 14)
+    top = color_ratio(frame, BOX_TOP_STRIP, CREAM_BGR, 14)
+    if min(left, top) < 0.9 or color_ratio(frame, PLATE_STRIP, PLATE_BGR, 16) >= 0.2:
+        return None
+    if world_ui_visible(frame):
+        return None
+    x0, y0, x1, y1 = _scaled_box(frame, BOX_TEXT_AREA)
+    roi = frame[y0:y1, x0:x1].astype(np.int16)
+    ink = np.abs(roi - np.array(CREAM_BGR, dtype=np.int16)).max(axis=2) > 35
+    return NamelessBubble(float(ink.mean()))
+
+
+@dataclass(frozen=True)
 class InteractPrompt:
     """大世界里当前选中的交互提示（左边带「F」图标的那一条）。"""
 
@@ -359,3 +401,43 @@ def black_ratio(frame: np.ndarray) -> float:
     h = frame.shape[0]
     mid = cv2.cvtColor(frame[h // 3 : h * 2 // 3], cv2.COLOR_BGR2GRAY)
     return float((mid == 0).mean())
+
+
+@dataclass(frozen=True)
+class TitleButton:
+    """开始界面底部的「开始游戏」/「进入游戏」按钮。"""
+
+    text: str
+    rect: Rect
+    score: float
+
+
+def _yellow_ratio(img: np.ndarray) -> float:
+    """按钮文字那种亮黄色（BGR 约 (55, 213, 250)）的像素占比。"""
+    b, g, r = img[..., 0].astype(np.int16), img[..., 1].astype(np.int16), img[..., 2].astype(np.int16)
+    return float(((r > 220) & (g > 170) & (b < 120)).mean())
+
+
+def find_title_button(frame: np.ndarray) -> TitleButton | None:
+    """找开始界面的按钮；不在开始界面、按钮还没出来、或者被弹窗压暗了时返回 None。"""
+    best: TitleButton | None = None
+    px_box = _scaled_box(frame, TITLE_BUTTON_ROI)
+    scale = round(scale_of(frame), 4)
+    for name, text in TITLE_BUTTONS.items():
+        score, (x, y) = _match_at(frame, name, px_box)
+        if score < TITLE_BUTTON_THRESHOLD or (best is not None and score <= best.score):
+            continue
+        tpl = _template(name, scale)
+        patch = frame[y : y + tpl.shape[0], x : x + tpl.shape[1]]
+        if _yellow_ratio(patch) < TITLE_BUTTON_YELLOW_RATIO * _yellow_ratio(tpl):
+            continue
+        best = TitleButton(text, Rect(x, y, tpl.shape[1], tpl.shape[0]), score)
+    return best
+
+
+def in_game(frame: np.ndarray) -> bool:
+    """已经进到游戏里了：大世界界面（左上角手机 / F 交互提示）或者正在对话。
+
+    刚进游戏时经常直接是一段对话，这时手机图标是藏起来的，所以对话框也算。
+    """
+    return is_dialogue_box(frame)[0] or world_ui_visible(frame)

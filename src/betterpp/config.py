@@ -23,6 +23,11 @@ OPTION_LAST = "last"
 OPTION_RANDOM = "random"
 OPTION_NONE = "none"
 
+# 窗口主题
+THEME_DARK = "dark"
+THEME_LIGHT = "light"
+THEME_AUTO = "auto"
+
 # 星布谷地邻居 / 商店菜单里常见的选项：选了会进别的界面或绕回同一个菜单，碰到就停下等人选。
 # 只有装了 OCR（能读出选项文字）时才生效。
 DEFAULT_PAUSE_KEYWORDS = [
@@ -84,13 +89,39 @@ class AutoPickConfig:
 
 
 @dataclass
+class AutoCatchConfig:
+    """自动跳过新捕获提示（「抓到了！」「上钩了！」「网到了！」这种没有名字牌的气泡，自言自语的气泡也算）。"""
+
+    enabled: bool = True
+    # 字出来以后要连续几帧都看到气泡才按
+    stable_checks: int = 2
+    # 按完以后气泡还在（第一下只是把字补完），隔多久再按
+    interval_ms: int = 500
+
+
+@dataclass
+class QuickStartConfig:
+    """快速启动：启动游戏，并自动点「开始游戏」「进入游戏」。"""
+
+    # PetitPlanet.exe 的完整路径；空 = 自动找（启动器写的注册表，再找默认安装位置）
+    game_path: str = ""
+    # 启动后自动点开始界面的按钮，直到进入游戏
+    auto_enter: bool = True
+    # 自动点按钮最多等多久（秒）。第一次点「开始游戏」可能要下载更新，留长一点
+    timeout_s: int = 600
+    # 打开 BetterPP 时顺便启动游戏
+    on_launch: bool = False
+
+
+@dataclass
 class HotkeyConfig:
     """全局热键，空字符串 = 不设。格式如 F10、Ctrl+Alt+K。"""
 
-    # 自动对话、自动拾取一起开关（有任何一个开着就全关，都关着就全开）
+    # 自动对话、自动拾取、跳过新捕获一起开关（有任何一个开着就全关，都关着就全开）
     toggle_all: str = ""
     toggle_dialogue: str = "F10"
     toggle_pick: str = "F8"
+    toggle_catch: str = ""
 
 
 @dataclass
@@ -102,8 +133,12 @@ class AppConfig:
     window_titles: list[str] = field(default_factory=lambda: ["PetitPlanet", "星布谷地", "Petit Planet"])
     # 截图间隔
     capture_interval_ms: int = 50
+    # 窗口主题：dark（默认）/ light / auto（跟随系统）
+    ui_theme: str = THEME_DARK
     auto_dialogue: AutoDialogueConfig = field(default_factory=AutoDialogueConfig)
     auto_pick: AutoPickConfig = field(default_factory=AutoPickConfig)
+    auto_catch: AutoCatchConfig = field(default_factory=AutoCatchConfig)
+    quick_start: QuickStartConfig = field(default_factory=QuickStartConfig)
 
     def save(self, path: Path = CONFIG_PATH) -> None:
         """写到临时文件再替换，两个线程同时保存、或保存到一半退出都不会留下半截文件。"""
@@ -165,12 +200,15 @@ _SECTIONS: dict[str, type] = {
     "hotkeys": HotkeyConfig,
     "auto_dialogue": AutoDialogueConfig,
     "auto_pick": AutoPickConfig,
+    "auto_catch": AutoCatchConfig,
+    "quick_start": QuickStartConfig,
 }
 
 # 有固定取值的字段
 _CHOICES = {
     "advance": {ADVANCE_SPACE, ADVANCE_F, ADVANCE_CLICK},
     "option_mode": {OPTION_FIRST, OPTION_LAST, OPTION_RANDOM, OPTION_NONE},
+    "ui_theme": {THEME_DARK, THEME_LIGHT, THEME_AUTO},
 }
 # 数值字段的范围
 _RANGES = {
@@ -182,6 +220,7 @@ _RANGES = {
     "capture_interval_ms": (10, 1000),
     "stable_checks": (1, 10),
     "repress_ms": (100, 5000),
+    "timeout_s": (60, 3600),
 }
 
 

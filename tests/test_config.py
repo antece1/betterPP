@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from betterpp import win32
@@ -127,3 +128,16 @@ def test_hotkey_thread_reports_problems_with_labels() -> None:
 
 def test_stop_unstarted_hotkey_thread_returns() -> None:
     win32.HotkeyThread({"a": ("F7", lambda: None)}).stop()
+
+
+def test_quick_start_section(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps({"quick_start": {"game_path": "D:/PP/PetitPlanet.exe", "timeout_s": 5, "on_launch": "yes"}}),
+        encoding="utf-8",
+    )
+    cfg = AppConfig.load(path)
+    assert cfg.quick_start.game_path == "D:/PP/PetitPlanet.exe"
+    assert cfg.quick_start.timeout_s == 60  # 夹到下限
+    assert cfg.quick_start.on_launch is False  # 类型不对用默认值
+    assert cfg.quick_start.auto_enter is True

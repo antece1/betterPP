@@ -1,0 +1,317 @@
+"""快速启动：开始界面按钮识别、自动点按钮的流程、找游戏路径、引擎里的开始 / 取消。"""
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from betterpp import game_start, vision
+from betterpp.config import AppConfig
+from betterpp.engine import Engine
+from betterpp.game_start import GAME_EXE, RETRY_SECONDS, AutoEnter, find_game_exe
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def load(name: str) -> np.ndarray:
+    img = cv2.imread(str(FIXTURES / f"{name}.webp"))
+    assert img is not None, name
+    return img
+
+
+START = load("title_start_game")
+LOADING = load("title_loading")
+ENTER = load("title_enter_game")
+DIALOGUE = load("dialogue_plain")
+WORLD = load("world_prompt_pick_grass")
+BLACK = load("black_screen")
+
+
+def big(frame: np.ndarray) -> np.ndarray:
+    return cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_CUBIC)
+
+
+# ------------------------------------------------------------ 识别
+
+
+@pytest.mark.parametrize("frame", [START, big(START)], ids=["720p", "1080p"])
+def test_finds_start_button(frame: np.ndarray) -> None:
+    button = vision.find_title_button(frame)
+    assert button is not None and button.text == "开始游戏"
+    # 点的是屏幕底部中间
+    s = vision.scale_of(frame)
+    cx, cy = button.rect.center
+    assert abs(cx - 1280 * s) < 10 * s and abs(cy - 1175 * s) < 10 * s
+
+
+@pytest.mark.parametrize("frame", [ENTER, big(ENTER)], ids=["720p", "1080p"])
+def test_finds_enter_button(frame: np.ndarray) -> None:
+    button = vision.find_title_button(frame)
+    assert button is not None and button.text == "进入游戏"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "title_loading",
+        "black_screen",
+        "world_beach",
+        "world_prompt_pick_grass",
+        "world_inventory",
+        "dialogue_plain",
+        "dialogue_two_options",
+        "catch_popup",
+        "chapter_banner",
+    ],
+)
+def test_no_button_elsewhere(name: str) -> None:
+    assert vision.find_title_button(load(name)) is None
+
+
+@pytest.mark.parametrize("frame", [START, ENTER], ids=["start", "enter"])
+@pytest.mark.parametrize("dim", [0.5, 0.3, 0.08])
+def test_darkened_button_is_not_clickable(frame: np.ndarray, dim: float) -> None:
+    """弹窗的半透明黑底压着、或者正在淡入：模板分数照样很高，但不能点。"""
+    dark = (frame.astype(np.float32) * dim).astype(np.uint8)
+    assert vision.find_title_button(dark) is None
+    grey = (frame.astype(np.float32) * 0.4 + 40).astype(np.uint8)
+    assert vision.find_title_button(grey) is None
+
+
+@pytest.mark.parametrize("name", ["dialogue_plain", "world_prompt_pick_grass", "world_after_pick", "chapter_banner"])
+def test_in_game(name: str) -> None:
+    assert vision.in_game(load(name))
+
+
+@pytest.mark.parametrize("name", ["title_start_game", "title_loading", "title_enter_game", "black_screen"])
+def test_not_in_game(name: str) -> None:
+    assert not vision.in_game(load(name))
+
+
+# ------------------------------------------------------------ 自动点按钮
+
+
+class FakeSink:
+    def __init__(self) -> None:
+        self.clicks: list[tuple[int, int]] = []
+        self.allow = True
+
+    def click(self, x: int, y: int) -> bool:
+        if not self.allow:
+            return False
+        self.clicks.append((x, y))
+        return True
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 100.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def make() -> tuple[AutoEnter, FakeSink, Clock]:
+    sink, clock = FakeSink(), Clock()
+    return AutoEnter(sink, clock=clock), sink, clock
+
+
+def test_full_startup_clicks_both_buttons() -> None:
+    """开始游戏 → 数据加载 → 进入游戏 → 进到对话：两个按钮各点一次，然后结束。"""
+    enter, sink, clock = make()
+    assert enter.on_frame(START) is None  # 第一帧先不点（按钮可能正在淡入）
+    assert enter.on_frame(START) == "enter-click"
+    for _ in range(5):
+        clock.t += 0.05
+        assert enter.on_frame(START) is None  # 点完按钮还在：先等等
+    for _ in range(10):
+        clock.t += 0.05
+        assert enter.on_frame(LOADING) is None
+    assert enter.on_frame(ENTER) is None
+    assert enter.on_frame(ENTER) == "enter-click"  # 换了个按钮，马上点
+    for _ in range(5):
+        clock.t += 0.05
+        assert enter.on_frame(BLACK) is None
+    assert enter.on_frame(DIALOGUE) is None
+    assert enter.on_frame(DIALOGUE) is None
+    assert enter.on_frame(DIALOGUE) == "entered"
+    assert enter.done and enter.clicks == 2 and len(sink.clicks) == 2
+    assert enter.on_frame(START) is None  # 结束以后什么都不做
+
+
+def test_retries_same_button_after_a_while() -> None:
+    """点了按钮却还在（没点上，或者「进入游戏」要点两次）：隔一会儿再点。"""
+    enter, sink, clock = make()
+    enter.on_frame(ENTER)
+    assert enter.on_frame(ENTER) == "enter-click"
+    clock.t += RETRY_SECONDS - 0.1
+    assert enter.on_frame(ENTER) is None
+    clock.t += 0.2
+    assert enter.on_frame(ENTER) == "enter-click"
+    assert len(sink.clicks) == 2
+
+
+def test_retry_after_button_disappears_and_comes_back() -> None:
+    """「进入游戏」点了以后开始下载、按钮消失，下完又出来：再点一次。"""
+    enter, sink, clock = make()
+    enter.on_frame(ENTER)
+    enter.on_frame(ENTER)
+    for _ in range(200):
+        clock.t += 0.05
+        enter.on_frame(LOADING)
+    assert enter.on_frame(ENTER) is None
+    assert enter.on_frame(ENTER) == "enter-click"
+    assert len(sink.clicks) == 2
+
+
+def test_waits_when_click_cannot_be_sent() -> None:
+    """游戏不在前台点不了：不算点过，回到前台马上点。"""
+    enter, sink, _ = make()
+    sink.allow = False
+    for _ in range(3):
+        assert enter.on_frame(START) is None
+    sink.allow = True
+    assert enter.on_frame(START) == "enter-click"
+
+
+def test_world_without_hud_is_not_entered_but_clicks_nothing() -> None:
+    enter, sink, _ = make()
+    for _ in range(10):
+        assert enter.on_frame(load("world_beach")) is None
+    assert not enter.done and sink.clicks == []
+
+
+def test_flicker_resets_in_game_count() -> None:
+    enter, _, _ = make()
+    enter.on_frame(DIALOGUE)
+    enter.on_frame(DIALOGUE)
+    enter.on_frame(BLACK)
+    enter.on_frame(DIALOGUE)
+    assert not enter.done
+
+
+# ------------------------------------------------------------ 找游戏
+
+
+def test_find_exe_prefers_configured(tmp_path: Path) -> None:
+    exe = tmp_path / "custom" / GAME_EXE
+    exe.parent.mkdir()
+    exe.write_bytes(b"")
+    reg = tmp_path / "reg"
+    reg.mkdir()
+    (reg / GAME_EXE).write_bytes(b"")
+    assert find_game_exe(str(exe), registry=lambda: [reg]) == exe
+    # 填的是文件夹、带引号也行
+    assert find_game_exe(f'"{exe.parent}"', registry=lambda: [reg]) == exe
+
+
+def test_find_exe_falls_back_to_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(game_start, "DEFAULT_GAME_DIRS", [])
+    (tmp_path / GAME_EXE).write_bytes(b"")
+    # 设置里的路径不存在 → 用注册表里的
+    assert find_game_exe(str(tmp_path / "gone" / GAME_EXE), registry=lambda: [tmp_path]) == tmp_path / GAME_EXE
+    assert find_game_exe("", registry=lambda: [tmp_path / "gone"]) is None
+
+
+def test_registry_lookup_does_not_crash() -> None:
+    assert all(isinstance(p, Path) for p in game_start.registry_install_dirs())
+
+
+# ------------------------------------------------------------ 引擎
+
+
+def make_engine(monkeypatch: pytest.MonkeyPatch, running: bool, exe: Path | None = Path("C:/g/PetitPlanet.exe")):
+    from betterpp import engine as engine_mod
+
+    started: list[tuple[str, str]] = []
+    monkeypatch.setattr(engine_mod.win32, "process_running", lambda _name: running)
+    monkeypatch.setattr(engine_mod.win32, "start_program", lambda p, d: started.append((p, d)) or True)
+    monkeypatch.setattr(engine_mod, "find_game_exe", lambda _configured: exe)
+    cfg = AppConfig()
+    logs: list[str] = []
+    return Engine(cfg, logs.append), cfg, logs, started
+
+
+def test_quick_start_launches_and_waits_for_buttons(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, _, logs, started = make_engine(monkeypatch, running=False)
+    engine.quick_start()
+    engine._check_start()
+    assert started == [(str(Path("C:/g/PetitPlanet.exe")), str(Path("C:/g")))]
+    assert engine.status.starting and engine._enter is not None
+    # 再点一次：不会再启动一个
+    engine.quick_start()
+    engine._check_start()
+    assert len(started) == 1 and logs[-1] == "已经在自动进入游戏了"
+    engine.cancel_start()
+    engine._check_start()
+    assert not engine.status.starting and engine._enter is None
+
+
+def test_quick_start_does_not_relaunch_running_game(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, _, logs, started = make_engine(monkeypatch, running=True)
+    engine.quick_start()
+    engine._check_start()
+    assert started == [] and "游戏已经在运行" in logs
+    assert engine.status.starting  # 停在开始界面的话照样帮着点
+
+
+def test_quick_start_without_game(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, _, logs, started = make_engine(monkeypatch, running=False, exe=None)
+    engine.quick_start()
+    engine._check_start()
+    assert started == [] and not engine.status.starting
+    assert logs[-1].startswith("没找到游戏")
+
+
+def test_quick_start_auto_enter_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, cfg, _, started = make_engine(monkeypatch, running=False)
+    cfg.quick_start.auto_enter = False
+    engine.quick_start()
+    engine._check_start()
+    assert len(started) == 1 and not engine.status.starting
+
+
+def test_declined_uac_does_not_retry_queued_click(monkeypatch: pytest.MonkeyPatch) -> None:
+    """UAC 弹着的时候又点了一次「启动游戏」，UAC 点「否」以后不会马上再弹一个。"""
+    from betterpp import engine as engine_mod
+
+    engine, _, logs, _ = make_engine(monkeypatch, running=False)
+    calls: list[str] = []
+
+    def declined(path: str, _directory: str) -> bool:
+        calls.append(path)
+        engine.quick_start()  # 等 UAC 时又点了一次
+        assert engine.status.starting  # 界面上显示正在启动
+        return False
+
+    monkeypatch.setattr(engine_mod.win32, "start_program", declined)
+    engine.quick_start()
+    engine._check_start()
+    engine._check_start()
+    assert len(calls) == 1 and not engine.status.starting
+    assert logs[-1].startswith("启动游戏失败")
+
+
+def test_quick_start_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, _, logs, _ = make_engine(monkeypatch, running=False)
+    engine.quick_start()
+    engine._check_start()
+    engine._enter_deadline = 0.0
+    engine._check_start()
+    assert not engine.status.starting and "还没进游戏" in logs[-1]
+
+
+def test_quick_start_stops_when_window_closes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from betterpp import engine as engine_mod
+
+    monkeypatch.setattr(engine_mod.win32, "bring_to_front", lambda _hwnd: True)
+    engine, _, logs, _ = make_engine(monkeypatch, running=False)
+    engine.quick_start()
+    engine._check_start()
+    engine._hwnd = 1234
+    engine._check_start()
+    assert engine.status.starting
+    engine._hwnd = None
+    engine._check_start()
+    assert not engine.status.starting and "窗口关了" in logs[-1]

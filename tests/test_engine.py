@@ -32,7 +32,19 @@ def test_toggle_pick_does_not_reset_dialogue() -> None:
 def test_toggle_all_only_resets_what_changed() -> None:
     engine, cfg, logs = make()
     cfg.auto_pick.enabled = False
+    cfg.auto_catch.enabled = False
     engine.toggle_all()  # 自动对话开着 → 全关：只有自动对话变了
     assert logs == ["自动对话：关"]
     assert engine._reset_dialogue.is_set()
     assert not engine._reset_pick.is_set()
+
+
+def test_toggle_all_includes_catch() -> None:
+    engine, cfg, logs = make()
+    engine.toggle_all()  # 全关
+    assert not cfg.auto_catch.enabled and engine._reset_catch.is_set()
+    engine.toggle_catch()  # 只开跳过新捕获
+    engine.toggle_all()  # 有开着的 → 全关
+    assert (cfg.auto_dialogue.enabled, cfg.auto_pick.enabled, cfg.auto_catch.enabled) == (False, False, False)
+    engine.set_enabled(pick=True)
+    assert cfg.auto_pick.enabled and logs[-1] == "自动拾取：开"

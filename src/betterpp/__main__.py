@@ -1,4 +1,4 @@
-"""入口：python -m betterpp [--nogui] [--check 图片 ...]"""
+"""入口：python -m betterpp [--nogui] [--start] [--check 图片 ...]"""
 
 from __future__ import annotations
 
@@ -33,13 +33,16 @@ def _check(paths: list[str]) -> None:
             if pr is None
             else f"{'拾取' if pr.pick else '其他'}{'（后面还有字）' if pr.extra_text else ''} 分数={pr.pick_score:.2f}"
         )
+        button = vision.find_title_button(frame)
+        title = "无" if button is None else f"{button.text} 分数={button.score:.2f}"
         print(
             f"{Path(p).name}: {'对话中' if st.in_dialogue else '不在对话'}"
             f"  对话框={st.box_ratio:.2f} 名字牌={st.plate_ratio:.2f}  选项=[{opts}]  交互提示={prompt}"
+            f"  开始界面按钮={title}  在游戏里={'是' if vision.in_game(frame) else '否'}"
         )
 
 
-def _nogui(config) -> None:
+def _nogui(config, start_game: bool) -> None:
     from betterpp import win32
     from betterpp.engine import Engine
 
@@ -48,11 +51,17 @@ def _nogui(config) -> None:
 
     engine = Engine(config, log)
     hk = config.hotkeys
-    labels = {"toggle_dialogue": "自动对话开关", "toggle_pick": "自动拾取开关", "toggle_all": "全部开关"}
+    labels = {
+        "toggle_dialogue": "自动对话开关",
+        "toggle_pick": "自动拾取开关",
+        "toggle_catch": "跳过新捕获开关",
+        "toggle_all": "全部开关",
+    }
     hotkey = win32.HotkeyThread(
         {
             "toggle_dialogue": (hk.toggle_dialogue, engine.toggle_dialogue),
             "toggle_pick": (hk.toggle_pick, engine.toggle_pick),
+            "toggle_catch": (hk.toggle_catch, engine.toggle_catch),
             "toggle_all": (hk.toggle_all, engine.toggle_all),
         },
         on_error=log,
@@ -60,6 +69,8 @@ def _nogui(config) -> None:
     )
     engine.start()
     hotkey.start()
+    if start_game:
+        engine.quick_start()
     hotkey.ok.wait(4)
     for name, reason in hotkey.failures.items():
         log(f"热键「{labels[name]}」{getattr(hk, name)} 不能用：{reason}（改 user/config.json 里的 hotkeys）")
@@ -92,6 +103,7 @@ def main() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(prog="betterpp", description="星布谷地自动对话 / 自动拾取")
     parser.add_argument("--nogui", action="store_true", help="不开窗口，只在命令行运行")
+    parser.add_argument("--start", action="store_true", help="打开后马上启动游戏并自动进入")
     parser.add_argument("--check", nargs="+", metavar="图片", help="对截图跑一遍识别并打印结果")
     args = parser.parse_args()
 
@@ -102,7 +114,6 @@ def main() -> None:
     from betterpp import win32
     from betterpp.config import AppConfig
 
-    win32.set_dpi_aware()
     config, can_save = AppConfig.load_checked()
     if can_save:
         try:
@@ -111,12 +122,15 @@ def main() -> None:
             print(f"保存设置失败：{e}", file=sys.stderr)
     if not win32.is_admin():
         print("提示：没有以管理员身份运行。游戏是管理员权限时，按键会被 Windows 拦掉。", file=sys.stderr)
+    start_game = args.start or config.quick_start.on_launch
     if args.nogui:
-        _nogui(config)
+        # 坐标要按物理像素算（125% 缩放的屏幕上不然会点歪）。有窗口时 Qt 会自己设好，这里只管没窗口的情况
+        win32.set_dpi_aware()
+        _nogui(config, start_game)
     else:
         from betterpp.gui import main as gui_main
 
-        gui_main(config)
+        gui_main(config, start_game)
 
 
 if __name__ == "__main__":
