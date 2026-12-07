@@ -2,7 +2,7 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号按 [语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.修订号`，加新功能升次版本，只修 bug 升修订号。
 
-## [未发布]
+## [0.4.0] - 2026-12-06
 
 ### 新增
 
@@ -55,6 +55,7 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
+[0.4.0]: https://github.com/antece1/betterPP/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/antece1/betterPP/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/antece1/betterPP/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/antece1/betterPP/releases/tag/v0.1.0
