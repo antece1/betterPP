@@ -10,6 +10,7 @@
 - 没有名字牌的气泡：新捕获的提示（「抓到了！」「上钩了！」「网到了！第一次…」）、角色自言自语，
   和对话框一模一样，只是没有左上角的名字牌，也不会有选项。按推进键关掉。
 - 开始界面：底部中间一行黄字按钮「• 开始游戏 •」，点了以后下载 / 加载数据，然后同一个位置换成「• 进入游戏 •」。
+- 络米足迹：手机菜单里的图标、页面上的两个标签、能领的亮黄色卡片、橙色礼物图标（见文件末尾那一段）。
 """
 
 from __future__ import annotations
@@ -441,3 +442,198 @@ def in_game(frame: np.ndarray) -> bool:
     刚进游戏时经常直接是一段对话，这时手机图标是藏起来的，所以对话框也算。
     """
     return is_dialogue_box(frame)[0] or world_ui_visible(frame)
+
+
+# ------------------------------------------------------------ 络米足迹
+# 按 Esc 出来的手机菜单里有「络米足迹」，打开后是一个全屏页面：左上角「常驻」「每日」两个标签，右上角关闭的 X。
+# 能领奖励的地方都有一样的橙色圆形礼物图标：标签和左边栏的小角标、常驻页右下角的大按钮、每日页 400 气泡上的角标。
+
+# 手机菜单里「络米足迹」四个字（找到字就点它上面的图标）
+PHONE_ROI = (100, 250, 1100, 1300)
+FOOTPRINT_LABEL_THRESHOLD = 0.85
+FOOTPRINT_ICON_ABOVE_LABEL = 93  # 图标中心在文字中心上面多少像素
+# 络米足迹页面右上角的关闭按钮
+CLOSE_X_ROI = (2250, 0, 2560, 200)
+CLOSE_X_THRESHOLD = 0.8
+# 两个标签的中心（点它切换）：选中的是黄色，没选中的是深灰绿色
+TAB_RESIDENT = (275, 81)
+TAB_DAILY = (666, 81)
+# 看标签颜色的点：标签里没有字、也没有礼物角标的地方（中心有字，取到字的笔画颜色就不准了）
+TAB_RESIDENT_SAMPLE = (180, 81)
+TAB_DAILY_SAMPLE = (560, 81)
+# 「常驻」标签右上角的礼物角标：常驻里还有能领的
+RESIDENT_BADGE_ROI = (400, 0, 510, 95)
+# 常驻页：能领的卡片是亮黄色（饱和度比普通米色卡片高一截）。上面标签栏、左边分类栏不算
+CARD_AREA = (340, 220, 2560, 1440)
+CARD_MIN_SIZE = (300, 160)  # 卡片下半截露在屏幕外时也要认得出
+CARD_MIN_AREA = 40000
+# 常驻页右下角「跳到下一个能领的卡片」的大礼物按钮（当前分类领完、别的分类还有能领的才出现）
+JUMP_GIFT_ROI = (2200, 1150, 2560, 1440)
+JUMP_GIFT_DIAMETER = (70, 120)
+# 常驻页左边的分类栏：分组（大图标，比如斧头）下面是分类（小图标，01 02 …），有能领的就带礼物角标。
+# 角标在图标右上角：分类的角标 x 约 176，分组的约 232（2560 宽）
+SIDEBAR_ROI = (0, 130, 330, 1440)
+SIDEBAR_CHILD_MAX_X = 205
+CHILD_ICON_OFFSET = (-43, 35)  # 角标中心 → 分类图标中心
+HEADER_ICON_OFFSET = (-75, 47)  # 角标中心 → 分组图标中心
+# 当前选中的分组图标底色是黄色
+SELECTED_HEADER_YELLOW = 0.35
+# 每日页：400 气泡上的礼物角标（顶部标签上的角标不算）
+DAILY_GIFT_ROI = (1100, 200, 2560, 1300)
+DAILY_GIFT_DIAMETER = (30, 75)
+
+
+def footprint_entry(frame: np.ndarray) -> tuple[int, int] | None:
+    """手机菜单开着时，返回「络米足迹」图标的中心；没看到返回 None。"""
+    score, (x, y) = _match_at(frame, "footprint_label.png", _scaled_box(frame, PHONE_ROI))
+    if score < FOOTPRINT_LABEL_THRESHOLD:
+        return None
+    tpl = _template("footprint_label.png", round(scale_of(frame), 4))
+    s = scale_of(frame)
+    return x + tpl.shape[1] // 2, round(y + tpl.shape[0] / 2 - FOOTPRINT_ICON_ABOVE_LABEL * s)
+
+
+def _tab_color(frame: np.ndarray, point: tuple[int, int]) -> str:
+    """标签中心的颜色："yellow"（选中）、"dark"（没选中）或 "other"。"""
+    x, y = scaled_point(frame, point)
+    r = max(1, round(4 * scale_of(frame)))
+    patch = frame[max(0, y - r) : y + r + 1, max(0, x - r) : x + r + 1].reshape(-1, 3)
+    if patch.size == 0:
+        return "other"
+    b, g, red = np.median(patch, axis=0)
+    if red > 190 and g > 150 and b < 140:
+        return "yellow"
+    if red < 150 and g < 150 and b < 140:
+        return "dark"
+    return "other"
+
+
+def footprint_tab(frame: np.ndarray) -> str | None:
+    """在络米足迹页面里时返回选中的标签 "resident"（常驻）/ "daily"（每日），不在返回 None。"""
+    if _match(frame, "close_x.png", CLOSE_X_ROI) < CLOSE_X_THRESHOLD:
+        return None
+    tabs = (_tab_color(frame, TAB_RESIDENT_SAMPLE), _tab_color(frame, TAB_DAILY_SAMPLE))
+    if tabs == ("yellow", "dark"):
+        return "resident"
+    if tabs == ("dark", "yellow"):
+        return "daily"
+    return None
+
+
+def close_button(frame: np.ndarray) -> tuple[int, int]:
+    """络米足迹页面右上角关闭按钮的中心。"""
+    _, (x, y) = _match_at(frame, "close_x.png", _scaled_box(frame, CLOSE_X_ROI))
+    tpl = _template("close_x.png", round(scale_of(frame), 4))
+    return x + tpl.shape[1] // 2, y + tpl.shape[0] // 2
+
+
+def tab_point(frame: np.ndarray, tab: str) -> tuple[int, int]:
+    """标签的中心（点它切换）。"""
+    return scaled_point(frame, TAB_RESIDENT if tab == "resident" else TAB_DAILY)
+
+
+def find_claimable_cards(frame: np.ndarray) -> list[Rect]:
+    """常驻页上能领奖励的亮黄色卡片，从上到下、从左到右排好。"""
+    h, w = frame.shape[:2]
+    # 缩到 640 宽再找，快，也把卡片上的字和图案糊掉
+    k = 640 / w
+    small = cv2.resize(frame, (640, round(h * k)), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    mask = ((hue >= 18) & (hue <= 35) & (sat >= 95) & (val >= 180)).astype(np.uint8)
+    s = 640 / BASE_W
+    x0, y0, x1, y1 = (round(v * s) for v in CARD_AREA)
+    keep = np.zeros_like(mask)
+    keep[y0:y1, x0:x1] = 1
+    mask = cv2.morphologyEx(mask * keep, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    n, _, stats, _ = cv2.connectedComponentsWithStats(mask)
+    cards: list[Rect] = []
+    for i in range(1, n):
+        x, y, cw, ch, area = stats[i]
+        if cw >= CARD_MIN_SIZE[0] * s and ch >= CARD_MIN_SIZE[1] * s and area >= CARD_MIN_AREA * s * s:
+            cards.append(Rect(round(x / k), round(y / k), round(cw / k), round(ch / k)))
+    return sorted(cards, key=lambda r: (r.y // max(1, round(200 * scale_of(frame))), r.x))
+
+
+def card_click_point(frame: np.ndarray, card: Rect) -> tuple[int, int]:
+    """点卡片上「领取」两个字附近（卡片中间偏下）；卡片下半截在屏幕外时点露出来的部分。"""
+    x, y = card.center
+    y = min(y + card.h // 5, frame.shape[0] - round(30 * scale_of(frame)))
+    return x, y
+
+
+def find_gift_icons(
+    frame: np.ndarray, box: tuple[int, int, int, int], diameter: tuple[int, int]
+) -> list[tuple[int, int]]:
+    """在 box 里找橙色圆形礼物图标（中间是米白色的礼物盒），返回中心点。diameter 是 2560 宽时的直径范围。"""
+    x0, y0, x1, y1 = _scaled_box(frame, box)
+    roi = frame[y0:y1, x0:x1].astype(np.int16)
+    if roi.size == 0:
+        return []
+    b, g, r = roi[..., 0], roi[..., 1], roi[..., 2]
+    mask = ((r > 215) & (g > 95) & (g < 170) & (b < 120)).astype(np.uint8)
+    s = scale_of(frame)
+    lo, hi = diameter[0] * s, diameter[1] * s
+    n, _, stats, _ = cv2.connectedComponentsWithStats(mask)
+    found: list[tuple[int, int]] = []
+    for i in range(1, n):
+        x, y, w, h, _area = stats[i]
+        if not (lo <= w <= hi and lo <= h <= hi) or abs(w - h) > 0.3 * max(w, h):
+            continue
+        inner = roi[y : y + h, x : x + w]
+        cream = (inner[..., 2] > 235) & (inner[..., 1] > 225) & (inner[..., 0] > 170)
+        if cream.mean() >= 0.12:
+            found.append((x0 + x + w // 2, y0 + y + h // 2))
+    return found
+
+
+def find_jump_gift(frame: np.ndarray) -> tuple[int, int] | None:
+    """常驻页右下角的大礼物按钮。"""
+    icons = find_gift_icons(frame, JUMP_GIFT_ROI, JUMP_GIFT_DIAMETER)
+    return icons[0] if icons else None
+
+
+def resident_has_rewards(frame: np.ndarray) -> bool:
+    """「常驻」标签上还有礼物角标（常驻里还有没领的，可能在屏幕外面）。"""
+    return bool(find_gift_icons(frame, RESIDENT_BADGE_ROI, DAILY_GIFT_DIAMETER))
+
+
+@dataclass(frozen=True)
+class SidebarBadge:
+    """左边分类栏上一个带礼物角标的图标。"""
+
+    icon: tuple[int, int]  # 图标中心（点这里）
+    header: bool  # True = 分组（大图标），False = 分类（01 02 …）
+    selected: bool  # 当前选中的分组（底色是黄的）
+
+
+def _yellow_fraction(frame: np.ndarray, center: tuple[int, int], half: tuple[int, int]) -> float:
+    h, w = frame.shape[:2]
+    x0, y0 = max(0, center[0] - half[0]), max(0, center[1] - half[1])
+    x1, y1 = min(w, center[0] + half[0]), min(h, center[1] + half[1])
+    if x1 <= x0 or y1 <= y0:
+        return 0.0
+    hsv = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    hue, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    return float(((hue >= 15) & (hue <= 35) & (sat >= 90) & (val >= 180)).mean())
+
+
+def sidebar_badges(frame: np.ndarray) -> list[SidebarBadge]:
+    """常驻页左边分类栏上带礼物角标的图标，从上到下。"""
+    s = scale_of(frame)
+    found: list[SidebarBadge] = []
+    for bx, by in sorted(find_gift_icons(frame, SIDEBAR_ROI, DAILY_GIFT_DIAMETER), key=lambda p: p[1]):
+        header = bool(bx > SIDEBAR_CHILD_MAX_X * s)
+        dx, dy = HEADER_ICON_OFFSET if header else CHILD_ICON_OFFSET
+        icon = (round(bx + dx * s), round(by + dy * s))
+        selected = header and bool(
+            _yellow_fraction(frame, icon, (round(70 * s), round(60 * s))) >= SELECTED_HEADER_YELLOW
+        )
+        found.append(SidebarBadge(icon, header, selected))
+    return found
+
+
+def find_daily_gift(frame: np.ndarray) -> tuple[int, int] | None:
+    """每日页上能领的奖励气泡的礼物角标。"""
+    icons = find_gift_icons(frame, DAILY_GIFT_ROI, DAILY_GIFT_DIAMETER)
+    return icons[0] if icons else None

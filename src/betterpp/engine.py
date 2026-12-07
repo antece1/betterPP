@@ -1,4 +1,4 @@
-"""截图循环：找游戏窗口 → 截图 → 交给自动进入游戏 / 自动拾取 / 跳过新捕获 / 自动对话。"""
+"""截图循环：找游戏窗口 → 截图 → 交给自动进入游戏 / 领取络米足迹 / 自动拾取 / 跳过新捕获 / 自动对话。"""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from betterpp.auto_catch import AutoCatch
 from betterpp.auto_dialogue import AutoDialogue
 from betterpp.auto_pick import AutoPick
 from betterpp.config import AppConfig
+from betterpp.footprint import FootprintClaim
 from betterpp.game_start import GAME_EXE, AutoEnter, find_game_exe
 from betterpp.ocr import RapidOcrReader, ocr_available
 
@@ -31,6 +32,7 @@ class EngineStatus:
     pick_enabled: bool = False
     catch_enabled: bool = False
     starting: bool = False  # 正在自动点开始界面的按钮
+    claiming: bool = False  # 正在领取络米足迹
     last_action: str = ""
 
 
@@ -77,6 +79,12 @@ class Engine(threading.Thread):
         self._enter_saw_window = False
         self._enter_focused = False
         self._enter_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(self._enter is not None))
+        # 领取络米足迹：同样只在截图线程里跑，界面 / 热键只发请求
+        self._claim_request = threading.Event()
+        self._claim_cancel = threading.Event()
+        self._claim: FootprintClaim | None = None
+        self._claim_after_enter = False
+        self._claim_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(self._claim is not None))
 
     # ------------------------------------------------------------ 开关
 
@@ -171,7 +179,9 @@ class Engine(threading.Thread):
 
     def _end_start(self, message: str) -> None:
         self._enter = None
+        self._claim_after_enter = False  # 没进成游戏，等着进游戏后领的那次也不领了
         self.status.starting = False
+        self.status.claiming = self._claim is not None
         self.log(message)
 
     def _check_start(self) -> None:
@@ -196,6 +206,64 @@ class Engine(threading.Thread):
                 win32.bring_to_front(self._hwnd)
         elif self._enter_saw_window:
             self._end_start("游戏窗口关了，停止自动进入游戏（更新完要重启的话，再点一次「启动游戏」）")
+
+    # ------------------------------------------------------------ 领取络米足迹
+
+    def claim_footprint(self) -> None:
+        """领一遍络米足迹（常驻 + 每日）。可以从任何线程调用。"""
+        self._claim_cancel.clear()
+        self._claim_request.set()
+
+    def cancel_claim(self) -> None:
+        self._claim_request.clear()
+        self._claim_cancel.set()
+
+    def toggle_claim(self) -> None:
+        """热键用：没在领就开始领，正在领就停下。"""
+        if self.status.claiming or self._claim_request.is_set():
+            self.cancel_claim()
+        else:
+            self.claim_footprint()
+
+    def _begin_claim(self) -> None:
+        if self._claim is not None:
+            return
+        if self._enter is not None:
+            # 还在开始界面（或者游戏窗口还没出来）：进游戏以后再领。界面上显示「停止领取」，可以取消
+            self._claim_after_enter = True
+            self.status.claiming = True
+            self.log("进到游戏里以后再领络米足迹")
+            return
+        if self._hwnd is None:
+            self.log("没找到游戏窗口，领不了络米足迹")
+            return
+        self._claim = FootprintClaim(self._claim_sink, log=self.log)
+        self.status.claiming = True
+        self.log("开始领取络米足迹")
+        if not win32.is_foreground(self._hwnd):
+            # 多半是在本程序窗口上点的按钮：把游戏放到前台
+            win32.bring_to_front(self._hwnd)
+
+    def _end_claim(self, message: str | None = None) -> None:
+        self._claim = None
+        self.status.claiming = self._claim_after_enter
+        if message:
+            self.log(message)
+
+    def _check_claim(self) -> None:
+        if self._claim_cancel.is_set():
+            self._claim_cancel.clear()
+            # 同一时间引擎自己发的「进游戏后领」请求也作废（取消要赢）
+            self._claim_request.clear()
+            pending = self._claim_after_enter
+            self._claim_after_enter = False
+            if self._claim is not None or pending:
+                self._end_claim("已停止领取络米足迹")
+        if self._claim_request.is_set():
+            self._claim_request.clear()
+            self._begin_claim()
+        if self._claim is not None and self._hwnd is None:
+            self._end_claim("游戏窗口关了，停止领取络米足迹")
 
     # ------------------------------------------------------------ 循环
 
@@ -247,6 +315,7 @@ class Engine(threading.Thread):
             self.catch.reset()
         self._refresh_window()
         self._check_start()
+        self._check_claim()
         st = self.status
         hwnd = self._hwnd
         st.game_found = hwnd is not None
@@ -267,15 +336,40 @@ class Engine(threading.Thread):
             self._warned_ratio = True
             self.log(f"游戏窗口是 {win.width}x{win.height}，不是 16:9，识别可能不准")
         entering = self._enter is not None
-        if not (dialogue_on or pick_on or catch_on or entering) or not st.foreground or self.paused.is_set():
+        claiming = self._claim is not None
+        if (
+            not (dialogue_on or pick_on or catch_on or entering or claiming)
+            or not st.foreground
+            or self.paused.is_set()
+        ):
             return
         frame = self._capture.grab(win)
+        if self._claim is not None:
+            # 领足迹的时候别的功能都停一下：它们按的空格 / F 会打乱打开手机、点卡片。
+            # 只有还没开始操作、在等对话之类的画面结束时（waiting），让它们照常处理这一帧，帮着把对话推完
+            try:
+                action = self._claim.on_frame(frame)
+            except Exception as e:  # noqa: BLE001 - 出错就停下领取，别一直挡着别的功能
+                self._end_claim(f"领取络米足迹出错，停下了：{e!r}")
+                return
+            if action:
+                st.last_action = action
+            if self._claim.done:
+                self._end_claim()
+            elif not self._claim.waiting:
+                return
         if self._enter is not None:
             action = self._enter.on_frame(frame)
             if action:
                 st.last_action = action
             if self._enter.done:
+                # 设置里的「进游戏后自动领」只在真的点过开始界面按钮时才领：
+                # 点「启动游戏」时游戏本来就在大世界里的话，不要突然打开手机
+                claim = self._claim_after_enter or (self.config.footprint.after_enter and self._enter.clicks > 0)
                 self._end_start("已进入游戏")
+                if claim and not self._claim_cancel.is_set():
+                    # 不用 claim_footprint()：它会清掉同时按下的「停止领取」
+                    self._claim_request.set()
         # 自动拾取、自动对话照常跑：开始界面上没有对话框和「F」提示，它们不会乱按；
         # 进游戏后没认出来（比如一进来是没有界面的过场）也不会耽误它们
         # 拾取提示只在大世界出现，对话框要有名字牌，新捕获气泡没有名字牌：三个看的画面不重叠，都跑，互不影响

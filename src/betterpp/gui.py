@@ -98,6 +98,7 @@ HOTKEY_ACTIONS = [
     ("toggle_pick", "自动拾取开关", "开 / 关自动拾取"),
     ("toggle_catch", "跳过新捕获开关", "开 / 关跳过新捕获提示"),
     ("toggle_all", "全部开关", "有任何一个开着就全关，都关着就全开"),
+    ("claim_footprint", "领取络米足迹", "领一遍常驻和每日的足迹奖励；正在领时再按一次停下"),
 ]
 HOTKEY_LABELS = {name: label for name, label, _ in HOTKEY_ACTIONS}
 # 三个自动功能：(engine.set_enabled 的参数名, 图标, 名字, 启动页上的说明, 对应热键)
@@ -182,7 +183,7 @@ class Banner(QWidget):
         layout.setContentsMargins(36, 28, 36, 24)
         title = TitleLabel("BetterPP")
         title.setStyleSheet("color: white; font-size: 34px; font-weight: 600; background: transparent;")
-        sub = BodyLabel("星布谷地 · 一键进游戏 · 自动对话 · 自动拾取 · 跳过新捕获")
+        sub = BodyLabel("星布谷地 · 一键进游戏 · 自动对话 · 自动拾取 · 跳过新捕获 · 领取足迹")
         sub.setStyleSheet("color: rgba(255,255,255,0.88); font-size: 15px; background: transparent;")
         layout.addWidget(title)
         layout.addWidget(sub)
@@ -358,6 +359,20 @@ class App(FluentWindow):
             FIF.POWER_BUTTON, "打开 BetterPP 时启动游戏", "也可以用 betterpp --start", self.on_launch
         )
         game.addSettingCard(self.start_card)
+
+        self.claim_card = ExpandGroupSettingCard(
+            FIF.CALENDAR, "领取络米足迹", "打开手机里的络米足迹，领完常驻的卡片和每日的气泡奖励，再关掉"
+        )
+        self.claim_btn = PushButton(FIF.ACCEPT, "领取足迹")
+        self.claim_btn.setMinimumWidth(150)
+        self.claim_btn.clicked.connect(self._claim_footprint)
+        self.claim_card.addWidget(self.claim_btn)
+        self.claim_after_enter = _switch(self.config.footprint.after_enter)
+        self.claim_after_enter.checkedChanged.connect(self._save_footprint)
+        self.claim_card.addGroup(
+            FIF.PLAY, "进游戏后自动领", "用「启动游戏」进到游戏里以后，自动领一次", self.claim_after_enter
+        )
+        game.addSettingCard(self.claim_card)
 
         self.window_card = SettingCard(FIF.GAME, "游戏窗口", "没找到")
         self.window_state = CaptionLabel("")
@@ -573,6 +588,10 @@ class App(FluentWindow):
         qs.on_launch = bool(self.on_launch.isChecked())
         self._save()
 
+    def _save_footprint(self, *_args: object) -> None:
+        self.config.footprint.after_enter = bool(self.claim_after_enter.isChecked())
+        self._save()
+
     def _change_theme(self, *_args: object) -> None:
         self.config.ui_theme = self.theme.currentData()
         apply_theme(self.config.ui_theme)
@@ -597,6 +616,12 @@ class App(FluentWindow):
         self._save_quick_start()
         self.engine.quick_start()
 
+    def _claim_footprint(self) -> None:
+        if self.engine.status.claiming:
+            self.engine.cancel_claim()
+        else:
+            self.engine.claim_footprint()
+
     def _relaunch_admin(self) -> None:
         # 新进程起来要注册同样的热键、操作同一个游戏：先把这边的热键放掉、截图循环暂停
         self.engine.paused.set()
@@ -617,6 +642,7 @@ class App(FluentWindow):
             "toggle_pick": (hk.toggle_pick, lambda: self._toggle(self.engine.toggle_pick)),
             "toggle_catch": (hk.toggle_catch, lambda: self._toggle(self.engine.toggle_catch)),
             "toggle_all": (hk.toggle_all, lambda: self._toggle(self.engine.toggle_all)),
+            "claim_footprint": (hk.claim_footprint, self.engine.toggle_claim),
         }
 
     def _start_hotkey(self, retry_seconds: float = 3.0, announce: bool = False) -> None:
@@ -744,7 +770,7 @@ class App(FluentWindow):
             line = self.logs.get()
             self.log_view.appendPlainText(line)
             message = line.split(" ", 1)[-1]
-            if message.startswith(("启动游戏失败", "没找到游戏", "保存设置失败")):
+            if message.startswith(("启动游戏失败", "没找到游戏", "保存设置失败", "领取络米足迹超时", "络米足迹被关掉")):
                 InfoBar.warning("", message, parent=self, position=InfoBarPosition.TOP_RIGHT, duration=5000)
         st = self.engine.status
         if st.game_found:
@@ -759,6 +785,11 @@ class App(FluentWindow):
             self.start_btn.setProperty("starting", starting)
             self.start_btn.setText("停止自动进入" if starting else "启动游戏")
             self.start_btn.setIcon(FIF.PAUSE if starting else FIF.PLAY_SOLID)
+        claiming = st.claiming
+        if self.claim_btn.property("claiming") != claiming:
+            self.claim_btn.setProperty("claiming", claiming)
+            self.claim_btn.setText("停止领取" if claiming else "领取足迹")
+            self.claim_btn.setIcon(FIF.PAUSE if claiming else FIF.ACCEPT)
         self._sync_switches()
         working = self.working_hotkeys()
         for key, _, _, _, hk_name in FEATURES:

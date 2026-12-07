@@ -218,6 +218,8 @@ INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_WHEEL = 0x0800
+WHEEL_DELTA = 120
 
 
 class MOUSEINPUT(ctypes.Structure):
@@ -263,8 +265,9 @@ def _key(vk: int, up: bool) -> INPUT:
     return INPUT(INPUT_KEYBOARD, _INPUTUNION(ki=KEYBDINPUT(vk, scan, KEYEVENTF_KEYUP if up else 0, 0, 0)))
 
 
-def _mouse(flags: int) -> INPUT:
-    return INPUT(INPUT_MOUSE, _INPUTUNION(mi=MOUSEINPUT(0, 0, 0, flags, 0, 0)))
+def _mouse(flags: int, data: int = 0) -> INPUT:
+    # mouseData 是 DWORD：往下滚的负数按补码放进去
+    return INPUT(INPUT_MOUSE, _INPUTUNION(mi=MOUSEINPUT(0, 0, data & 0xFFFFFFFF, flags, 0, 0)))
 
 
 class SendInputSink:
@@ -305,6 +308,24 @@ class SendInputSink:
         time.sleep(0.15)
         user32.SetCursorPos(old.x, old.y)
         return True
+
+    def scroll(self, x: int, y: int, notches: int) -> bool:
+        """鼠标移到 (x, y) 滚动滚轮，notches 为负 = 往下滚。"""
+        win = self._get_window()
+        if win is None or not self._can_send():
+            return False
+        old = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(old))
+        user32.SetCursorPos(win.left + x, win.top + y)
+        time.sleep(0.05)
+        if self._can_send():
+            _send(_mouse(MOUSEEVENTF_WHEEL, notches * WHEEL_DELTA))
+            time.sleep(0.15)
+            sent = True
+        else:
+            sent = False
+        user32.SetCursorPos(old.x, old.y)
+        return sent
 
 
 # ---------------------------------------------------------------- 全局热键

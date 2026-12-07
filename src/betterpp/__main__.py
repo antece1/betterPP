@@ -40,6 +40,17 @@ def _check(paths: list[str]) -> None:
             f"  对话框={st.box_ratio:.2f} 名字牌={st.plate_ratio:.2f}  选项=[{opts}]  交互提示={prompt}"
             f"  开始界面按钮={title}  在游戏里={'是' if vision.in_game(frame) else '否'}"
         )
+        tab = vision.footprint_tab(frame)
+        if tab is not None:
+            cards = len(vision.find_claimable_cards(frame)) if tab == "resident" else 0
+            jump = vision.find_jump_gift(frame) if tab == "resident" else None
+            gift = vision.find_daily_gift(frame) if tab == "daily" else None
+            print(
+                f"  络米足迹：{'常驻' if tab == 'resident' else '每日'}  能领的卡片={cards}"
+                f"  右下角礼物={'有' if jump else '无'}  每日礼物={'有' if gift else '无'}"
+            )
+        elif vision.footprint_entry(frame) is not None:
+            print("  手机菜单：看到「络米足迹」")
 
 
 def _nogui(config, start_game: bool) -> None:
@@ -56,6 +67,7 @@ def _nogui(config, start_game: bool) -> None:
         "toggle_pick": "自动拾取开关",
         "toggle_catch": "跳过新捕获开关",
         "toggle_all": "全部开关",
+        "claim_footprint": "领取络米足迹",
     }
     hotkey = win32.HotkeyThread(
         {
@@ -63,6 +75,7 @@ def _nogui(config, start_game: bool) -> None:
             "toggle_pick": (hk.toggle_pick, engine.toggle_pick),
             "toggle_catch": (hk.toggle_catch, engine.toggle_catch),
             "toggle_all": (hk.toggle_all, engine.toggle_all),
+            "claim_footprint": (hk.claim_footprint, engine.toggle_claim),
         },
         on_error=log,
         labels=labels,

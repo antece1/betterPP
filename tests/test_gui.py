@@ -153,3 +153,20 @@ def test_wheel_over_unfocused_spinbox_does_not_change_delay(window: gui.App) -> 
     QApplication.sendEvent(window.delay, event)
     assert window.delay.value() == before
     assert window.config.auto_dialogue.before_advance_delay_ms == before
+
+
+def test_claim_button_and_setting(window: gui.App) -> None:
+    calls: list[str] = []
+    window.engine.claim_footprint = lambda: calls.append("claim")  # type: ignore[method-assign]
+    window.engine.cancel_claim = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    window._poll()
+    assert window.claim_btn.text() == "领取足迹"
+    window.claim_btn.click()
+    window.engine.status.claiming = True
+    window._poll()
+    assert window.claim_btn.text() == "停止领取"
+    window.claim_btn.click()
+    assert calls == ["claim", "cancel"]
+    window.claim_after_enter.setChecked(True)
+    assert window.config.footprint.after_enter is True
+    assert "claim_footprint" in window._bindings()

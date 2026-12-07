@@ -114,6 +114,14 @@ class QuickStartConfig:
 
 
 @dataclass
+class FootprintConfig:
+    """自动领取络米足迹（常驻页的卡片 + 每日页的气泡奖励）。"""
+
+    # 快速启动进到游戏里以后，自动领一次
+    after_enter: bool = False
+
+
+@dataclass
 class HotkeyConfig:
     """全局热键，空字符串 = 不设。格式如 F10、Ctrl+Alt+K。"""
 
@@ -122,6 +130,8 @@ class HotkeyConfig:
     toggle_dialogue: str = "F10"
     toggle_pick: str = "F8"
     toggle_catch: str = ""
+    # 领取络米足迹（正在领的时候再按一次 = 停下）
+    claim_footprint: str = ""
 
 
 @dataclass
@@ -139,6 +149,7 @@ class AppConfig:
     auto_pick: AutoPickConfig = field(default_factory=AutoPickConfig)
     auto_catch: AutoCatchConfig = field(default_factory=AutoCatchConfig)
     quick_start: QuickStartConfig = field(default_factory=QuickStartConfig)
+    footprint: FootprintConfig = field(default_factory=FootprintConfig)
 
     def save(self, path: Path = CONFIG_PATH) -> None:
         """写到临时文件再替换，两个线程同时保存、或保存到一半退出都不会留下半截文件。"""
@@ -202,6 +213,7 @@ _SECTIONS: dict[str, type] = {
     "auto_pick": AutoPickConfig,
     "auto_catch": AutoCatchConfig,
     "quick_start": QuickStartConfig,
+    "footprint": FootprintConfig,
 }
 
 # 有固定取值的字段

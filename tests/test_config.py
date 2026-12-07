@@ -141,3 +141,17 @@ def test_quick_start_section(tmp_path: Path) -> None:
     assert cfg.quick_start.timeout_s == 60  # 夹到下限
     assert cfg.quick_start.on_launch is False  # 类型不对用默认值
     assert cfg.quick_start.auto_enter is True
+
+
+def test_footprint_section(tmp_path: Path) -> None:
+    assert AppConfig().footprint.after_enter is False
+    assert AppConfig().hotkeys.claim_footprint == ""
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps({"footprint": {"after_enter": True}, "hotkeys": {"claim_footprint": "F7"}}), encoding="utf-8"
+    )
+    cfg = AppConfig.load(path)
+    assert cfg.footprint.after_enter is True
+    assert cfg.hotkeys.claim_footprint == "F7"
+    cfg.save(path)
+    assert json.loads(path.read_text(encoding="utf-8"))["footprint"] == {"after_enter": True}
