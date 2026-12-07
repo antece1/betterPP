@@ -220,7 +220,7 @@ def test_overlay_collapses_repeats_and_follows_game(monkeypatch: pytest.MonkeyPa
         o.follow((100, 50, 2560, 1440))
         assert o.isVisible()
         x, y, w, h = placed[-1]
-        assert (x, w, h) == (100 + round(2560 * 0.008), round(2560 * 0.36), round(1440 * 0.30))
+        assert (x, w, h) == (100 + round(2560 * 0.008), round(2560 * 0.26), round(1440 * 0.24))
         assert y + h == 50 + 1440 - round(1440 * 0.02)  # 贴着游戏画面底部
         o.grab()  # 能画出来
         o.follow(None)
@@ -286,3 +286,73 @@ def test_eat_feature_card(window: gui.App) -> None:
     window.eat_card.switch.setChecked(False)
     assert not window.config.auto_eat.enabled and not window.home_switches["eat"].switch.isChecked()
     assert "toggle_eat" in window._bindings()
+
+
+def test_show_window_hotkey_toggles_window(window: gui.App, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(win32, "force_foreground", lambda _h: calls.append("front") or True)
+    monkeypatch.setattr(window.engine, "focus_game", lambda: calls.append("game") or True)
+    # 真的最小化会让无边框窗口库去调 Windows（测试里窗口不是真的），换成记一下
+    monkeypatch.setattr(window, "showMinimized", lambda: calls.append("min"))
+    assert window._bindings()["show_window"][0] == "F12"
+    monkeypatch.setattr(win32, "is_foreground", lambda _h: False)
+    # 别的程序（浏览器、编辑器）在前台时按 F12：不管
+    monkeypatch.setattr(win32, "foreground_is_game_or_self", lambda: False)
+    window._bindings()["show_window"][1]()
+    window._poll()
+    assert calls == [] and not window._window_request.is_set()
+    monkeypatch.setattr(win32, "foreground_is_game_or_self", lambda: True)
+    window._bindings()["show_window"][1]()  # 热键线程里按下 F12：只记下来
+    assert calls == []
+    window._poll()
+    assert calls == ["front"] and window.isVisible()
+    monkeypatch.setattr(win32, "is_foreground", lambda _h: True)  # 已经在最前面：收起来，回到游戏
+    window._window_request.set()
+    window._poll()
+    assert calls == ["front", "min", "game"]
+
+
+def test_overlay_style_settings(window: gui.App) -> None:
+    assert window.overlay_bg_card.switch.isChecked() and window.overlay_font.value() == 16
+    window.overlay_bg_card.switch.setChecked(False)
+    window.overlay_font.setValue(12)
+    assert window.config.log.overlay_background is False and window.config.log.overlay_font_px == 12
+    window._poll()
+    assert (window.overlay.background, window.overlay.font_px) == (False, 12)
+
+
+def test_overlay_transparent_background_draws_only_text() -> None:
+    from betterpp.overlay import LogOverlay
+
+    app = QApplication.instance() or QApplication([])
+    o = LogOverlay()
+    try:
+        o.resize(400, 200)
+        o.add("12:00:00.000 点「开始烹饪」 (2344,1334)，等 3 秒")
+        corner = (395, 5)  # 右上角：没有字的地方
+        o.set_style(True, 16)
+        assert o.grab().toImage().pixelColor(*corner).alpha() > 0  # 有半透明底
+        o.set_style(False, 16)
+        img = o.grab().toImage()
+        assert img.pixelColor(*corner).alpha() == 0  # 透明
+        alphas = [img.pixelColor(x, y).alpha() for x in range(0, 400, 2) for y in range(150, 200, 2)]
+        assert max(alphas) > 0  # 字还在
+    finally:
+        o.close()
+        app.processEvents()
+
+
+def test_banner_text_stays_white_after_theme_switch(window: gui.App) -> None:
+    """运行中换成浅色主题：横幅上的白字不能变成主题默认的黑字。"""
+    from PySide6.QtGui import QPalette
+
+    banner = window.findChild(gui.Banner)
+    assert banner is not None
+    window.theme.setCurrentIndex(list(gui.THEME_LABELS).index("light"))
+    QApplication.processEvents()
+    for label in (banner.title, banner.subtitle):
+        color = label.palette().color(QPalette.ColorRole.WindowText)
+        assert min(color.red(), color.green(), color.blue()) >= 250, label.text()
+    assert banner.title.font().pixelSize() == 34
+    window.theme.setCurrentIndex(list(gui.THEME_LABELS).index("dark"))
+    QApplication.processEvents()

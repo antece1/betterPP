@@ -17,6 +17,7 @@ import io
 import os
 import queue
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -95,12 +96,13 @@ THEME_LABELS = {THEME_DARK: "深色", THEME_LIGHT: "浅色", THEME_AUTO: "跟随
 THEMES = {THEME_DARK: Theme.DARK, THEME_LIGHT: Theme.LIGHT, THEME_AUTO: Theme.AUTO}
 # 热键设置里的几项：(HotkeyConfig 字段名, 显示名, 说明)
 HOTKEY_ACTIONS = [
+    ("show_window", "显示 / 收起窗口", "显示 BetterPP 窗口；已经在最前面就收起来、回到游戏。游戏照样收得到这个键"),
     ("toggle_dialogue", "自动对话开关", "开 / 关自动对话"),
     ("toggle_pick", "自动拾取开关", "开 / 关自动拾取"),
     ("toggle_catch", "跳过新捕获开关", "开 / 关跳过新捕获提示"),
     ("toggle_bug", "半自动捕虫开关", "开 / 关半自动捕虫"),
     ("toggle_eat", "自动吃饭开关", "开 / 关自动吃饭"),
-    ("toggle_all", "全部开关", "自动对话、拾取、跳过新捕获：有任何一个开着就全关，都关着就全开"),
+    ("toggle_all", "全部开关", "自动对话、拾取、跳过新捕获、自动吃饭：有任何一个开着就全关，都关着就全开"),
     ("claim_footprint", "领取络米足迹", "领一遍常驻和每日的足迹奖励；正在领时再按一次停下"),
     ("cook", "半自动烹饪", "在烹饪台的菜谱界面上反复做选好的菜；正在做时再按一次停下"),
 ]
@@ -188,10 +190,22 @@ class Banner(QWidget):
         self.setFixedHeight(170)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(36, 28, 36, 24)
-        title = TitleLabel("BetterPP")
-        title.setStyleSheet("color: white; font-size: 34px; font-weight: 600; background: transparent;")
-        sub = BodyLabel("星布谷地 · 一键进游戏 · 自动对话 · 自动拾取 · 跳过新捕获 · 领取足迹")
-        sub.setStyleSheet("color: rgba(255,255,255,0.88); font-size: 15px; background: transparent;")
+        # 字色用 setTextColor 设（深浅两个主题都是白色）：qfluentwidgets 换主题时会重新给标签上色，
+        # 写在样式表里的颜色会被换成主题默认的黑字
+        self.title = TitleLabel("BetterPP")
+        self.title.setTextColor(QColor(255, 255, 255), QColor(255, 255, 255))
+        font = QFont(self.title.font())
+        font.setPixelSize(34)
+        font.setWeight(QFont.Weight.DemiBold)
+        self.title.setFont(font)
+        self.subtitle = sub = BodyLabel(
+            "星布谷地 · 一键进游戏 · 自动对话 · 自动拾取 · 跳过新捕获 · 领取足迹 · 半自动烹饪 · 自动吃饭"
+        )
+        sub.setTextColor(QColor(255, 255, 255, 225), QColor(255, 255, 255, 225))
+        font = QFont(sub.font())
+        font.setPixelSize(15)
+        sub.setFont(font)
+        title = self.title
         layout.addWidget(title)
         layout.addWidget(sub)
         layout.addStretch(1)
@@ -304,6 +318,8 @@ class App(FluentWindow):
         # 正在录哪个热键（HotkeyConfig 字段名），没在录是 None
         self.recording: str | None = None
         self._closing = False
+        # 热键线程按了「显示 / 收起窗口」：交给界面线程的 _poll 去做
+        self._window_request = threading.Event()
         # 设置里没填路径时，显示自动找到的路径（没改的话仍然存成空 = 自动找）
         self._detected_game = "" if config.quick_start.game_path else str(find_game_exe("") or "")
 
@@ -614,10 +630,26 @@ class App(FluentWindow):
             self.config.log.file,
         )
         self.log_file_card.switch.checkedChanged.connect(self._save_log)
+        self.overlay_bg_card = SwitchCard(
+            FIF.BACKGROUND_FILL,
+            "浮窗底色",
+            "开 = 半透明深色底；关 = 透明，只有字（字带黑色描边）",
+            self.config.log.overlay_background,
+        )
+        self.overlay_bg_card.switch.checkedChanged.connect(self._save_log)
+        self.overlay_font = _SpinBox()
+        self.overlay_font.setRange(10, 40)
+        self.overlay_font.setSuffix(" px")
+        self.overlay_font.setValue(self.config.log.overlay_font_px)
+        self.overlay_font.valueChanged.connect(self._save_log)
+        self.overlay_font_card = SettingCard(FIF.FONT_SIZE, "浮窗字号", "游戏画面 1440 高时的像素，画面小了按比例缩")
+        _add_right(self.overlay_font_card, self.overlay_font)
         log_btn = PushButton(FIF.FOLDER, "打开文件夹")
         log_btn.clicked.connect(lambda: _open_folder(LOG_DIR))
         self.log_file_card.hBoxLayout.insertWidget(self.log_file_card.hBoxLayout.count() - 2, log_btn)
         self.log_file_card.hBoxLayout.insertSpacing(self.log_file_card.hBoxLayout.count() - 2, 12)
+        logs.addSettingCard(self.overlay_bg_card)
+        logs.addSettingCard(self.overlay_font_card)
         logs.addSettingCard(self.log_file_card)
         page.add(logs)
         if not self.overlay.available:
@@ -702,6 +734,8 @@ class App(FluentWindow):
     def _save_log(self, *_args: object) -> None:
         self.config.log.overlay = bool(self.overlay_card.switch.isChecked())
         self.config.log.file = bool(self.log_file_card.switch.isChecked())
+        self.config.log.overlay_background = bool(self.overlay_bg_card.switch.isChecked())
+        self.config.log.overlay_font_px = int(self.overlay_font.value())
         self._save()
 
     def _change_theme(self, *_args: object) -> None:
@@ -764,6 +798,7 @@ class App(FluentWindow):
             "toggle_eat": (hk.toggle_eat, lambda: self._toggle(self.engine.toggle_eat)),
             "toggle_all": (hk.toggle_all, lambda: self._toggle(self.engine.toggle_all)),
             "claim_footprint": (hk.claim_footprint, self.engine.toggle_claim),
+            "show_window": (hk.show_window, self._request_window_toggle),
             "cook": (hk.cook, self.engine.toggle_cook),
         }
 
@@ -907,6 +942,10 @@ class App(FluentWindow):
             self.window_card.contentLabel.setText("没找到（游戏没开，或者还在启动）")
             self.window_state.setText("")
         self.last_action.setText(f"上一个动作：{st.last_action or '-'}")
+        if self._window_request.is_set():
+            self._window_request.clear()
+            self._toggle_window()
+        self.overlay.set_style(self.config.log.overlay_background, self.config.log.overlay_font_px)
         self.overlay.follow(st.window if self.config.log.overlay and not self._closing else None)
         starting = st.starting
         if self.start_btn.property("starting") != starting:
@@ -929,6 +968,28 @@ class App(FluentWindow):
             card = self.home_switches[key]
             hk = working.get(hk_name)
             card.contentLabel.setText(f"{card.base_content}　·　热键 {hk}" if hk else card.base_content)
+
+    def _request_window_toggle(self) -> None:
+        """热键线程里按了「显示 / 收起窗口」：只在游戏或 BetterPP 在前台时记下来，交给 _poll 去做。
+
+        F12 不会被拦下，别的程序也收得到；在浏览器、编辑器里按 F12 不该把 BetterPP 拉出来。
+        """
+        if win32.foreground_is_game_or_self():
+            self._window_request.set()
+
+    def _toggle_window(self) -> None:
+        """「显示 / 收起窗口」热键：不在最前面就拿到最前面，已经在最前面就最小化、把游戏放回前台。"""
+        hwnd = int(self.winId())
+        if self.isVisible() and not self.isMinimized() and win32.is_foreground(hwnd):
+            self.showMinimized()
+            self.engine.focus_game()
+            return
+        # 只去掉「最小化」，原来是最大化的话还是最大化
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        win32.force_foreground(hwnd)
 
     def closeEvent(self, e: QCloseEvent) -> None:
         self._closing = True

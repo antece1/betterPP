@@ -26,12 +26,13 @@ class LogFile:
         self,
         enabled: Callable[[], bool],
         keep_days: int = 7,
-        folder: Path = LOG_DIR,
+        folder: Path | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.enabled = enabled
         self.keep_days = keep_days
-        self.folder = folder
+        # 默认放 user/logs；用的时候才取 LOG_DIR，测试里改掉它就不会写进真的日志文件夹
+        self.folder = folder if folder is not None else LOG_DIR
         self.clock = clock
         self._lock = threading.Lock()
         self._failed = False

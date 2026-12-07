@@ -50,6 +50,9 @@ _CLEAR_VKS = {0x1B, 0x08, 0x2E}  # Esc / Backspace / Delete
 # 不搭配修饰键就不能用：打字要用的键
 _TYPING_VKS = {0x09, 0x0D, 0x20} | set(range(0x30, 0x3A)) | set(range(0x41, 0x5B)) | set(range(0x60, 0x6A))
 VK_F12 = 0x7B
+# 这些键注册不了全局热键（F12 是 Windows 留给调试器的）：改成热键线程每隔一会儿看一次按键状态。
+# 这样不会把键拦下来，游戏照样收得到
+WATCHED_VKS = frozenset({VK_F12})
 VK_PAUSE = 0x13
 
 
@@ -83,8 +86,6 @@ def parse_hotkey(text: str) -> tuple[int, int]:
 def hotkey_problem(mods: int, vk: int) -> str | None:
     """这个组合能不能当全局热键；不能的话返回原因。"""
     name = format_hotkey(mods, vk)
-    if vk == VK_F12:
-        return "F12 是 Windows 留给调试器的键，不能当热键"
     if vk == VK_PAUSE and mods & MOD_CONTROL:
         return "按着 Ctrl 时 Pause 键会变成 Break 键，Ctrl+Pause 收不到，请换一个"
     if vk in _TYPING_VKS and not mods & (MOD_CONTROL | MOD_ALT | MOD_WIN):

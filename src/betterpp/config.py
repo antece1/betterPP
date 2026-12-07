@@ -177,20 +177,26 @@ class LogConfig:
     file: bool = True
     # 日志文件留几天
     keep_days: int = 7
+    # 浮窗的半透明深色底；关掉 = 透明，只有字（字带描边，浅色画面上也看得清）
+    overlay_background: bool = True
+    # 浮窗字号（游戏画面 1440 高时的像素，画面小了按比例缩）
+    overlay_font_px: int = 16
 
 
 @dataclass
 class HotkeyConfig:
     """全局热键，空字符串 = 不设。格式如 F10、Ctrl+Alt+K。"""
 
-    # 自动对话、自动拾取、跳过新捕获一起开关（有任何一个开着就全关，都关着就全开）
-    toggle_all: str = ""
+    # 自动对话、自动拾取、跳过新捕获、自动吃饭一起开关（有任何一个开着就全关，都关着就全开）
+    toggle_all: str = "F11"
+    # 显示 / 收起 BetterPP 窗口。F12 注册不了全局热键（Windows 留给调试器），是直接看按键状态的，游戏照样收得到 F12
+    show_window: str = "F12"
     toggle_dialogue: str = "F10"
     toggle_pick: str = "F8"
     toggle_catch: str = ""
     # 半自动捕虫开关（不算在「全部开关」里）
     toggle_bug: str = ""
-    # 自动吃饭开关（不算在「全部开关」里）
+    # 自动吃饭开关（「全部开关」也管它）
     toggle_eat: str = ""
     # 领取络米足迹（正在领的时候再按一次 = 停下）
     claim_footprint: str = ""
@@ -207,6 +213,8 @@ class AppConfig:
     window_titles: list[str] = field(default_factory=lambda: ["PetitPlanet", "星布谷地", "Petit Planet"])
     # 截图间隔
     capture_interval_ms: int = 50
+    # 热键默认值的版本：2 起「全部开关」默认 F11（旧设置文件里存的空热键要改过来）
+    hotkey_version: int = 2
     # 窗口主题：dark（默认）/ light / auto（跟随系统）
     ui_theme: str = THEME_DARK
     auto_dialogue: AutoDialogueConfig = field(default_factory=AutoDialogueConfig)
@@ -269,6 +277,26 @@ class AppConfig:
             # 旧版正好用的是 F8（新版自动拾取的默认热键）：自动拾取先不设热键，免得两个撞在一起
             if old.strip().upper() == hk.toggle_pick.upper():
                 hk.toggle_pick = ""
+            # 同样，旧版用的是 F11（新版「全部开关」的默认热键）：全部开关先不设
+            if old.strip().upper() == hk.toggle_all.upper():
+                hk.toggle_all = ""
+        hk = sections["hotkeys"]
+        raw_hk = raw.get("hotkeys") if isinstance(raw.get("hotkeys"), dict) else {}
+
+        def others(name: str) -> set[str]:
+            """除了 name 以外，别的热键现在用的键（大写）。"""
+            return {getattr(hk, f.name).strip().upper() for f in fields(hk) if f.name != name}
+
+        version = raw.get("hotkey_version")
+        if not isinstance(version, int) or version < 2:
+            # 0.6.0 及以前「全部开关」默认不设，存下来的是空的（或者没有这一项）：改成新默认 F11，别的热键已经用了 F11 就空着
+            old_all = raw_hk.get("toggle_all")
+            if not isinstance(old_all, str) or not old_all.strip():
+                hk.toggle_all = "" if "F11" in others("toggle_all") else "F11"
+            raw = {**raw, "hotkey_version": 2}
+        # 「显示 / 收起窗口」是新加的：设置文件里没有这一项、别的热键又已经用了 F12 时先空着，免得两个撞在一起
+        if not isinstance(raw_hk.get("show_window"), str) and "F12" in others("show_window"):
+            hk.show_window = ""
         return cls(**_known(cls, raw), **sections), True
 
 
@@ -310,6 +338,7 @@ _RANGES = {
     "hold_ms": (200, 5000),
     "max_times": (0, 999),
     "cooldown_ms": (500, 30000),
+    "overlay_font_px": (10, 40),
 }
 
 

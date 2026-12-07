@@ -136,11 +136,14 @@ class Engine(threading.Thread):
             self._set(eat=not self.config.auto_eat.enabled)
 
     def toggle_all(self) -> None:
-        """自动对话、自动拾取、跳过新捕获：有任何一个开着就全关，都关着就全开（半自动捕虫、自动吃饭不算在里面）。"""
+        """自动对话、自动拾取、跳过新捕获、自动吃饭：有任何一个开着就全关，都关着就全开。
+        半自动捕虫不算在里面：一打开就会按住 Tab 换捕虫网。"""
         with self._toggle_lock:
             cfg = self.config
-            on = not (cfg.auto_dialogue.enabled or cfg.auto_pick.enabled or cfg.auto_catch.enabled)
-            self._set(dialogue=on, pick=on, catch=on)
+            on = not (
+                cfg.auto_dialogue.enabled or cfg.auto_pick.enabled or cfg.auto_catch.enabled or cfg.auto_eat.enabled
+            )
+            self._set(dialogue=on, pick=on, catch=on, eat=on)
 
     def set_enabled(
         self,
@@ -190,6 +193,11 @@ class Engine(threading.Thread):
 
     def stop(self) -> None:
         self._stop.set()
+
+    def focus_game(self) -> bool:
+        """把游戏窗口放到前台（收起 BetterPP 窗口时用）。没找到游戏返回 False。"""
+        hwnd = self._hwnd
+        return hwnd is not None and win32.bring_to_front(hwnd)
 
     # ------------------------------------------------------------ 快速启动
 

@@ -31,7 +31,7 @@ def test_check_hotkey() -> None:
     assert hotkey.check_hotkey("Ctrl+K") is None
     assert hotkey.check_hotkey("K")  # 单个字母会把打字拦掉
     assert hotkey.check_hotkey("Shift+K")
-    assert hotkey.check_hotkey("F12")  # 系统保留
+    assert hotkey.check_hotkey("F12") is None  # 注册不了，但会改成看按键状态
     assert hotkey.check_hotkey("Ctrl+Bogus")
     assert hotkey.check_hotkey("Ctrl+Pause")  # 按着 Ctrl 时 Pause 变成 Break，收不到
     assert hotkey.check_hotkey("Pause") is None
@@ -75,7 +75,6 @@ def test_record_set(vk: int, mods: int, text: str) -> None:
         (ord("5"), 0),
         (0x20, 0),  # 空格
         (0x0D, 0),  # 回车
-        (0x7B, 0),  # F12
         (0xBA, MOD_CONTROL),  # 分号这种符号键不支持
     ],
 )
@@ -83,3 +82,44 @@ def test_record_reject(vk: int, mods: int) -> None:
     r = record_key(vk, mods)
     assert r.kind == "reject"
     assert r.message
+
+
+def test_f12_is_watched_not_registered(monkeypatch: pytest.MonkeyPatch) -> None:
+    """F12 注册不了全局热键：看按键状态，按下去那一下调一次回调；按着别的修饰键不算；一开始就按着的不算。"""
+    import threading
+    import time
+
+    from betterpp import win32
+
+    state = {"down": True, "mods": 0}
+    monkeypatch.setattr(win32, "key_held", lambda vk: vk == hotkey.VK_F12 and state["down"])
+    monkeypatch.setattr(win32, "modifiers_held", lambda: state["mods"])
+    calls: list[str] = []
+    fired = threading.Event()
+
+    def on_f12() -> None:
+        calls.append("f12")
+        fired.set()
+
+    t = win32.HotkeyThread({"show": ("F12", on_f12)}, retry_seconds=0)
+    t.start()
+    assert t.ok.wait(3) and t.failures == {}
+
+    def wait_cycles() -> None:
+        time.sleep(win32.WATCH_INTERVAL_MS / 1000 * 4)
+
+    wait_cycles()
+    assert calls == []  # 启动时已经按着：不算
+    state["down"] = False
+    wait_cycles()
+    state["down"] = True
+    assert fired.wait(2) and calls == ["f12"]
+    state["down"] = False
+    state["mods"] = hotkey.MOD_SHIFT
+    wait_cycles()
+    state["down"] = True  # Shift+F12 不是设的热键
+    wait_cycles()
+    assert calls == ["f12"]
+    t.stop()
+    t.join(2)
+    assert not t.is_alive()

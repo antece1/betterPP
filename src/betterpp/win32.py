@@ -166,6 +166,20 @@ def is_foreground(hwnd: int) -> bool:
     return user32.GetForegroundWindow() == hwnd
 
 
+def foreground_is_game_or_self() -> bool:
+    """前台窗口是不是游戏或者 BetterPP 自己。
+
+    F12 是看按键状态的，别的程序也收得到：浏览器里按 F12 是开发者工具、VS Code 里是跳到定义。
+    这时不该把 BetterPP 拉到前面，所以只在游戏或 BetterPP 在前台时才处理。
+    """
+    fg = user32.GetForegroundWindow()
+    if not fg:
+        return False
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+    return pid.value == os.getpid() or _process_name(pid.value).lower() == GAME_PROCESS.lower()
+
+
 def is_minimized(hwnd: int) -> bool:
     return bool(user32.IsIconic(hwnd))
 
@@ -176,6 +190,30 @@ def bring_to_front(hwnd: int) -> bool:
         # 用异步版：游戏刚启动时窗口可能好几秒不响应，同步版会一直等着，截图循环就卡住了
         user32.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
     return bool(user32.SetForegroundWindow(hwnd))
+
+
+def force_foreground(hwnd: int) -> bool:
+    """把自己的窗口放到前台，别的程序（游戏）在前台时也行。
+
+    Windows 一般不让后台程序抢前台（只会在任务栏闪一下）。F12 是看按键状态的、不是系统热键，拿不到这个许可：
+    先把自己的输入线程挂到前台窗口的线程上，再放到前台，放完马上解开。
+    前台窗口没响应（游戏在加载）时不挂：挂上以后切前台要等它处理消息，界面会跟着卡住。这时只能试一下，多半只闪任务栏。
+    """
+    if user32.IsIconic(hwnd):
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+    fg = user32.GetForegroundWindow()
+    if fg == hwnd:
+        return True
+    fg_thread = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+    me = kernel32.GetCurrentThreadId()
+    hung = bool(fg and user32.IsHungAppWindow(fg))
+    attached = bool(fg_thread and fg_thread != me and not hung and user32.AttachThreadInput(me, fg_thread, True))
+    try:
+        user32.BringWindowToTop(hwnd)
+        return bool(user32.SetForegroundWindow(hwnd))
+    finally:
+        if attached:
+            user32.AttachThreadInput(me, fg_thread, False)
 
 
 # 日志浮窗用：盖在游戏上面、不抢焦点，而且 BetterPP 自己截图时截不到它（不挡识别）
@@ -475,6 +513,9 @@ MOD_NOREPEAT = 0x4000
 WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
 PM_NOREMOVE = 0x0000
+PM_REMOVE = 0x0001
+QS_ALLINPUT = 0x04FF
+WATCH_INTERVAL_MS = 30  # 看按键状态的热键（F12）多久看一次
 
 VK_SHIFT = 0x10
 VK_CONTROL = 0x11
@@ -484,11 +525,19 @@ VK_RWIN = 0x5C
 
 
 def modifier_state() -> int:
-    """现在按着哪些修饰键（hotkey.MOD_* 的组合）。"""
+    """处理按键消息时按着哪些修饰键（hotkey.MOD_* 的组合）。
 
-    def down(vk: int) -> bool:
-        return bool(user32.GetKeyState(vk) & 0x8000)
+    读的是本线程按键消息对应的状态，给窗口线程录热键用。
+    """
+    return _modifiers(lambda vk: bool(user32.GetKeyState(vk) & 0x8000))
 
+
+def modifiers_held() -> int:
+    """键盘上现在实际按着哪些修饰键（hotkey.MOD_* 的组合），哪个线程调都准。"""
+    return _modifiers(key_held)
+
+
+def _modifiers(down: Callable[[int], bool]) -> int:
     mods = 0
     if down(VK_CONTROL):
         mods |= hotkey.MOD_CONTROL
@@ -528,6 +577,8 @@ class HotkeyThread(threading.Thread):
         self.failures: dict[str, str] = {}
         # (名字, 修饰键, 键码, 回调)
         self._keys: list[tuple[str, int, int, Callable[[], None]]] = []
+        # 注册不了、改成看按键状态的热键（F12）：(名字, 修饰键, 键码, 回调)
+        self._watched: list[tuple[str, int, int, Callable[[], None]]] = []
         seen: dict[tuple[int, int], str] = {}
         for name, (text, callback) in bindings.items():
             if not text.strip():
@@ -542,7 +593,10 @@ class HotkeyThread(threading.Thread):
                 self.failures[name] = f"和「{labels.get(other, other)}」的热键重复"
                 continue
             seen[(mods, vk)] = name
-            self._keys.append((name, mods, vk, callback))
+            if vk in hotkey.WATCHED_VKS:
+                self._watched.append((name, mods, vk, callback))
+            else:
+                self._keys.append((name, mods, vk, callback))
 
     def run(self) -> None:
         msg = wintypes.MSG()
@@ -570,18 +624,48 @@ class HotkeyThread(threading.Thread):
                 self._quit.wait(0.2)
         callbacks = {hid: self._keys[hid - 1][3] for hid in registered}
         self.ok.set()
+        # 看按键状态的热键：上一次看时是不是按着（一开始就按着的不算按下）
+        was_down = [self._watched_down(mods, vk) for _, mods, vk, _ in self._watched]
         try:
-            while not self._quit.is_set() and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            while not self._quit.is_set():
+                if self._watched:
+                    # 有要看按键状态的热键：最多等 WATCH_INTERVAL_MS 就醒来看一次，有消息也醒
+                    user32.MsgWaitForMultipleObjects(0, None, False, WATCH_INTERVAL_MS, QS_ALLINPUT)
+                    for i, (_, mods, vk, callback) in enumerate(self._watched):
+                        down = self._watched_down(mods, vk)
+                        if down and not was_down[i]:
+                            self._call(callback)
+                        was_down[i] = down
+                    quit_seen = False
+                    while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE):
+                        if msg.message == WM_QUIT:
+                            quit_seen = True
+                            break
+                        if msg.message == WM_HOTKEY and msg.wParam in callbacks:
+                            self._call(callbacks[msg.wParam])
+                    if quit_seen:
+                        break
+                    continue
+                if user32.GetMessageW(ctypes.byref(msg), None, 0, 0) <= 0:
+                    break
                 if msg.message == WM_HOTKEY and msg.wParam in callbacks:
-                    # 回调出错不能让线程退出，否则热键从此失灵
-                    try:
-                        callbacks[msg.wParam]()
-                    except Exception as e:  # noqa: BLE001
-                        if self.on_error:
-                            self.on_error(f"热键处理出错：{e!r}")
+                    self._call(callbacks[msg.wParam])
         finally:
             for hid in registered:
                 user32.UnregisterHotKey(None, hid)
+
+    @staticmethod
+    def _watched_down(mods: int, vk: int) -> bool:
+        """看按键状态的热键现在是不是按着：键按着，而且按着的修饰键正好是设的那几个。"""
+        return key_held(vk) and modifiers_held() == mods
+
+    def _call(self, callback: Callable[[], None]) -> None:
+        # 回调出错不能让线程退出，否则热键从此失灵
+        try:
+            callback()
+        except Exception as e:  # noqa: BLE001
+            if self.on_error:
+                self.on_error(f"热键处理出错：{e!r}")
 
     def stop(self) -> None:
         """让线程退出（热键随之注销）。不会卡住：还在重试注册的话直接停下。"""

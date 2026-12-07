@@ -4,6 +4,7 @@
 - BetterPP 自己截图时看不到它（SetWindowDisplayAffinity），不会挡住左下角的识别。
   代价是截图软件 / 录屏里也看不到它；系统太旧设不上的话就不显示浮窗
 - 游戏不在前台、最小化时藏起来
+- 底色可以关掉（只剩带描边的字），字号可以调
 """
 
 from __future__ import annotations
@@ -16,12 +17,14 @@ from betterpp import win32
 
 MAX_ENTRIES = 30  # 留多少条（画的时候从最新的往上画，画满为止）
 # 浮窗占游戏画面的比例和位置
-WIDTH = 0.36
-HEIGHT = 0.30
+WIDTH = 0.26
+HEIGHT = 0.24
 MARGIN_X = 0.008
 MARGIN_Y = 0.02
-LINE_COUNT = 13  # 字号按「浮窗高度能放下这么多行」算
+BASE_HEIGHT = 1440  # 字号是游戏画面这么高时的像素，画面小了按比例缩
+DEFAULT_FONT_PX = 16
 BACKGROUND = QColor(16, 16, 20, 165)
+OUTLINE_COLOR = QColor(0, 0, 0, 220)  # 没有底色时字的描边
 TIME_COLOR = QColor(170, 170, 180)
 TEXT_COLOR = QColor(245, 245, 245)
 NEWEST_COLOR = QColor(255, 214, 120)
@@ -43,8 +46,18 @@ class LogOverlay(QWidget):
         # (时间, 内容, 连续出现了几次)
         self.entries: list[tuple[str, str, int]] = []
         self._rect: tuple[int, int, int, int] | None = None
+        self.background = True
+        self.font_px = DEFAULT_FONT_PX
         # 先建好原生窗口、设好「截图看不到」，再显示：一帧都不能被自己截到
         self.available = win32.exclude_from_capture(int(self.winId()))
+
+    def set_style(self, background: bool, font_px: int) -> None:
+        """底色开 / 关、字号（游戏画面 1440 高时的像素）。"""
+        if (background, font_px) != (self.background, self.font_px):
+            self.background = background
+            self.font_px = font_px
+            if self.isVisible():
+                self.update()
 
     def add(self, line: str) -> None:
         """加一行日志（「时间 内容」）。和上一条内容一样就只把次数 +1、时间换成新的。"""
@@ -87,13 +100,15 @@ class LogOverlay(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        radius = max(4.0, self.height() * 0.025)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(BACKGROUND)
-        painter.drawRoundedRect(QRectF(self.rect()), radius, radius)
+        if self.background:
+            radius = max(4.0, self.height() * 0.025)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(BACKGROUND)
+            painter.drawRoundedRect(QRectF(self.rect()), radius, radius)
 
         font = QFont("Microsoft YaHei UI")
-        font.setPixelSize(max(9, round(self.height() / LINE_COUNT / 1.45)))
+        # 按浮窗自己的高度（Qt 的逻辑像素）算：游戏画面是物理像素，系统缩放 125% / 150% 时两者不一样
+        font.setPixelSize(max(8, round(self.font_px * self.height() / (BASE_HEIGHT * HEIGHT))))
         painter.setFont(font)
         fm = QFontMetrics(font)
         pad = max(4, round(fm.height() * 0.45))
@@ -108,9 +123,17 @@ class LogOverlay(QWidget):
             top = bottom - box.height()
             if top < pad:
                 break
-            painter.setPen(TIME_COLOR)
-            painter.drawText(QRect(pad, top, time_width, fm.height()), Qt.AlignmentFlag.AlignLeft, when)
-            painter.setPen(NEWEST_COLOR if i == 0 else TEXT_COLOR)
-            painter.drawText(QRect(text_left, top, text_width, box.height()), flags, shown)
+            self._text(painter, QRect(pad, top, time_width, fm.height()), Qt.AlignmentFlag.AlignLeft, when, TIME_COLOR)
+            color = NEWEST_COLOR if i == 0 else TEXT_COLOR
+            self._text(painter, QRect(text_left, top, text_width, box.height()), flags, shown, color)
             bottom = top - round(fm.height() * 0.15)
         painter.end()
+
+    def _text(self, painter: QPainter, rect: QRect, flags: object, text: str, color: QColor) -> None:
+        """画一段字；没有底色时先在四周错开 1 像素画一圈黑色当描边，亮的游戏画面上也看得清。"""
+        if not self.background:
+            painter.setPen(OUTLINE_COLOR)
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)):
+                painter.drawText(rect.translated(dx, dy), flags, text)
+        painter.setPen(color)
+        painter.drawText(rect, flags, text)

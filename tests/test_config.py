@@ -47,7 +47,7 @@ def test_bom_and_wrong_types(tmp_path: Path) -> None:
     path.write_text("\ufeff" + text, encoding="utf-8")
     cfg = AppConfig.load(path)
     assert cfg.hotkeys.toggle_pick == "F9"
-    assert cfg.hotkeys.toggle_all == ""  # 5 不是字符串，用默认值
+    assert cfg.hotkeys.toggle_all == "F11"  # 5 不是字符串，用默认值
     assert cfg.capture_interval_ms == 50  # 字符串 "50" 不认，用默认值
     assert cfg.auto_dialogue.advance == "space"  # 不认识的取值用默认值
     assert cfg.auto_dialogue.option_mode == "last"
@@ -86,7 +86,8 @@ def test_defaults_pick_on_with_hotkeys() -> None:
     assert cfg.auto_pick.enabled
     assert cfg.hotkeys.toggle_dialogue == "F10"
     assert cfg.hotkeys.toggle_pick == "F8"
-    assert cfg.hotkeys.toggle_all == ""
+    assert cfg.hotkeys.toggle_all == "F11"
+    assert cfg.hotkeys.show_window == "F12"
 
 
 def test_old_toggle_hotkey_moves_to_dialogue(tmp_path: Path) -> None:
@@ -208,3 +209,63 @@ def test_auto_eat_section(tmp_path: Path) -> None:
     path.write_text(json.dumps({"auto_eat": {"enabled": False, "cooldown_ms": 1}}), encoding="utf-8")
     cfg = AppConfig.load(path)
     assert (cfg.auto_eat.enabled, cfg.auto_eat.cooldown_ms) == (False, 500)
+
+
+def test_old_empty_toggle_all_becomes_f11(tmp_path: Path) -> None:
+    """0.6.0 及以前存下来的「全部开关」是空的：读的时候改成新默认 F11，存一次以后就不再改（之后清空的就一直空着）。"""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"hotkeys": {"toggle_all": "", "toggle_pick": "F8"}}), encoding="utf-8")
+    cfg = AppConfig.load(path)
+    assert cfg.hotkeys.toggle_all == "F11" and cfg.hotkeys.show_window == "F12" and cfg.hotkey_version == 2
+    cfg.hotkeys.toggle_all = ""  # 用户自己清空
+    cfg.save(path)
+    assert AppConfig.load(path).hotkeys.toggle_all == ""
+
+
+def test_old_config_keeps_f11_used_elsewhere(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"hotkeys": {"toggle_all": "", "cook": "F11"}}), encoding="utf-8")
+    cfg = AppConfig.load(path)
+    assert cfg.hotkeys.toggle_all == "" and cfg.hotkeys.cook == "F11"
+
+
+@pytest.mark.parametrize(
+    "hotkeys",
+    [{"toggle_pick": "F11"}, {"toggle_all": 5, "cook": "F11"}],
+    ids=["missing", "wrong-type"],
+)
+def test_old_config_without_toggle_all_does_not_double_f11(tmp_path: Path, hotkeys: dict) -> None:
+    """旧设置文件里没有「全部开关」（或者不是字符串）、F11 又给了别的热键：全部开关空着，不跟它撞。"""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"hotkeys": hotkeys}), encoding="utf-8")
+    cfg = AppConfig.load(path)
+    assert cfg.hotkeys.toggle_all == ""
+    assert [k for k, v in vars(cfg.hotkeys).items() if v.upper() == "F11"] != ["toggle_all"]
+
+
+def test_show_window_left_empty_when_f12_taken(tmp_path: Path) -> None:
+    """设置文件里没有「显示 / 收起窗口」、F12 已经给了别的热键：先空着；自己设过的 F12 照旧。"""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"hotkeys": {"cook": "F12"}}), encoding="utf-8")
+    assert AppConfig.load(path).hotkeys.show_window == ""
+    path.write_text(json.dumps({"toggle_hotkey": "F12"}), encoding="utf-8")  # 最老的设置文件
+    cfg = AppConfig.load(path)
+    assert (cfg.hotkeys.toggle_dialogue, cfg.hotkeys.show_window) == ("F12", "")
+    path.write_text(json.dumps({"hotkeys": {"show_window": "F12"}}), encoding="utf-8")
+    assert AppConfig.load(path).hotkeys.show_window == "F12"
+
+
+def test_overlay_style_section(tmp_path: Path) -> None:
+    cfg = AppConfig()
+    assert (cfg.log.overlay_background, cfg.log.overlay_font_px) == (True, 16)
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"log": {"overlay_background": False, "overlay_font_px": 99}}), encoding="utf-8")
+    cfg = AppConfig.load(path)
+    assert (cfg.log.overlay_background, cfg.log.overlay_font_px) == (False, 40)
+
+
+def test_legacy_f11_hotkey_does_not_clash_with_toggle_all(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"toggle_hotkey": "F11"}), encoding="utf-8")
+    hk = AppConfig.load(path).hotkeys
+    assert hk.toggle_dialogue == "F11" and hk.toggle_all == ""

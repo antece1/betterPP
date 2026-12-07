@@ -33,6 +33,7 @@ def test_toggle_all_only_resets_what_changed() -> None:
     engine, cfg, logs = make()
     cfg.auto_pick.enabled = False
     cfg.auto_catch.enabled = False
+    cfg.auto_eat.enabled = False
     engine.toggle_all()  # 自动对话开着 → 全关：只有自动对话变了
     assert logs == ["自动对话：关"]
     assert engine._reset_dialogue.is_set()

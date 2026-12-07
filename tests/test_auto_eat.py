@@ -118,5 +118,7 @@ def test_engine_toggle_eat() -> None:
     assert cfg.auto_eat.enabled and engine.status.eat_enabled
     engine.toggle_eat()
     assert not cfg.auto_eat.enabled and logs[-1] == "自动吃饭：关" and engine._reset_eat.is_set()
-    engine.toggle_all()  # 全部开关不管自动吃饭
-    assert not cfg.auto_eat.enabled
+    engine.toggle_all()  # 别的开着 → 全关
+    assert not cfg.auto_eat.enabled and not cfg.auto_dialogue.enabled
+    engine.toggle_all()  # 都关着 → 全开，自动吃饭也开
+    assert cfg.auto_eat.enabled and cfg.auto_dialogue.enabled
