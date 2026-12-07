@@ -1,6 +1,6 @@
 [project]
 name = "betterpp"
-version = "0.5.0"
+version = "0.6.0"
 description = "星布谷地（Petit Planet）辅助工具：快速启动、自动对话、自动拾取、跳过新捕获"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -21,6 +21,8 @@ betterpp = "betterpp.__main__:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]
+# 打包成 exe / 安装包：uv sync --extra ocr --group build，再跑 tools/build_installer.py
+build = ["pyinstaller>=6.10"]
 
 [build-system]
 requires = ["hatchling"]

@@ -2,6 +2,19 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号按 [语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.修订号`，加新功能升次版本，只修 bug 升修订号。
 
+## [0.6.0] - 2026-12-06
+
+### 新增
+
+- 安装包：Releases 里有 `BetterPP-版本-Setup.exe` 和免安装的 `BetterPP-版本-portable.zip`，不用装 Python，自带 OCR。
+  - 安装包默认为所有用户装进 `C:\Program Files\BetterPP`，也可以选只为自己装（`%LOCALAPPDATA%\Programs\BetterPP`，不用管理员）；有开始菜单图标、可选的桌面图标和卸载程序。
+  - BetterPP 开着的时候，安装 / 卸载程序会让你先关掉它。
+  - 打开时要管理员权限（会弹 UAC）。设置和日志放在程序旁边的 `user` 文件夹。
+  - 命令行用法（`--check`、`--ocr`、`--nogui`）用同一个文件夹里的 `BetterPP-cli.exe`。
+- 打包脚本 `tools/build_installer.py`（PyInstaller + Inno Setup），配置在 `packaging/`。
+- `betterpp --check 图片 --ocr`：再用 OCR 把整张图里的字读出来，确认 OCR 能用。
+- README 加了窗口截图和 GUI 测试截图（`tests/test_gui_screenshots.py`，`tools/make_screenshots.py` 重新生成）。
+
 ## [0.5.0] - 2026-12-06
 
 ### 新增
@@ -62,7 +75,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.4.0...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/antece1/betterPP/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/antece1/betterPP/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/antece1/betterPP/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/antece1/betterPP/compare/v0.2.0...v0.3.0
