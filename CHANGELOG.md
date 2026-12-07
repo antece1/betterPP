@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.7.0] - 2026-12-07
+
 ### 新增
 
 - F12 显示 / 收起 BetterPP 窗口：窗口不在最前面就拿到最前面，已经在最前面就最小化、回到游戏。F12 注册不了系统热键，是看按键状态的，游戏照样收得到 F12；只在游戏或 BetterPP 在前台时有用，在浏览器、编辑器里按 F12 不会把 BetterPP 拉出来。热键在 `hotkeys.show_window`。以前的设置文件里 F12 已经给了别的热键时，这一项先空着。
@@ -88,7 +90,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.6.0...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/antece1/betterPP/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/antece1/betterPP/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/antece1/betterPP/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/antece1/betterPP/compare/v0.3.0...v0.4.0
