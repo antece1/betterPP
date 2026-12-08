@@ -105,6 +105,7 @@ HOTKEY_ACTIONS = [
     ("toggle_all", "全部开关", "自动对话、拾取、跳过新捕获、自动吃饭：有任何一个开着就全关，都关着就全开"),
     ("claim_footprint", "领取络米足迹", "领一遍常驻和每日的足迹奖励；正在领时再按一次停下"),
     ("cook", "半自动烹饪", "在烹饪台的菜谱界面上反复做选好的菜；正在做时再按一次停下"),
+    ("fish", "自动钓鱼", "站在水边拿着鱼竿：自动抛竿、等咬钩、拉线；正在钓时再按一次停下"),
 ]
 RECIPE_LABELS = {key: name for key, (name, _) in vision.RECIPES.items()}
 HOTKEY_LABELS = {name: label for name, label, _ in HOTKEY_ACTIONS}
@@ -421,6 +422,50 @@ class App(FluentWindow):
         self.cook_card.addGroup(FIF.SYNC, "最多做几份", "0 = 一直做到材料不够", self.cook_times)
         game.addSettingCard(self.cook_card)
 
+        fish = self.config.fish
+        self.fish_card = ExpandGroupSettingCard(
+            FIF.GAME,
+            "自动钓鱼",
+            "站在水边、拿着鱼竿、面朝水面再点：自动抛竿、等咬钩、拉线（线太紧会松开一下），一竿接一竿",
+        )
+        self.fish_btn = PushButton(FIF.PLAY, "自动钓鱼")
+        self.fish_btn.setMinimumWidth(150)
+        self.fish_btn.clicked.connect(self._fish)
+        self.fish_card.addWidget(self.fish_btn)
+        self.fish_casts = _SpinBox()
+        self.fish_casts.setRange(0, 999)
+        self.fish_casts.setSpecialValueText("一直钓")
+        self.fish_casts.setValue(fish.max_casts)
+        self.fish_casts.valueChanged.connect(self._save_fish)
+        self.fish_card.addGroup(FIF.SYNC, "最多钓几竿", "0 = 一直钓到手动停下", self.fish_casts)
+        self.fish_hold = _SpinBox()
+        self.fish_hold.setRange(80, 1500)
+        self.fish_hold.setSingleStep(50)
+        self.fish_hold.setSuffix(" 毫秒")
+        self.fish_hold.setValue(fish.cast_hold_ms)
+        self.fish_hold.valueChanged.connect(self._save_fish)
+        self.fish_card.addGroup(FIF.SEND, "抛竿蓄力", "抛竿时按住左键多久，越久抛得越远", self.fish_hold)
+        self.fish_bite = _SpinBox()
+        self.fish_bite.setRange(8, 40)
+        self.fish_bite.setSuffix(" 秒")
+        self.fish_bite.setValue(fish.bite_timeout_s)
+        self.fish_bite.valueChanged.connect(self._save_fish)
+        self.fish_card.addGroup(FIF.STOP_WATCH, "等咬钩", "抛出去这么久还没咬钩就收竿重抛", self.fish_bite)
+        self.fish_eat = _switch(fish.auto_eat)
+        self.fish_eat.checkedChanged.connect(self._save_fish)
+        self.fish_card.addGroup(
+            FIF.CAFE, "没力气时吃东西", "弹出「没有力气」时按 Z 吃快捷栏里的食物；关掉 = 停下", self.fish_eat
+        )
+        self.fish_hdr = _switch(fish.hdr_safe)
+        self.fish_hdr.checkedChanged.connect(self._save_fish)
+        self.fish_card.addGroup(
+            FIF.BRIGHTNESS,
+            "HDR 防断线",
+            "开了 Windows HDR、红线认不出来老断线时打开：拉线时每半秒松开一下（会拉得慢一点）",
+            self.fish_hdr,
+        )
+        game.addSettingCard(self.fish_card)
+
         self.window_card = SettingCard(FIF.GAME, "游戏窗口", "没找到")
         self.window_state = CaptionLabel("")
         _add_right(self.window_card, self.window_state)
@@ -727,6 +772,15 @@ class App(FluentWindow):
         self.config.cook.max_times = int(self.cook_times.value())
         self._save()
 
+    def _save_fish(self, *_args: object) -> None:
+        fish = self.config.fish
+        fish.max_casts = int(self.fish_casts.value())
+        fish.cast_hold_ms = int(self.fish_hold.value())
+        fish.bite_timeout_s = int(self.fish_bite.value())
+        fish.auto_eat = bool(self.fish_eat.isChecked())
+        fish.hdr_safe = bool(self.fish_hdr.isChecked())
+        self._save()
+
     def _save_bug(self, *_args: object) -> None:
         self.config.auto_bug.equip_net = bool(self.equip_net.isChecked())
         self._save()
@@ -775,6 +829,13 @@ class App(FluentWindow):
         else:
             self.engine.cook()
 
+    def _fish(self) -> None:
+        # 按按钮上显示的状态来，同 _cook
+        if self.fish_btn.property("fishing"):
+            self.engine.cancel_fish()
+        else:
+            self.engine.fish()
+
     def _relaunch_admin(self) -> None:
         # 新进程起来要注册同样的热键、操作同一个游戏：先把这边的热键放掉、截图循环暂停
         self.engine.paused.set()
@@ -800,6 +861,7 @@ class App(FluentWindow):
             "claim_footprint": (hk.claim_footprint, self.engine.toggle_claim),
             "show_window": (hk.show_window, self._request_window_toggle),
             "cook": (hk.cook, self.engine.toggle_cook),
+            "fish": (hk.fish, self.engine.toggle_fish),
         }
 
     def _start_hotkey(self, retry_seconds: float = 3.0, announce: bool = False) -> None:
@@ -962,6 +1024,11 @@ class App(FluentWindow):
             self.cook_btn.setProperty("cooking", cooking)
             self.cook_btn.setText("停止烹饪" if cooking else "半自动烹饪")
             self.cook_btn.setIcon(FIF.PAUSE if cooking else FIF.CAFE)
+        fishing = st.fishing
+        if self.fish_btn.property("fishing") != fishing:
+            self.fish_btn.setProperty("fishing", fishing)
+            self.fish_btn.setText("停止钓鱼" if fishing else "自动钓鱼")
+            self.fish_btn.setIcon(FIF.PAUSE if fishing else FIF.PLAY)
         self._sync_switches()
         working = self.working_hotkeys()
         for key, _, _, _, hk_name in FEATURES:

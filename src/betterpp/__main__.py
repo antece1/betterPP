@@ -13,8 +13,10 @@ def _check(paths: list[str], ocr: bool = False) -> None:
     import cv2
     import numpy as np
 
-    from betterpp import vision
+    from betterpp import fishing_vision, vision
     from betterpp.ocr import RapidOcrReader, ocr_available
+
+    fish_eyes = fishing_vision.FishingVision()
 
     reader = RapidOcrReader() if ocr and ocr_available() else None
     if ocr and reader is None:
@@ -64,6 +66,16 @@ def _check(paths: list[str], ocr: bool = False) -> None:
             print(f"  虫子头上的黄色标记：{bug}")
         if vision.find_hungry_toast(frame) is not None:
             print("  看到「没有力气时无法使用工具」提示（自动吃饭会按 Z）")
+        base = fishing_vision.to_base(frame)
+        bite = fish_eyes.detect_bite(base)
+        red = fish_eyes.detect_red_line(base)
+        print(
+            f"  钓鱼：Tab 标记={'在' if fish_eyes.is_tool_visible(base) else '无'}"
+            f"  鱼竿(空闲)={fish_eyes.rod_action_score(base):.2f}"
+            f"  鱼竿(线在水里)={fish_eyes.rod_action_score(base, fishing_vision.ROD_ACTION_ACTIVE_ROI):.2f}"
+            f"  咬钩={'无' if bite is None else f'{bite.box} 分数={bite.cc_score:.2f}'}"
+            f"  红线={red or '无'}（坐标按 1280x720）"
+        )
         cook = vision.cook_start_button(frame)
         cards = len(vision.recipe_cards(frame))
         if cards:
@@ -103,6 +115,7 @@ def _nogui(config, start_game: bool) -> None:
         "toggle_all": "全部开关",
         "claim_footprint": "领取络米足迹",
         "cook": "半自动烹饪",
+        "fish": "自动钓鱼",
     }
     hotkey = win32.HotkeyThread(
         {
@@ -114,6 +127,7 @@ def _nogui(config, start_game: bool) -> None:
             "toggle_all": (hk.toggle_all, engine.toggle_all),
             "claim_footprint": (hk.claim_footprint, engine.toggle_claim),
             "cook": (hk.cook, engine.toggle_cook),
+            "fish": (hk.fish, engine.toggle_fish),
         },
         on_error=log,
         labels=labels,

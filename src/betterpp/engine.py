@@ -1,4 +1,4 @@
-"""截图循环：找游戏窗口 → 截图 → 交给自动进入游戏 / 领取络米足迹 / 半自动烹饪 / 自动吃饭 / 自动拾取 / 跳过新捕获 / 自动对话。"""
+"""截图循环：找游戏窗口 → 截图 → 交给自动进入游戏 / 领取络米足迹 / 半自动烹饪 / 自动钓鱼 / 自动吃饭 / 自动拾取 / 跳过新捕获 / 自动对话。"""
 
 from __future__ import annotations
 
@@ -7,11 +7,14 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import numpy as np
+
 from betterpp import win32
 from betterpp.auto_bug import AutoBug
 from betterpp.auto_catch import AutoCatch
 from betterpp.auto_dialogue import AutoDialogue
 from betterpp.auto_eat import AutoEat
+from betterpp.auto_fish import AutoFish
 from betterpp.auto_pick import AutoPick
 from betterpp.config import AppConfig
 from betterpp.cook import AutoCook
@@ -43,6 +46,7 @@ class EngineStatus:
     starting: bool = False  # 正在自动点开始界面的按钮
     claiming: bool = False  # 正在领取络米足迹
     cooking: bool = False  # 正在半自动烹饪
+    fishing: bool = False  # 正在自动钓鱼
     last_action: str = ""
 
 
@@ -111,6 +115,13 @@ class Engine(threading.Thread):
         # 按了「停止烹饪」以后，这一帧剩下的点击也不发了
         self._cook_sink = win32.SendInputSink(
             self._geometry, lambda: self._can_send(self._cook is not None and not self._cook_cancel.is_set())
+        )
+        # 自动钓鱼：也只在截图线程里跑，和烹饪、领足迹不同时跑。拉线那一段会在截图线程里连着截图、按住左键
+        self._fish_request = threading.Event()
+        self._fish_cancel = threading.Event()
+        self._fish: AutoFish | None = None
+        self._fish_sink = win32.SendInputSink(
+            self._geometry, lambda: self._can_send(self._fish is not None and not self._fish_cancel.is_set())
         )
 
     # ------------------------------------------------------------ 开关
@@ -219,6 +230,9 @@ class Engine(threading.Thread):
             # 烹饪时不送帧给别的功能，自动进入游戏会一直等不到画面
             self.log("正在半自动烹饪，先停下烹饪再启动游戏")
             return
+        if self._fish is not None:
+            self.log("正在自动钓鱼，先停下钓鱼再启动游戏")
+            return
         qs = self.config.quick_start
         if self._hwnd or win32.process_running(GAME_EXE):
             self.log("游戏已经在运行")
@@ -302,6 +316,9 @@ class Engine(threading.Thread):
         if self._cook is not None:
             self.log("正在半自动烹饪，先停下烹饪再领络米足迹")
             return
+        if self._fish is not None:
+            self.log("正在自动钓鱼，先停下钓鱼再领络米足迹")
+            return
         if self._enter is not None:
             # 还在开始界面（或者游戏窗口还没出来）：进游戏以后再领。界面上显示「停止领取」，可以取消
             self._claim_after_enter = True
@@ -366,6 +383,9 @@ class Engine(threading.Thread):
         if self._enter is not None:
             self.log("还在自动进入游戏，进了游戏、打开烹饪台以后再烹饪")
             return
+        if self._fish is not None:
+            self.log("正在自动钓鱼，先停下钓鱼再烹饪")
+            return
         if self._hwnd is None:
             self.log("没找到游戏窗口，没法烹饪")
             return
@@ -398,6 +418,87 @@ class Engine(threading.Thread):
             self._begin_cook()
         if self._cook is not None and self._hwnd is None:
             self._end_cook("游戏窗口关了，停止半自动烹饪")
+
+    # ------------------------------------------------------------ 自动钓鱼
+
+    def fish(self) -> None:
+        """站在水边拿着鱼竿：自动抛竿、等咬钩、拉线，一竿接一竿。可以从任何线程调用。"""
+        self._fish_cancel.clear()
+        self._fish_request.set()
+
+    def cancel_fish(self) -> None:
+        self._fish_request.clear()
+        self._fish_cancel.set()
+
+    def toggle_fish(self) -> None:
+        """热键用：没在钓就开始，正在钓就停下。"""
+        if self.status.fishing or self._fish_request.is_set():
+            self.cancel_fish()
+        else:
+            self.fish()
+
+    def _fish_capture(self) -> np.ndarray | None:
+        """拉线时自己截图：游戏不在前台 / 最小化 / 窗口没了返回 None。"""
+        hwnd = self._hwnd
+        win = self._geometry()
+        if hwnd is None or win is None or not win32.is_foreground(hwnd) or win32.is_minimized(hwnd):
+            return None
+        return self._capture.grab(win)
+
+    def _begin_fish(self) -> None:
+        if self._fish is not None:
+            return
+        if self._cook is not None:
+            self.log("正在半自动烹饪，烹饪完再钓鱼")
+            return
+        if self._claim is not None or self._claim_after_enter:
+            self.log("正在领取络米足迹，领完再钓鱼")
+            return
+        if self._enter is not None:
+            self.log("还在自动进入游戏，进了游戏、走到水边以后再钓鱼")
+            return
+        if self._hwnd is None:
+            self.log("没找到游戏窗口，没法钓鱼")
+            return
+        cfg = self.config.fish
+        find_text = self._reader.find if self._reader is not None else None
+        self._fish_cancel.clear()
+        self._fish = AutoFish(
+            cfg,
+            self._fish_sink,
+            capture=self._fish_capture,
+            should_stop=lambda: self._fish_cancel.is_set() or self._stop.is_set() or self.paused.is_set(),
+            find_text=find_text,
+            log=self.log,
+        )
+        self.status.fishing = True
+        if self._fish.done:  # 缺图片之类，一开始就结束了
+            self._end_fish()
+            return
+        times = f"最多 {cfg.max_casts} 竿" if cfg.max_casts > 0 else "一直钓"
+        self.log(f"开始自动钓鱼（{times}）：站在水边、拿着鱼竿、面朝水面")
+        if not win32.is_foreground(self._hwnd):
+            # 多半是在本程序窗口上点的按钮：把游戏放到前台
+            win32.bring_to_front(self._hwnd)
+
+    def _end_fish(self, message: str | None = None) -> None:
+        self._fish_sink.left_up()  # 保险：左键一定是松开的
+        self._fish = None
+        self.status.fishing = False
+        if message:
+            self.log(message)
+
+    def _check_fish(self) -> None:
+        if self._fish_cancel.is_set():
+            self._fish_cancel.clear()
+            self._fish_request.clear()
+            if self._fish is not None:
+                self._end_fish(f"已停止自动钓鱼，{self._fish.summary()}")
+        if self._fish_request.is_set():
+            self._fish_request.clear()
+            self._begin_fish()
+        if self._fish is not None and self._hwnd is None:
+            self._end_fish(f"游戏窗口关了，停止自动钓鱼，{self._fish.summary()}")
 
     # ------------------------------------------------------------ 循环
 
@@ -457,6 +558,7 @@ class Engine(threading.Thread):
         self._check_start()
         self._check_claim()
         self._check_cook()
+        self._check_fish()
         st = self.status
         hwnd = self._hwnd
         st.game_found = hwnd is not None
@@ -484,8 +586,9 @@ class Engine(threading.Thread):
         entering = self._enter is not None
         claiming = self._claim is not None
         cooking = self._cook is not None
+        fishing = self._fish is not None
         if (
-            not (dialogue_on or pick_on or catch_on or bug_on or eat_on or entering or claiming or cooking)
+            not (dialogue_on or pick_on or catch_on or bug_on or eat_on or entering or claiming or cooking or fishing)
             or not st.foreground
             or self.paused.is_set()
         ):
@@ -503,6 +606,18 @@ class Engine(threading.Thread):
                 st.last_action = action
             if self._cook.done:
                 self._end_cook()
+            return
+        if self._fish is not None:
+            # 钓鱼的时候别的功能都停下：空格、F、左键都会打乱抛竿拉线（关气泡、吃东西它自己做）
+            try:
+                action = self._fish.on_frame(frame)
+            except Exception as e:  # noqa: BLE001 - 出错就停下，别一直挡着别的功能
+                self._end_fish(f"自动钓鱼出错，停下了：{e!r}")
+                return
+            if action:
+                st.last_action = action
+            if self._fish.done:
+                self._end_fish()
             return
         if self._claim is not None:
             # 领足迹的时候别的功能都停一下：它们按的空格 / F 会打乱打开手机、点卡片。

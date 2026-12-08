@@ -269,3 +269,17 @@ def test_legacy_f11_hotkey_does_not_clash_with_toggle_all(tmp_path: Path) -> Non
     path.write_text(json.dumps({"toggle_hotkey": "F11"}), encoding="utf-8")
     hk = AppConfig.load(path).hotkeys
     assert hk.toggle_dialogue == "F11" and hk.toggle_all == ""
+
+
+def test_fish_section(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    cfg = AppConfig.load(path)
+    fish = cfg.fish
+    assert (fish.max_casts, fish.cast_hold_ms, fish.bite_timeout_s, fish.reel_timeout_s) == (0, 350, 18, 45)
+    assert (fish.auto_eat, fish.hdr_safe, cfg.hotkeys.fish) == (True, False, "")
+    path.write_text(
+        json.dumps({"fish": {"max_casts": -3, "cast_hold_ms": 9000, "bite_timeout_s": 1, "hdr_safe": "yes"}}),
+        encoding="utf-8",
+    )
+    fish = AppConfig.load(path).fish
+    assert (fish.max_casts, fish.cast_hold_ms, fish.bite_timeout_s, fish.hdr_safe) == (0, 1500, 8, False)

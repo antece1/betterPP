@@ -391,6 +391,7 @@ class SendInputSink:
     def __init__(self, get_window: Callable[[], GameWindow | None], can_send: Callable[[], bool]) -> None:
         self._get_window = get_window
         self._can_send = can_send
+        self._left_held = False  # left_down 按下了还没 left_up
 
     def press_key(self, vk: int) -> bool:
         if not self._can_send():
@@ -441,6 +442,34 @@ class SendInputSink:
         finally:
             _send(_mouse(MOUSEEVENTF_LEFTUP))
         return True
+
+    def left_down(self) -> bool:
+        """按下左键不松开（自动钓鱼拉线用），已经按着就什么都不发。条件和 left_click 一样，不能按时返回 False。
+
+        按下以后一定要配一个 left_up（写在 finally 里）。
+        """
+        win = self._get_window()
+        if win is None or not self._can_send() or self.input_busy() or not cursor_over(win.hwnd):
+            return False
+        if not self._left_held:
+            _send(_mouse(MOUSEEVENTF_LEFTDOWN))
+            self._left_held = True
+        return True
+
+    def left_up(self) -> None:
+        """松开 left_down 按下的左键（没按着就什么都不发，不会去松开玩家自己按的左键）。"""
+        if self._left_held:
+            self._left_held = False
+            _send(_mouse(MOUSEEVENTF_LEFTUP))
+
+    def hold_left(self, seconds: float) -> bool:
+        """按住左键 seconds 秒再松开（抛竿蓄力用）。中途不能发了马上松开，返回 False。"""
+        if not self.left_down():
+            return False
+        try:
+            return self._wait(seconds)
+        finally:
+            self.left_up()
 
     def wheel_select(self, vk: int, center: tuple[int, int], target: tuple[int, int]) -> bool:
         """按住 vk（Tab）打开工具轮盘，把鼠标从轮盘中心挪到 target（游戏画面坐标），再松开选中它。

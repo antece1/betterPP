@@ -168,6 +168,24 @@ class CookConfig:
 
 
 @dataclass
+class FishConfig:
+    """自动钓鱼（定点）：站在水边拿着鱼竿，自动抛竿、等咬钩、拉线（线太紧会松开一下）。"""
+
+    # 最多钓几竿，0 = 一直钓
+    max_casts: int = 0
+    # 抛竿时按住左键多久（越久抛得越远）
+    cast_hold_ms: int = 350
+    # 抛出去以后等多久还没咬钩就收竿重抛
+    bite_timeout_s: int = 18
+    # 咬钩以后最多拉多久
+    reel_timeout_s: int = 45
+    # 弹出「没有力气」时按 Z 吃快捷栏里的食物；关掉 = 没力气就停下
+    auto_eat: bool = True
+    # 开了 Windows HDR 画面发白、红线认不出来时打开：拉线时每 0.48 秒松开一下，不会一直按着把线拉断（会拉得慢一点）
+    hdr_safe: bool = False
+
+
+@dataclass
 class LogConfig:
     """日志：游戏里左下角的日志浮窗、每天一个的日志文件。"""
 
@@ -202,6 +220,8 @@ class HotkeyConfig:
     claim_footprint: str = ""
     # 半自动烹饪（正在做的时候再按一次 = 停下）
     cook: str = ""
+    # 自动钓鱼（正在钓的时候再按一次 = 停下）
+    fish: str = ""
 
 
 @dataclass
@@ -225,6 +245,7 @@ class AppConfig:
     quick_start: QuickStartConfig = field(default_factory=QuickStartConfig)
     footprint: FootprintConfig = field(default_factory=FootprintConfig)
     cook: CookConfig = field(default_factory=CookConfig)
+    fish: FishConfig = field(default_factory=FishConfig)
     log: LogConfig = field(default_factory=LogConfig)
 
     def save(self, path: Path = CONFIG_PATH) -> None:
@@ -313,6 +334,7 @@ _SECTIONS: dict[str, type] = {
     "quick_start": QuickStartConfig,
     "footprint": FootprintConfig,
     "cook": CookConfig,
+    "fish": FishConfig,
     "log": LogConfig,
 }
 
@@ -339,6 +361,10 @@ _RANGES = {
     "max_times": (0, 999),
     "cooldown_ms": (500, 30000),
     "overlay_font_px": (10, 40),
+    "max_casts": (0, 999),
+    "cast_hold_ms": (80, 1500),
+    "bite_timeout_s": (8, 40),
+    "reel_timeout_s": (15, 60),
 }
 
 
