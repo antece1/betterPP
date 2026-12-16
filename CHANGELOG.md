@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.8.0] - 2026-12-16
+
 ### 新增
 
 - 跳过每日广播：每日广播的深橄榄色对话框出来就一直按空格往下翻，翻完自己停。默认开，有单独的开关和热键（`hotkeys.toggle_broadcast`，默认不设），「全部开关」也管它。设置在 `auto_broadcast` 里。
@@ -110,7 +112,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.7.0...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/antece1/betterPP/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/antece1/betterPP/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/antece1/betterPP/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/antece1/betterPP/compare/v0.4.0...v0.5.0
