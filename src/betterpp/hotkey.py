@@ -54,6 +54,9 @@ VK_F12 = 0x7B
 # 这样不会把键拦下来，游戏照样收得到
 WATCHED_VKS = frozenset({VK_F12})
 VK_PAUSE = 0x13
+# BetterPP 自己会按的键（F2 活动中心、F5 街市导览、Esc 关界面）：按键模拟出来的也会触发全局热键，
+# 设成热键的话每日一条龙按 F2 会把自己停了，游戏也收不到这个键
+_GAME_VKS = {0x1B: "关界面", 0x71: "打开活动中心", 0x74: "打开街市导览"}
 
 
 def key_name(vk: int) -> str | None:
@@ -90,6 +93,8 @@ def hotkey_problem(mods: int, vk: int) -> str | None:
         return "按着 Ctrl 时 Pause 键会变成 Break 键，Ctrl+Pause 收不到，请换一个"
     if vk in _TYPING_VKS and not mods & (MOD_CONTROL | MOD_ALT | MOD_WIN):
         return f"{name} 平时打字要用，要搭配 Ctrl、Alt 或 Win"
+    if vk in _GAME_VKS and not mods:
+        return f"{name} BetterPP 自己会按（{_GAME_VKS[vk]}），请换一个，或者搭配 Ctrl、Alt、Shift、Win"
     return None
 
 

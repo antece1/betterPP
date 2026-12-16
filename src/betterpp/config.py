@@ -136,6 +136,17 @@ class AutoEatConfig:
 
 
 @dataclass
+class AutoBroadcastConfig:
+    """跳过每日广播：看到每日广播的深橄榄色对话框就一直按空格往下翻。"""
+
+    enabled: bool = True
+    # 对话框要连续几帧都在才开始按
+    stable_checks: int = 2
+    # 两次按空格至少隔多久（打字中按一下补完这句，再按一下下一句）
+    interval_ms: int = 300
+
+
+@dataclass
 class QuickStartConfig:
     """快速启动：启动游戏，并自动点「开始游戏」「进入游戏」。"""
 
@@ -155,16 +166,70 @@ class FootprintConfig:
 
     # 快速启动进到游戏里以后，自动领一次
     after_enter: bool = False
+    # 等待间隔（秒）：打开 / 关掉页面和跳转以后、点完一张卡片以后、点完「每日」标签以后
+    open_wait_s: int = 2
+    card_wait_s: int = 3
+    daily_wait_s: int = 5
+
+
+@dataclass
+class ShopConfig:
+    """快速购买星锚：在售货柜旁边打开「洛米电视购」，买星锚。"""
+
+    # 买几个（今天库存不够就买到库存那么多）
+    anchor_count: int = 3
+
+
+@dataclass
+class MusicConfig:
+    """自动演奏：拿起乐器、打开演奏界面后按简谱按音符键。"""
+
+    # 演奏哪首（曲子名字，见 music.SONGS）
+    song: str = "小星星"
+    # 速度：原速的百分之几
+    speed_percent: int = 100
+    # 演奏几遍
+    repeat: int = 1
+
+
+@dataclass
+class TeaConfig:
+    """递茶：背包里拿上和煦花果茶，按 T 分享，一杯被接走了再递下一杯。"""
+
+    # 递几杯
+    count: int = 10
 
 
 @dataclass
 class CookConfig:
-    """半自动烹饪：在烹饪台的菜谱界面上反复做同一道菜。"""
+    """半自动烹饪：玩家自己选好菜，反复「跳过动画 → 开始烹饪」做同一道菜。"""
 
-    # 做哪道菜（先只有 tea = 和煦花果茶）
-    recipe: str = "tea"
     # 最多做几份，0 = 做到做不了为止
     max_times: int = 0
+
+
+@dataclass
+class DailyConfig:
+    """每日一条龙：按顺序领飞件箱、活动中心、络米足迹、万象收藏、星空街市每日交游、兑换码。"""
+
+    # 没找到游戏窗口时先快速启动、进到游戏里再开始
+    start_game: bool = True
+    mail: bool = True
+    events: bool = True
+    footprint: bool = True
+    encyclopedia: bool = True
+    # 星空街市每日交游：现在只在已经站在星空街市里时领（还不会自己走过去）
+    bazaar: bool = False
+    redeem: bool = False
+    # 领完飞件后删掉已读的（删了找不回来）
+    delete_read_mail: bool = False
+    # 兑换码：用内置的公测兑换码 + 自己填的（空格或逗号隔开）
+    builtin_codes: bool = True
+    custom_codes: str = ""
+    # 兑换过 / 已经失效的码，下次不再试
+    redeemed_codes: list[str] = field(default_factory=list)
+    # 全部做完以后关掉游戏
+    close_game: bool = False
 
 
 @dataclass
@@ -183,6 +248,14 @@ class FishConfig:
     auto_eat: bool = True
     # 开了 Windows HDR 画面发白、红线认不出来时打开：拉线时每 0.48 秒松开一下，不会一直按着把线拉断（会拉得慢一点）
     hdr_safe: bool = False
+    # 海岸巡逻 / 星空街市绕桥：最多钓几条，0 = 一直钓
+    patrol_max_catches: int = 0
+    # 海岸巡逻钓哪些鱼影：all 全部 / gold_priority 金边优先 / gold_only 只钓金边
+    target_quality: str = "all"
+    # 海岸巡逻：沿着离海岸线多远的地方走（1280x720 下的像素，越大离水越远）
+    coast_offset_px: int = 45
+    # 星空街市绕桥：同一个桥角有别的玩家在钓就去下一个
+    avoid_competition: bool = True
 
 
 @dataclass
@@ -216,12 +289,25 @@ class HotkeyConfig:
     toggle_bug: str = ""
     # 自动吃饭开关（「全部开关」也管它）
     toggle_eat: str = ""
+    # 跳过每日广播开关（「全部开关」也管它）
+    toggle_broadcast: str = ""
     # 领取络米足迹（正在领的时候再按一次 = 停下）
     claim_footprint: str = ""
     # 半自动烹饪（正在做的时候再按一次 = 停下）
     cook: str = ""
     # 自动钓鱼（正在钓的时候再按一次 = 停下）
     fish: str = ""
+    daily: str = ""
+    fish_coastal: str = ""
+    fish_bazaar: str = ""
+    # 快速购买星锚（正在买的时候再按一次 = 停下）
+    buy_anchor: str = ""
+    # 一键领取（测试中；正在领的时候再按一次 = 停下）
+    collect_all: str = ""
+    # 递茶（正在递的时候再按一次 = 停下）
+    share_tea: str = ""
+    # 自动演奏（正在演奏的时候再按一次 = 停下）
+    play_music: str = ""
 
 
 @dataclass
@@ -242,10 +328,15 @@ class AppConfig:
     auto_catch: AutoCatchConfig = field(default_factory=AutoCatchConfig)
     auto_bug: AutoBugConfig = field(default_factory=AutoBugConfig)
     auto_eat: AutoEatConfig = field(default_factory=AutoEatConfig)
+    auto_broadcast: AutoBroadcastConfig = field(default_factory=AutoBroadcastConfig)
     quick_start: QuickStartConfig = field(default_factory=QuickStartConfig)
     footprint: FootprintConfig = field(default_factory=FootprintConfig)
     cook: CookConfig = field(default_factory=CookConfig)
     fish: FishConfig = field(default_factory=FishConfig)
+    daily: DailyConfig = field(default_factory=DailyConfig)
+    shop: ShopConfig = field(default_factory=ShopConfig)
+    tea: TeaConfig = field(default_factory=TeaConfig)
+    music: MusicConfig = field(default_factory=MusicConfig)
     log: LogConfig = field(default_factory=LogConfig)
 
     def save(self, path: Path = CONFIG_PATH) -> None:
@@ -331,10 +422,15 @@ _SECTIONS: dict[str, type] = {
     "auto_catch": AutoCatchConfig,
     "auto_bug": AutoBugConfig,
     "auto_eat": AutoEatConfig,
+    "auto_broadcast": AutoBroadcastConfig,
     "quick_start": QuickStartConfig,
     "footprint": FootprintConfig,
     "cook": CookConfig,
     "fish": FishConfig,
+    "daily": DailyConfig,
+    "shop": ShopConfig,
+    "tea": TeaConfig,
+    "music": MusicConfig,
     "log": LogConfig,
 }
 
@@ -343,7 +439,7 @@ _CHOICES = {
     "advance": {ADVANCE_SPACE, ADVANCE_F, ADVANCE_CLICK},
     "option_mode": {OPTION_FIRST, OPTION_LAST, OPTION_RANDOM, OPTION_NONE},
     "ui_theme": {THEME_DARK, THEME_LIGHT, THEME_AUTO},
-    "recipe": {"tea"},
+    "target_quality": {"all", "gold_priority", "gold_only"},
 }
 # 数值字段的范围
 _RANGES = {
@@ -359,12 +455,21 @@ _RANGES = {
     "keep_days": (1, 365),
     "hold_ms": (200, 5000),
     "max_times": (0, 999),
+    "anchor_count": (1, 99),
+    "count": (1, 99),
+    "speed_percent": (25, 300),
+    "repeat": (1, 99),
     "cooldown_ms": (500, 30000),
     "overlay_font_px": (10, 40),
     "max_casts": (0, 999),
     "cast_hold_ms": (80, 1500),
     "bite_timeout_s": (8, 40),
     "reel_timeout_s": (15, 60),
+    "patrol_max_catches": (0, 999),
+    "coast_offset_px": (-40, 260),
+    "open_wait_s": (1, 30),
+    "card_wait_s": (1, 30),
+    "daily_wait_s": (1, 30),
 }
 
 

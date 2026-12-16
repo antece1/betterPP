@@ -207,3 +207,92 @@ def test_f_icon_without_prompt_pill_is_ignored() -> None:
     s = vision.scale_of(frame)
     cv2.rectangle(frame, (round(1737 * s), round(837 * s)), (round(2151 * s), round(939 * s)), (200, 160, 90), -1)
     assert vision.find_interact_prompt(frame) is None
+
+
+# ------------------------------------------------------------ 大世界左上角的手机图标
+
+HUD_WORLD = [
+    "world_after_pick",
+    "world_bug_marker",
+    "world_hungry",
+    "world_prompt_inspect",
+    "world_prompt_npc",
+    "world_prompt_npc_long_name",
+    "world_prompt_pick_1080p",
+    "world_prompt_pick_grass",
+    "world_prompt_pick_sand",
+    "world_two_interact_prompts",
+    "chapter_banner",
+    "tool_wheel_net",
+]
+
+
+def face_corner_frame(width: int = 2560) -> np.ndarray:
+    """换了图案的手机图标（屏幕里是黄色笑脸，不是星星）：左上角贴上实拍的一角，其余是灰的。"""
+    frame = np.full((1440, 2560, 3), 120, np.uint8)
+    frame[:240, :320] = load("hud_corner_face")
+    if width != 2560:
+        frame = cv2.resize(frame, (width, width * 9 // 16), interpolation=cv2.INTER_AREA)
+    return frame
+
+
+@pytest.mark.parametrize("name", HUD_WORLD)
+def test_hud_phone_visible(name: str) -> None:
+    assert vision.hud_phone_visible(load(name))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "world_beach",  # 界面藏起来了
+        "world_inventory",
+        "dialogue_plain",
+        "dialogue_two_options",
+        "dialogue_two_options_1080p",
+        "monologue_bubble",
+        "catch_bubble",
+        "catch_popup",
+        "phone_menu",
+        "footprint_resident_claimable",
+        "footprint_daily_gift",
+        "shop_anchor",
+        "cook_recipe_tea",
+        "title_start_game",
+        "black_screen",
+    ],
+)
+def test_hud_phone_not_visible(name: str) -> None:
+    assert not vision.hud_phone_visible(load(name))
+
+
+@pytest.mark.parametrize("width", [2560, 1920, 1280, 960, 640])
+def test_hud_phone_with_new_picture(width: int) -> None:
+    # 手机屏幕里的图案会换；身后是很亮的天空。以前的模板连图案和背景一起比，这里只有 0.6，认不出在大世界
+    assert vision.hud_phone_visible(face_corner_frame(width))
+    assert vision.world_ui_visible(face_corner_frame(width))
+
+
+def test_hud_phone_ignores_picture_badge_and_background() -> None:
+    frame = load("world_prompt_npc").copy()
+    s = vision.scale_of(frame)
+    rng = np.random.default_rng(1)
+
+    def fill(box: tuple[int, int, int, int], color: object) -> None:
+        x0, y0, x1, y1 = (round(v * s) for v in box)
+        frame[y0:y1, x0:x1] = color if color is not None else rng.integers(0, 256, (y1 - y0, x1 - x0, 3), np.uint8)
+
+    fill((88, 50, 136, 116), None)  # 屏幕里的图案换成乱的
+    fill((134, 8, 180, 54), (250, 250, 250))  # 没有礼物角标，那里是白的
+    fill((0, 0, 40, 220), (250, 250, 250))  # 左边背景很亮
+    fill((158, 60, 320, 220), (250, 250, 250))  # 右边背景很亮
+    assert vision.hud_phone_visible(frame)
+
+
+def test_hud_phone_slid_up() -> None:
+    # 界面出来时从上往下滑：手机图标比平时高 20 像素（2560 画面）
+    frame = load("world_prompt_npc")
+    s = vision.scale_of(frame)
+    shift = round(20 * s)
+    moved = np.full_like(frame, 120)
+    moved[:-shift] = frame[shift:]
+    assert vision.hud_phone_visible(moved)

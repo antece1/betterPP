@@ -45,7 +45,10 @@ RETRACT_TRIES = 2
 DISMISS_INTERVAL_S = 0.45  # 关气泡按空格的间隔
 MAX_DISMISS = 8
 MAX_EAT_TRIES = 2  # 连着吃了这么多次还是没力气就停
-EAT_WAIT_S = 2.0  # 按 Z 以后等吃完
+EAT_WAIT_S = 2.0  # 按 Z 以后至少等这么久（吃的动画）
+TOAST_GONE_S = 0.5  # 按 Z 以后「没力气」提示连续这么久看不到，才算吃完了（提示还挂着时不再按 Z）
+TOAST_STUCK_S = 8.0  # 按 Z 以后「没力气」提示这么久都不消失就停
+NO_TAB_TIMEOUT_S = 8.0  # 认得出鱼竿、却这么久都没看到 Tab 标记（没法判断能不能抛竿）就停
 NO_HUD_TIMEOUT_S = 6.0  # 这么久看不到右下角工具栏（Tab 标记 / 鱼竿图标）就停
 FRAME_GAP = 2.0  # 两帧隔了这么久以上（游戏切到后台，引擎不送帧）：多出来的时间不算进各种超时
 CAUGHT_IDLE_AFTER_S = 0.8  # 拉线这么久以后才开始看有没有回到空闲
@@ -167,6 +170,9 @@ class AutoFish:
         self._cast_at = 0.0
         self._cast_fails = 0
         self._eat_tries = 0
+        self._eat_at = 0.0  # 上次按 Z 的时间
+        self._toast_gone_at: float | None = None  # 按 Z 以后「没力气」提示从什么时候起看不到了
+        self._ready_since = 0.0  # 进 ready（要抛竿）的时间：太久没看到 Tab 标记就停
         self._tab_streak = 0
         self._retract_tries = 0
         self._dismiss_count = 0
@@ -193,10 +199,16 @@ class AutoFish:
         self._deadline += gap
         self._hud_seen_at += gap
         self._cast_at += gap
+        self._eat_at += gap
+        self._ready_since += gap
+        if self._toast_gone_at is not None:
+            self._toast_gone_at += gap
 
     def _goto(self, step: str, wait: float = 0.0) -> None:
         self.step = step
         self._wait_until = self.clock() + wait
+        if step == "ready":
+            self._ready_since = self._wait_until
 
     # ------------------------------------------------------------ 每帧
 
@@ -217,7 +229,10 @@ class AutoFish:
             self._finish(f"{NO_HUD_TIMEOUT_S:g} 秒没看到右下角的工具栏（打开了别的界面？），停下了")
             return None
         handler = getattr(self, f"_on_{self.step}")
-        return handler(frame, view, now)
+        result = handler(frame, view, now)
+        # 拉线、抛竿时会在处理函数里停留好几秒（自己截图）：这段时间不是游戏切到后台，下一帧别算成空档
+        self._last_frame = self.clock()
+        return result
 
     def _on_start(self, frame: np.ndarray, view: FishView, now: float) -> str | None:
         if view.rod_active and not view.tab:
@@ -241,7 +256,12 @@ class AutoFish:
             self._start_waiting(now)  # 线还在水里（比如吃东西前收竿没收成）
             return None
         if not view.tab:
-            return None  # 还没回到空闲（收竿动画、Tab 标记在淡入）
+            # 还没回到空闲（收竿动画、Tab 标记在淡入）。一直认得出鱼竿却看不到 Tab：没法判断能不能抛，停下
+            if now - self._ready_since > NO_TAB_TIMEOUT_S:
+                self._finish(
+                    f"{NO_TAB_TIMEOUT_S:g} 秒认得出鱼竿，但没看到右下角的 Tab 标记，没法判断能不能抛竿，停下了"
+                )
+            return None
         limit = self.config.max_casts
         if limit > 0 and self.casts >= limit:
             self._finish(f"钓够 {limit} 竿了")
@@ -379,8 +399,23 @@ class AutoFish:
         self._eat_tries += 1
         self.eats += 1
         self.log("没有力气了：按 Z 吃快捷栏里的食物")
-        self._goto("ready", EAT_WAIT_S)
+        self._eat_at = self.clock()
+        self._toast_gone_at = None
+        self._goto("eating", 0.3)
         return "fish-eat"
+
+    def _on_eating(self, frame: np.ndarray, view: FishView, now: float) -> str | None:
+        """按了 Z：等「没力气」提示消失。提示还挂着就再按 Z 会多吃一份，还会被算成「吃了也没用」。"""
+        if view.hungry:
+            self._toast_gone_at = None
+            if now - self._eat_at > TOAST_STUCK_S:
+                self._finish(f"按了 Z 以后「没力气」提示 {TOAST_STUCK_S:g} 秒都不消失，停下了")
+            return None
+        if self._toast_gone_at is None:
+            self._toast_gone_at = now
+        if now - self._toast_gone_at >= TOAST_GONE_S and now - self._eat_at >= EAT_WAIT_S:
+            self._goto("ready")
+        return None
 
     # ------------------------------------------------------------ 拉线
 

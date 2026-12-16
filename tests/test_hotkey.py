@@ -35,6 +35,12 @@ def test_check_hotkey() -> None:
     assert hotkey.check_hotkey("Ctrl+Bogus")
     assert hotkey.check_hotkey("Ctrl+Pause")  # 按着 Ctrl 时 Pause 变成 Break，收不到
     assert hotkey.check_hotkey("Pause") is None
+    # BetterPP 自己会按的键：单按不行（按键模拟出来的也会触发热键），搭配修饰键可以
+    assert "自己会按" in (hotkey.check_hotkey("F2") or "")
+    assert "自己会按" in (hotkey.check_hotkey("F5") or "")
+    assert "自己会按" in (hotkey.check_hotkey("Esc") or "")
+    assert hotkey.check_hotkey("Ctrl+F2") is None
+    assert hotkey.check_hotkey("F3") is None
 
 
 def test_record_modifier_only_waits() -> None:

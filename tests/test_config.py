@@ -171,7 +171,23 @@ def test_footprint_section(tmp_path: Path) -> None:
     assert cfg.footprint.after_enter is True
     assert cfg.hotkeys.claim_footprint == "F7"
     cfg.save(path)
-    assert json.loads(path.read_text(encoding="utf-8"))["footprint"] == {"after_enter": True}
+    assert json.loads(path.read_text(encoding="utf-8"))["footprint"] == {
+        "after_enter": True,
+        "open_wait_s": 2,
+        "card_wait_s": 3,
+        "daily_wait_s": 5,
+    }
+
+
+def test_footprint_waits(tmp_path: Path) -> None:
+    fp = AppConfig().footprint
+    assert (fp.open_wait_s, fp.card_wait_s, fp.daily_wait_s) == (2, 3, 5)
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps({"footprint": {"open_wait_s": 4, "card_wait_s": 0, "daily_wait_s": 99}}), encoding="utf-8"
+    )
+    fp = AppConfig.load(path).footprint
+    assert (fp.open_wait_s, fp.card_wait_s, fp.daily_wait_s) == (4, 1, 30)  # 超范围的夹到 1~30 秒
 
 
 def test_log_section(tmp_path: Path) -> None:
@@ -194,11 +210,13 @@ def test_pick_long_press(tmp_path: Path) -> None:
 
 def test_cook_section(tmp_path: Path) -> None:
     cfg = AppConfig()
-    assert (cfg.cook.recipe, cfg.cook.max_times, cfg.hotkeys.cook) == ("tea", 0, "")
+    assert (cfg.cook.max_times, cfg.hotkeys.cook) == (0, "")
     path = tmp_path / "config.json"
-    path.write_text(json.dumps({"cook": {"recipe": "cake", "max_times": 5000}}), encoding="utf-8")
+    path.write_text(
+        json.dumps({"cook": {"recipe": "tea", "max_times": 5000}}), encoding="utf-8"
+    )  # 旧设置里的 recipe 忽略
     cfg = AppConfig.load(path)
-    assert (cfg.cook.recipe, cfg.cook.max_times) == ("tea", 999)
+    assert cfg.cook.max_times == 999
 
 
 def test_auto_eat_section(tmp_path: Path) -> None:
@@ -209,6 +227,25 @@ def test_auto_eat_section(tmp_path: Path) -> None:
     path.write_text(json.dumps({"auto_eat": {"enabled": False, "cooldown_ms": 1}}), encoding="utf-8")
     cfg = AppConfig.load(path)
     assert (cfg.auto_eat.enabled, cfg.auto_eat.cooldown_ms) == (False, 500)
+
+
+def test_auto_broadcast_section(tmp_path: Path) -> None:
+    cfg = AppConfig()
+    bc = cfg.auto_broadcast
+    assert (bc.enabled, bc.stable_checks, bc.interval_ms) == (True, 2, 300)
+    assert cfg.hotkeys.toggle_broadcast == ""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"auto_broadcast": {"enabled": False, "interval_ms": 1}}), encoding="utf-8")
+    bc = AppConfig.load(path).auto_broadcast
+    assert (bc.enabled, bc.interval_ms) == (False, 50)
+
+
+def test_shop_section(tmp_path: Path) -> None:
+    cfg = AppConfig()
+    assert cfg.shop.anchor_count == 3 and cfg.hotkeys.buy_anchor == ""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"shop": {"anchor_count": 500}}), encoding="utf-8")
+    assert AppConfig.load(path).shop.anchor_count == 99
 
 
 def test_old_empty_toggle_all_becomes_f11(tmp_path: Path) -> None:
@@ -283,3 +320,23 @@ def test_fish_section(tmp_path: Path) -> None:
     )
     fish = AppConfig.load(path).fish
     assert (fish.max_casts, fish.cast_hold_ms, fish.bite_timeout_s, fish.hdr_safe) == (0, 1500, 8, False)
+
+
+def test_tea_section(tmp_path: Path) -> None:
+    cfg = AppConfig()
+    assert cfg.tea.count == 10 and cfg.hotkeys.share_tea == ""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"tea": {"count": 500}}), encoding="utf-8")
+    assert AppConfig.load(path).tea.count == 99
+    path.write_text(json.dumps({"tea": {"count": 0}}), encoding="utf-8")
+    assert AppConfig.load(path).tea.count == 1
+
+
+def test_music_section(tmp_path: Path) -> None:
+    cfg = AppConfig()
+    assert (cfg.music.song, cfg.music.speed_percent, cfg.music.repeat) == ("小星星", 100, 1)
+    assert cfg.hotkeys.play_music == ""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"music": {"speed_percent": 1000, "repeat": 0}}), encoding="utf-8")
+    music = AppConfig.load(path).music
+    assert (music.speed_percent, music.repeat) == (300, 1)

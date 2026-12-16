@@ -3,6 +3,7 @@
 import os
 import re
 import threading
+from pathlib import Path
 from typing import ClassVar
 
 import pytest
@@ -54,8 +55,8 @@ def window(monkeypatch: pytest.MonkeyPatch, tmp_path):
 
 
 def test_builds_all_pages(window: gui.App) -> None:
-    names = {window.home.objectName(), window.features.objectName(), window.settings_page.objectName()}
-    assert names == {"home", "features", "settings"}
+    pages = (window.home, window.daily_page, window.features, window.fish_page, window.settings_page)
+    assert {p.objectName() for p in pages} == {"home", "daily", "features", "fish", "settings"}
     window._poll()
     assert window.start_btn.text() == "启动游戏"
 
@@ -173,6 +174,13 @@ def test_claim_button_and_setting(window: gui.App) -> None:
     assert calls == ["claim", "cancel"]
     window.claim_after_enter.setChecked(True)
     assert window.config.footprint.after_enter is True
+    assert window.claim_open_wait.value() == 2
+    assert window.claim_card_wait.value() == 3
+    assert window.claim_daily_wait.value() == 5
+    window.claim_card_wait.setValue(4)
+    window.claim_daily_wait.setValue(8)
+    assert window.config.footprint.card_wait_s == 4
+    assert window.config.footprint.daily_wait_s == 8
     assert "claim_footprint" in window._bindings()
 
 
@@ -275,10 +283,111 @@ def test_cook_button_and_settings(window: gui.App) -> None:
     assert window.cook_btn.text() == "停止烹饪"
     window.cook_btn.click()
     assert calls == ["cook", "cancel"]
-    assert window.recipe.currentData() == "tea"
+    assert not hasattr(window, "recipe")  # 菜由玩家自己选
     window.cook_times.setValue(5)
     assert window.config.cook.max_times == 5
     assert "cook" in window._bindings()
+
+
+def test_fish_has_its_own_page(window: gui.App) -> None:
+    assert window.fish_card.window() is window
+    assert window.fish_page.isAncestorOf(window.fish_card)  # 在「钓鱼」页上
+    assert not window.home.isAncestorOf(window.fish_card)  # 不再挤在启动页
+    assert window.fish_card.isExpand  # 设置直接摊开
+    window.fish_casts.setValue(5)
+    window.fish_eat.setChecked(False)
+    assert window.config.fish.max_casts == 5
+    assert not window.config.fish.auto_eat
+
+
+def test_daily_page(window: gui.App) -> None:
+    calls: list[str] = []
+    window.engine.daily = lambda: calls.append("daily")  # type: ignore[method-assign]
+    window.engine.cancel_daily = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    window._poll()
+    assert window.daily_btn.text() == "开始"
+    window.daily_btn.click()
+    window.engine.status.daily = True
+    window._poll()
+    assert window.daily_btn.text() == "停止"
+    window.daily_btn.click()
+    assert calls == ["daily", "cancel"]
+    d = window.config.daily
+    assert [k for k, c in window.daily_steps.items() if c.switch.isChecked()] == [
+        "mail",
+        "events",
+        "footprint",
+        "encyclopedia",
+    ]
+    window.daily_steps["redeem"].switch.setChecked(True)
+    window.daily_steps["mail"].switch.setChecked(False)
+    window.daily_codes.setText(" ABC123, DEF456 ")
+    window.daily_codes.editingFinished.emit()
+    window.daily_delete_mail.switch.setChecked(True)
+    assert d.redeem and not d.mail and d.delete_read_mail
+    assert d.custom_codes == "ABC123, DEF456"
+    assert "daily" in window._bindings()
+
+
+def test_patrol_fishing_cards(window: gui.App) -> None:
+    calls: list[str] = []
+    window.engine.patrol = lambda mode: calls.append(mode)  # type: ignore[method-assign]
+    window.engine.cancel_patrol = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    window.coastal_btn.click()
+    window.engine.status.patrol = "coastal"
+    window._poll()
+    assert window.coastal_btn.text() == "停止" and window.bazaar_btn.text() == "绕桥钓鱼"
+    window.bazaar_btn.click()  # 正在跑：点哪个都是停下
+    assert calls == ["coastal", "cancel"]
+    window.fish_quality.setCurrentIndex(2)
+    window.fish_avoid.setChecked(False)
+    window.patrol_catches.setValue(20)
+    fish = window.config.fish
+    assert fish.target_quality == "gold_only" and not fish.avoid_competition and fish.patrol_max_catches == 20
+    assert {"fish_coastal", "fish_bazaar"} <= set(window._bindings())
+
+
+def test_buy_anchor_button_and_settings(window: gui.App) -> None:
+    calls: list[str] = []
+    window.engine.buy_anchor = lambda: calls.append("buy")  # type: ignore[method-assign]
+    window.engine.cancel_buy = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    window._poll()
+    assert window.buy_btn.text() == "购买星锚"
+    window.buy_btn.click()
+    window.engine.status.buying = True
+    window._poll()
+    assert window.buy_btn.text() == "停止购买"
+    window.buy_btn.click()
+    assert calls == ["buy", "cancel"]
+    assert window.anchor_count.value() == 3
+    window.anchor_count.setValue(2)
+    assert window.config.shop.anchor_count == 2
+    assert "buy_anchor" in window._bindings()
+
+
+def test_collect_all_button(window: gui.App) -> None:
+    calls: list[str] = []
+    window.engine.collect_all = lambda: calls.append("collect")  # type: ignore[method-assign]
+    window.engine.cancel_collect = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    window._poll()
+    assert window.collect_btn.text() == "一键领取"
+    window.collect_btn.click()
+    window.engine.status.collecting = True
+    window._poll()
+    assert window.collect_btn.text() == "停止领取"
+    window.collect_btn.click()
+    assert calls == ["collect", "cancel"]
+    assert "collect_all" in window._bindings()
+
+
+def test_broadcast_feature_card(window: gui.App) -> None:
+    assert window.broadcast_card.switch.isChecked() and window.home_switches["broadcast"].switch.isChecked()
+    window.broadcast_card.switch.setChecked(False)
+    assert not window.config.auto_broadcast.enabled and not window.home_switches["broadcast"].switch.isChecked()
+    assert "toggle_broadcast" in window._bindings()
+    window.engine.toggle_broadcast()  # 热键线程里切回来：界面跟着变
+    window._poll()
+    assert window.broadcast_card.switch.isChecked() and window.home_switches["broadcast"].switch.isChecked()
 
 
 def test_eat_feature_card(window: gui.App) -> None:
@@ -356,3 +465,57 @@ def test_banner_text_stays_white_after_theme_switch(window: gui.App) -> None:
     assert banner.title.font().pixelSize() == 34
     window.theme.setCurrentIndex(list(gui.THEME_LABELS).index("dark"))
     QApplication.processEvents()
+
+
+def test_share_tea_button_and_settings(window: gui.App) -> None:
+    calls: list[str] = []
+    window.engine.share_tea = lambda: calls.append("tea")  # type: ignore[method-assign]
+    window.engine.cancel_tea = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    window._poll()
+    assert window.tea_btn.text() == "递茶"
+    window.tea_btn.click()
+    window.engine.status.sharing_tea = True
+    window._poll()
+    assert window.tea_btn.text() == "停止递茶"
+    window.tea_btn.click()
+    assert calls == ["tea", "cancel"]
+    assert window.tea_count.value() == 10
+    window.tea_count.setValue(4)
+    assert window.config.tea.count == 4
+    assert "share_tea" in window._bindings()
+
+
+def test_music_button_and_settings(window: gui.App) -> None:
+    calls: list[str] = []
+    window.engine.play_music = lambda: calls.append("play")  # type: ignore[method-assign]
+    window.engine.cancel_music = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    window._poll()
+    assert window.music_btn.text() == "演奏"
+    window.music_btn.click()
+    window.engine.status.playing = True
+    window._poll()
+    assert window.music_btn.text() == "停止演奏"
+    window.music_btn.click()
+    assert calls == ["play", "cancel"]
+    assert window.music_song.currentData() == "小星星"
+    window.music_speed.setValue(80)
+    window.music_repeat.setValue(3)
+    assert (window.config.music.speed_percent, window.config.music.repeat) == (80, 3)
+    assert "play_music" in window._bindings()
+
+
+def test_music_reload_song_files(window: gui.App, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from betterpp import music
+
+    monkeypatch.setattr(music, "SONGS_DIR", tmp_path)
+    (tmp_path / "练习.txt").write_text("速度 80\n1 2 [135]\n", encoding="utf-8")
+    (tmp_path / "写错了.txt").write_text("9\n", encoding="utf-8")
+    logs: list[str] = []
+    monkeypatch.setattr(window, "_log", logs.append)
+    window._reload_songs()
+    names = [window.music_song.itemData(i) for i in range(window.music_song.count())]
+    assert names == ["小星星", "小星星（和弦）", "练习"]
+    assert window.music_song.currentData() == "小星星"
+    assert any("写错了.txt" in line for line in logs)
+    window.music_song.setCurrentIndex(2)
+    assert window.config.music.song == "练习"

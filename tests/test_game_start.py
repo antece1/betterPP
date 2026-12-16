@@ -1,5 +1,6 @@
 """快速启动：开始界面按钮识别、自动点按钮的流程、找游戏路径、引擎里的开始 / 取消。"""
 
+import time
 from pathlib import Path
 
 import cv2
@@ -298,8 +299,19 @@ def test_quick_start_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
     engine.quick_start()
     engine._check_start()
     engine._enter_deadline = 0.0
+    engine._enter.progress_at = -1e9  # 一直没动静
     engine._check_start()
     assert not engine.status.starting and "还没进游戏" in logs[-1]
+
+
+def test_quick_start_waits_while_downloading(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, _, _, _ = make_engine(monkeypatch, running=False)
+    engine.quick_start()
+    engine._check_start()
+    engine._enter_deadline = 0.0  # 最初的 10 分钟过了
+    engine._enter.progress_at = time.monotonic()  # 但刚刚还看到下载进度
+    engine._check_start()
+    assert engine.status.starting
 
 
 def test_quick_start_stops_when_window_closes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -315,3 +327,136 @@ def test_quick_start_stops_when_window_closes(monkeypatch: pytest.MonkeyPatch) -
     engine._hwnd = None
     engine._check_start()
     assert not engine.status.starting and "窗口关了" in logs[-1]
+
+
+class FakeReader:
+    """按截出来的区域大小（1280x720 下各区域大小都不一样）返回事先写好的字。"""
+
+    def __init__(self) -> None:
+        self.dialog: list[tuple[str, tuple[int, int, int, int]]] = []
+        self.enter: list[tuple[str, tuple[int, int, int, int]]] = []
+        self.progress: list[tuple[str, tuple[int, int, int, int]]] = []
+
+    def lines(self, crop: np.ndarray) -> list[tuple[str, tuple[int, int, int, int]]]:
+        h, w = crop.shape[:2]
+        return {
+            (640, 380): self.dialog,
+            (320, 95): self.enter,
+            (1280, 240): self.progress,
+        }.get((w, h), [])
+
+
+DARK = np.zeros((720, 1280, 3), np.uint8)  # 被弹窗压暗、认不出黄字按钮的画面
+
+
+def make_reading() -> tuple[AutoEnter, FakeSink, Clock, FakeReader, list[str]]:
+    sink, clock, reader, logs = FakeSink(), Clock(), FakeReader(), []
+    return AutoEnter(sink, clock=clock, log=logs.append, reader=reader), sink, clock, reader, logs
+
+
+def test_download_dialog_is_confirmed_by_text() -> None:
+    enter, sink, clock, reader, logs = make_reading()
+    # 弹窗：标题「下载资源」不是按钮，「取消」不点，点「确认」
+    reader.dialog = [("下载资源", (280, 20, 80, 24)), ("取消", (150, 300, 40, 24)), ("确认", (450, 300, 40, 24))]
+    assert enter.on_frame(DARK) == "enter-click"
+    assert sink.clicks == [(320 + 470, 180 + 312)]
+    assert "确认" in logs[-1]
+    # 刚点过的「确认」还在：先不重复点，也不去点标题和「取消」
+    clock.t += 1.5
+    assert enter.on_frame(DARK) is None
+    assert len(sink.clicks) == 1
+
+
+def test_enter_button_found_by_text_after_download() -> None:
+    enter, sink, clock, reader, _ = make_reading()
+    reader.enter = [("进入游戏", (120, 30, 80, 30))]
+    assert enter.on_frame(DARK) == "enter-click"
+    assert sink.clicks == [(480 + 160, 545 + 45)]
+    clock.t += 0.3
+    assert enter.on_frame(DARK) is None  # 认字一秒才看一次
+
+
+def test_download_progress_keeps_waiting() -> None:
+    enter, sink, clock, reader, logs = make_reading()
+    reader.progress = [("正在下载资源 37%", (400, 180, 300, 24))]
+    clock.t += 500
+    assert enter.on_frame(DARK) is None
+    assert enter.progress_at == clock.t and not sink.clicks
+    assert logs[-1].startswith("还在下载 / 加载")
+
+
+def test_never_clicks_cancel_or_exit() -> None:
+    enter, sink, _, reader, _ = make_reading()
+    reader.dialog = [("取消下载", (100, 300, 80, 24)), ("退出游戏", (400, 300, 80, 24))]
+    assert enter.on_frame(DARK) is None
+    assert not sink.clicks
+
+
+def test_no_reader_means_no_text_fallback() -> None:
+    enter, sink, _ = make()
+    assert enter.on_frame(DARK) is None and not sink.clicks
+
+
+def test_game_already_running_does_not_click_popup_confirm() -> None:
+    """游戏本来就在运行（ocr_dialogs=False）：画面中间的「确定」多半是游戏里的确认框（退出游戏、删邮件），不点。"""
+    sink, clock, reader, logs = FakeSink(), Clock(), FakeReader(), []
+    enter = AutoEnter(sink, clock=clock, log=logs.append, reader=reader, ocr_dialogs=False)
+    reader.dialog = [("确定退出游戏？", (200, 20, 200, 24)), ("取消", (150, 300, 40, 24)), ("确定", (450, 300, 40, 24))]
+    assert enter.on_frame(DARK) is None
+    assert not sink.clicks
+    # 底部出现「进入游戏」：确认是开始界面了，之后的弹窗（更新提示）可以点
+    reader.dialog = []
+    reader.enter = [("进入游戏", (120, 30, 80, 30))]
+    clock.t += 1.5
+    assert enter.on_frame(DARK) == "enter-click"
+    reader.enter = []
+    reader.dialog = [("确认", (450, 300, 40, 24))]
+    clock.t += 1.5
+    assert enter.on_frame(DARK) == "enter-click"
+    assert "确认" in logs[-1]
+
+
+def test_no_popup_clicks_after_seeing_the_game(monkeypatch: pytest.MonkeyPatch) -> None:
+    """进过游戏画面（大世界 / 对话）以后又打开了菜单：菜单里的确认框不点。"""
+    enter, sink, clock, reader, _ = make_reading()
+    monkeypatch.setattr(vision, "in_game", lambda _f: True)
+    assert enter.on_frame(DARK) is None  # 看到一帧游戏画面（还不够结束）
+    monkeypatch.setattr(vision, "in_game", lambda _f: False)
+    reader.dialog = [("确定", (450, 300, 40, 24))]
+    clock.t += 1.5
+    assert enter.on_frame(DARK) is None
+    assert not sink.clicks
+
+
+def test_progress_text_that_never_changes_does_not_keep_waiting() -> None:
+    """卡在同一个百分比（或者一直挂着的「资源版本」）：不算有进展，超时照样算。"""
+    enter, _, clock, reader, _ = make_reading()
+    reader.progress = [("数据加载中 10%", (400, 180, 300, 24))]
+    assert enter.on_frame(DARK) is None
+    first = enter.progress_at
+    for _ in range(5):
+        clock.t += 1.5
+        enter.on_frame(DARK)
+    assert enter.progress_at == first
+    reader.progress = [("数据加载中 11%", (400, 180, 300, 24))]
+    clock.t += 1.5
+    enter.on_frame(DARK)
+    assert enter.progress_at == clock.t
+
+
+def test_quick_start_with_game_running_skips_popup_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, _, _, _ = make_engine(monkeypatch, running=True)
+    engine.quick_start()
+    engine._check_start()
+    assert engine._enter is not None and not engine._enter._ocr_dialogs
+
+
+def test_quick_start_stops_after_six_timeouts_even_if_progress_flickers(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, _, logs, _ = make_engine(monkeypatch, running=False)
+    engine.quick_start()
+    engine._check_start()
+    engine._enter_deadline = 0.0
+    engine._enter_hard_deadline = 0.0  # 设置时间的 6 倍也过了
+    engine._enter.progress_at = time.monotonic()  # 认字一直认出「在变」的进度
+    engine._check_start()
+    assert not engine.status.starting and "下载 / 加载还没完" in logs[-1]

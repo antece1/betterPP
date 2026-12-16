@@ -466,6 +466,29 @@ def test_engine_claim_brings_game_to_front_and_runs(monkeypatch: pytest.MonkeyPa
     assert not engine.status.claiming and logs[-1] == "已停止领取络米足迹"
 
 
+def test_custom_waits_are_used() -> None:
+    sink, clock, logs = FakeSink(), Clock(), []
+    claim = FootprintClaim(sink, clock=clock, log=logs.append, open_wait=4, card_wait=1, daily_wait=7)
+    assert feed(claim, clock, PHONE, 0.5) == ["footprint-open"]
+    assert logs[-1].endswith("等 4 秒")
+    assert feed(claim, clock, PHONE, 3.0) == []  # 4 秒没到不再点
+    clock.t += 1
+    assert feed(claim, clock, CLAIMABLE, 0.5) == ["footprint-claim"]
+    assert logs[-1].endswith("等 1 秒")
+    assert feed(claim, clock, CLAIMABLE, 1.2) == ["footprint-claim"]  # 1 秒就点下一张，不等默认的 3 秒
+
+
+def test_engine_uses_wait_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, cfg, _, _, _ = make_engine(monkeypatch)
+    cfg.footprint.open_wait_s, cfg.footprint.card_wait_s, cfg.footprint.daily_wait_s = 3, 6, 9
+    engine._hwnd = 42
+    engine.claim_footprint()
+    engine._tick()
+    claim = engine._claim
+    assert claim is not None
+    assert (claim.open_wait, claim.card_wait, claim.daily_wait) == (3, 6, 9)
+
+
 def test_engine_claim_without_game(monkeypatch: pytest.MonkeyPatch) -> None:
     engine, _, logs, _sink, _ = make_engine(monkeypatch)
     engine.toggle_claim()
@@ -487,6 +510,7 @@ class FakeEnter:
     def __init__(self, clicks: int = 2) -> None:
         self.done = False
         self.clicks = clicks
+        self.progress_at = 0.0  # 引擎拿它算超时
 
     def on_frame(self, _frame: np.ndarray) -> str | None:
         self.done = True
@@ -509,6 +533,47 @@ def test_engine_claims_after_entering(monkeypatch: pytest.MonkeyPatch, how: str)
     assert engine._enter is None
     engine._tick()  # 开始领
     assert engine.status.claiming and sink.events == [("key", VK_ESCAPE)]
+
+
+def test_engine_daily_waiting_for_game_wins_over_claim_after_enter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """每日一条龙自己启动游戏、又开着「进游戏后自动领」：进游戏后跑每日一条龙（它自己会领络米足迹），
+    不能先单独领、把每日一条龙挤掉。"""
+    engine, cfg, logs, _, _ = make_engine(monkeypatch)
+    cfg.footprint.after_enter = True
+    engine._hwnd = 42
+    engine._enter = FakeEnter()  # type: ignore[assignment]
+    engine._enter_deadline = 1e18
+    engine._daily_after_enter = True
+    engine.claim_footprint()  # 等进游戏时又按了领取络米足迹
+    engine._check_claim()
+    assert not engine._claim_after_enter and "这次不单独领" in logs[-1]
+    engine._tick()  # 进到游戏了
+    assert engine._enter is None
+    assert engine._daily_request.is_set() and not engine._claim_request.is_set()
+
+
+def test_engine_claim_waits_for_daily_without_footprint_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    """每日一条龙里没勾领络米足迹：进游戏后先跑每日一条龙，跑完再领（不能丢掉）。"""
+    engine, cfg, _logs, _, _ = make_engine(monkeypatch)
+    cfg.footprint.after_enter = True
+    cfg.daily.footprint = False
+    engine._hwnd = 42
+    engine._enter = FakeEnter()  # type: ignore[assignment]
+    engine._enter_deadline = 1e18
+    engine._daily_after_enter = True
+    engine._tick()  # 进到游戏了
+    assert engine._daily_request.is_set() and not engine._claim_request.is_set()
+    assert engine._claim_after_daily
+
+    class Done:
+        stopped = False
+
+        def summary(self) -> str:
+            return "都做完了"
+
+    engine._daily = Done()  # type: ignore[assignment]
+    engine._end_daily()
+    assert engine._claim_request.is_set() and not engine._claim_after_daily
 
 
 def test_engine_pending_claim_dropped_when_entering_fails(monkeypatch: pytest.MonkeyPatch) -> None:

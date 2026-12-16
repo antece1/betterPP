@@ -1,4 +1,4 @@
-"""半自动烹饪：认菜谱界面（左边三列卡片）、「开始烹饪」按钮、和煦花果茶卡片，以及「点菜 → 开始 → 点跳过」的循环。
+"""半自动烹饪：认菜谱界面（左边三列卡片）、「开始烹饪」按钮、和煦花果茶卡片，以及「开始 → 点跳过 → 再开始」的循环。
 
 cook_recipe_tea 是烹饪台菜谱界面的截图（和煦花果茶选中、按钮是黄的）。
 没选菜（没有按钮）、灰按钮、找不到茶、画面变暗这几种画面是在它上面改出来的。用假的时钟、假的键鼠、假的 OCR。
@@ -17,11 +17,10 @@ from betterpp.cook import (
     GONE_SECONDS,
     GREY_SECONDS,
     IDLE_TIMEOUT,
-    MAX_SELECT_CLICKS,
     MAX_SKIP,
     MAX_START_CLICKS,
+    NO_BUTTON_SECONDS,
     NO_SCREEN_SECONDS,
-    SELECT_WAIT,
     SKIP_DELAY,
     SKIP_INTERVAL,
     START_WAIT,
@@ -195,33 +194,40 @@ def feed(cook: AutoCook, clock: Clock, frame: np.ndarray, seconds: float, step: 
     return actions
 
 
-def start_round(cook: AutoCook, clock: Clock, before: np.ndarray = NO_BUTTON) -> None:
-    """点茶 → 按钮出来了点开始 → 菜谱界面不见了，点「跳过」。"""
-    assert feed(cook, clock, before, 0.1) == ["cook-select"]
-    assert feed(cook, clock, COOK, SELECT_WAIT + 0.1) == ["cook-start"]
+def start_round(cook: AutoCook, clock: Clock) -> None:
+    """菜是玩家选好的：点「开始烹饪」→ 菜谱界面不见了，点「跳过」。"""
+    assert feed(cook, clock, COOK, 0.1) == ["cook-start"]
     assert feed(cook, clock, ANIM, GONE_SECONDS + SKIP_DELAY + 0.3) == ["cook-skip"]
     assert cook.step == "cooking"
 
 
-def test_full_round_clicks_tea_start_then_skip() -> None:
+def test_full_round_starts_then_skips_without_picking_a_dish() -> None:
     cook, sink, clock, logs = make()
     start_round(cook, clock)
-    assert sink.events == [("click", *TEA), ("click", *START), ("click", *SKIP)]
-    assert feed(cook, clock, COOK, BACK_SECONDS + 0.2) == ["cook-select"]  # 回来了：做好一份，接着点茶
+    assert sink.events == [("click", *START), ("click", *SKIP)]  # 不点菜谱卡片
+    assert feed(cook, clock, COOK, BACK_SECONDS + 0.2) == ["cook-start"]  # 回来了：做好一份，接着点开始
     assert cook.cooked == 1
-    assert any("点菜谱「和煦花果茶」 (230,147)" in line for line in logs)
+    assert ("click", *TEA) not in sink.events
     assert any("点「跳过」 (1165,35)" in line for line in logs)
+
+
+def test_player_already_started_cooking() -> None:
+    """玩家自己点了「开始烹饪」，在放动画时才开始：从点「跳过」接着做，这一份也算。"""
+    cook, sink, clock, logs = make()
+    assert feed(cook, clock, ANIM, GONE_SECONDS + SKIP_DELAY + 0.3) == ["cook-skip"]
+    assert any("自己点的「开始烹饪」" in line for line in logs)
+    assert feed(cook, clock, COOK, BACK_SECONDS + 0.2) == ["cook-start"]
+    assert cook.cooked == 1 and sink.events == [("click", *SKIP), ("click", *START)]
 
 
 def test_cooks_until_button_turns_grey() -> None:
     cook, _, clock, logs = make()
     start_round(cook, clock)
-    feed(cook, clock, COOK, BACK_SECONDS + 0.2)
-    feed(cook, clock, COOK, SELECT_WAIT + 0.1)  # 第二份：点开始
+    feed(cook, clock, COOK, BACK_SECONDS + 0.2)  # 第二份：点开始
     feed(cook, clock, ANIM, GONE_SECONDS + SKIP_DELAY + 0.3)
-    feed(cook, clock, GREY, BACK_SECONDS + SELECT_WAIT + GREY_SECONDS + 0.5)  # 回来点了茶，按钮灰了：材料不够
+    feed(cook, clock, GREY, BACK_SECONDS + GREY_SECONDS + 0.5)  # 回来按钮灰了：材料不够
     assert cook.done and cook.ok and cook.cooked == 2
-    assert "灰的" in logs[-1] and "一共做了 2 份和煦花果茶" in logs[-1]
+    assert "灰的" in logs[-1] and "一共做了 2 份" in logs[-1]
 
 
 def test_stops_after_max_times() -> None:
@@ -229,17 +235,30 @@ def test_stops_after_max_times() -> None:
     start_round(cook, clock)
     feed(cook, clock, COOK, 1.0)
     assert cook.done and cook.ok and cook.cooked == 1
-    assert sink.events[-1] == ("click", *SKIP)  # 做够了就不再点茶
+    assert sink.events[-1] == ("click", *SKIP)  # 做够了就不再点开始
     assert "做够了" in logs[-1]
+
+
+def test_no_dish_selected_stops() -> None:
+    cook, sink, clock, logs = make()
+    feed(cook, clock, NO_BUTTON, NO_BUTTON_SECONDS + 0.3)
+    assert cook.done and not cook.ok and sink.events == []
+    assert "先点一道菜" in logs[-1]
+
+
+def test_grey_from_the_start_stops() -> None:
+    cook, sink, clock, logs = make()
+    feed(cook, clock, GREY, GREY_SECONDS + 0.3)
+    assert cook.done and not cook.ok and sink.events == []
+    assert "灰的" in logs[-1]
 
 
 def test_ocr_miss_does_not_press_esc() -> None:
     """OCR 没找到「跳过」：不按 Esc（菜谱界面上按 Esc 会把烹饪台关掉），过一会儿再找。"""
     cook, sink, clock, logs = make(ocr=FakeOcr(found=None))
-    assert feed(cook, clock, NO_BUTTON, 0.1) == ["cook-select"]
-    assert feed(cook, clock, COOK, SELECT_WAIT + 0.1) == ["cook-start"]
+    assert feed(cook, clock, COOK, 0.1) == ["cook-start"]
     feed(cook, clock, ANIM, GONE_SECONDS + SKIP_DELAY + SKIP_INTERVAL + 0.3)
-    assert sink.events == [("click", *TEA), ("click", *START)]
+    assert sink.events == [("click", *START)]
     assert "没找到「跳过」" in logs[-1] and cook._skips == 2
     feed(cook, clock, ANIM, SKIP_INTERVAL * MAX_SKIP)
     assert cook.done and not cook.ok and "找了 5 次" in logs[-1]
@@ -278,25 +297,14 @@ def test_dim_frames_on_return_do_not_stop() -> None:
     assert vision.find_recipe(DIM, "tea") is not None and not vision.recipe_screen(DIM)
     feed(cook, clock, DIM, SKIP_INTERVAL * 3)  # 变暗了好一会儿：不再点跳过、不按 Esc
     assert sink.events.count(("click", *SKIP)) == 1 and ("key", VK_ESCAPE) not in sink.events
-    assert feed(cook, clock, COOK, BACK_SECONDS + 0.2) == ["cook-select"]
-    feed(cook, clock, GREY, SELECT_WAIT + GREY_SECONDS / 2)  # 按钮灰了一下又好了
+    feed(cook, clock, GREY, BACK_SECONDS + GREY_SECONDS / 2)  # 回来按钮灰了一下又好了
     assert feed(cook, clock, COOK, 0.2) == ["cook-start"]
     assert not cook.done and cook.cooked == 1
 
 
-def test_one_missing_frame_after_card_click_is_not_cooking() -> None:
-    cook, sink, clock, _ = make()
-    assert feed(cook, clock, NO_BUTTON, 0.1) == ["cook-select"]
-    feed(cook, clock, ANIM, 0.1)  # 选菜时画面闪了一帧
-    assert feed(cook, clock, COOK, SELECT_WAIT + 0.1) == ["cook-start"]
-    assert cook.cooked == 0 and cook.step == "started"
-    assert ("key", VK_ESCAPE) not in sink.events
-
-
 def test_one_missing_frame_after_start_click_is_not_cooking() -> None:
     cook, sink, clock, logs = make()
-    feed(cook, clock, NO_BUTTON, 0.1)
-    feed(cook, clock, COOK, SELECT_WAIT + 0.1)
+    assert feed(cook, clock, COOK, 0.1) == ["cook-start"]
     feed(cook, clock, ANIM, 0.1)  # 点开始时按钮按下去闪了一帧
     actions = feed(cook, clock, COOK, START_WAIT * MAX_START_CLICKS + 0.5)
     assert actions == ["cook-start"] * (MAX_START_CLICKS - 1)
@@ -305,37 +313,23 @@ def test_one_missing_frame_after_start_click_is_not_cooking() -> None:
     assert not [e for e in sink.events if e[0] == "key"]
 
 
-def test_grey_button_before_our_recipe_is_selected_is_ignored() -> None:
-    """打开时选着别的菜、按钮是灰的：先点我们的菜，再看按钮。"""
-    cook, sink, clock, _ = make()
-    assert feed(cook, clock, GREY, 0.5) == ["cook-select"]
-    assert sink.events == [("click", *TEA)]
-    assert feed(cook, clock, COOK, SELECT_WAIT) == ["cook-start"]
-
-
-def test_button_never_appears_after_card_click() -> None:
-    cook, _sink, clock, logs = make()
-    actions = feed(cook, clock, NO_BUTTON, (SELECT_WAIT + 0.1) * MAX_SELECT_CLICKS + 0.5)
-    assert actions == ["cook-select"] * MAX_SELECT_CLICKS
-    assert cook.done and not cook.ok
-    assert "没出现「开始烹饪」按钮" in logs[-1]
-
-
-def test_recipe_not_visible_stops() -> None:
-    cook, sink, clock, logs = make()
-    feed(cook, clock, NO_TEA, 0.5)
-    assert cook.done and not cook.ok and sink.events == []
-    assert "没看到和煦花果茶" in logs[-1]
-
-
 def test_not_at_cooking_table() -> None:
     cook, sink, clock, logs = make()
     feed(cook, clock, WORLD, GONE_SECONDS + 0.3)
     assert cook.done and not cook.ok and sink.events == []
     assert "先走到烹饪台" in logs[-1]
-    cook, sink, clock, logs = make()
-    feed(cook, clock, ANIM, NO_SCREEN_SECONDS + 0.5)
+
+
+@pytest.mark.parametrize("ocr", [True, False])
+def test_started_on_another_screen_stops_without_pressing(ocr: bool) -> None:
+    """在手机菜单、商店这类别的画面上按了烹饪（不是菜谱界面、也不是大世界，上面也没有「跳过」）：
+    不按 Esc、不点东西，过一会儿停下说先打开菜谱界面。"""
+    cook, sink, clock, logs = make(ocr=FakeOcr(found=None))
+    if not ocr:
+        cook.find_text = None
+    feed(cook, clock, ANIM, NO_SCREEN_SECONDS + 1.0)
     assert cook.done and not cook.ok and sink.events == []
+    assert "先走到烹饪台" in logs[-1]
 
 
 def test_back_to_world_stops() -> None:
@@ -349,37 +343,28 @@ def test_back_to_world_stops() -> None:
 def test_click_refused_retries_next_frame() -> None:
     cook, sink, clock, _ = make()
     sink.allow = False  # 游戏不在前台
-    assert feed(cook, clock, NO_BUTTON, 0.5) == []
-    assert cook.step == "select" and not cook.done
+    assert feed(cook, clock, COOK, 0.5) == []
+    assert cook.step == "ready" and not cook.done
     sink.allow = True
-    assert feed(cook, clock, NO_BUTTON, 0.1) == ["cook-select"]
+    assert feed(cook, clock, COOK, 0.1) == ["cook-start"]
 
 
 def test_time_in_background_does_not_count_as_stuck() -> None:
     cook, _, clock, _ = make()
-    feed(cook, clock, NO_BUTTON, 0.1)
+    feed(cook, clock, GREY, 0.1)  # 刚打开，按钮还灰着（淡入）
     clock.t += IDLE_TIMEOUT * 3  # 游戏切到后台，引擎不送帧
-    assert feed(cook, clock, COOK, SELECT_WAIT + 0.2) == ["cook-start"]
+    assert feed(cook, clock, COOK, 0.2) == ["cook-start"]
     assert not cook.done
 
 
 def test_background_right_after_start_counts_the_portion() -> None:
     """点完「开始烹饪」马上切走游戏，回来时已经做完了：不能当成没反应再点一次，份数上限照样管用。"""
     cook, sink, clock, _logs = make(max_times=1)
-    feed(cook, clock, NO_BUTTON, 0.1)
-    assert feed(cook, clock, COOK, SELECT_WAIT + 0.1) == ["cook-start"]
+    assert feed(cook, clock, COOK, 0.1) == ["cook-start"]
     clock.t += 10  # 游戏在后台，引擎不送帧
     feed(cook, clock, COOK, BACK_SECONDS + 0.3)
     assert cook.done and cook.ok and cook.cooked == 1
     assert sink.events.count(("click", *START)) == 1
-
-
-def test_stuck_off_screen_before_start_stops() -> None:
-    cook, _, clock, logs = make()
-    feed(cook, clock, NO_BUTTON, 0.1)
-    feed(cook, clock, ANIM, IDLE_TIMEOUT + 1)  # 点了菜以后画面一直不对：不点不按，超时停下
-    assert cook.done and not cook.ok
-    assert "卡住了" in logs[-1]
 
 
 # ------------------------------------------------------------ 引擎
@@ -404,7 +389,7 @@ def test_engine_cook_claim_and_start_exclusive(monkeypatch: pytest.MonkeyPatch) 
     engine.cook()
     engine._check_cook()
     assert engine.status.cooking and engine._cook is not None
-    assert "开始半自动烹饪：和煦花果茶，做到做不了为止" in logs[-1]
+    assert "开始半自动烹饪（做玩家选好的菜），做到做不了为止" in logs[-1]
     engine.claim_footprint()
     engine._check_claim()
     assert engine._claim is None and "先停下烹饪" in logs[-1]

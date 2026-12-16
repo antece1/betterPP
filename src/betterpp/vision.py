@@ -53,9 +53,13 @@ OPTION_ROI = (1500, 120, 2560, 1000)
 
 # 大世界界面的标志（对话时都隐藏）。对话框收起的那几帧，对话框还在、这些已经出来了，
 # 这时候已经回到大世界，不能再按推进键（按 F 会又跟 NPC 搭话）。
-# 左上角手机图标（「Esc」那个），模板取自 2560x1440 画面 (72, 22)
+# 左上角手机图标（「Esc」那个）。模板取自 2560x1440 画面 (42, 24)，带透明通道：只比「Esc」胶囊的下半截和手机的
+# 左、右、下边框。手机屏幕里的图案会换（以前是星星，后来是黄色笑脸），右上角的礼物角标有时有有时没有，
+# 周围的天空 / 雪地颜色也一直变，这些都不比（以前把星星图案和背景一起比，换了图案、背景亮的时候只有 0.6）。
+# 模板不带胶囊上半截：界面出来时会从上往下滑，手机图标会比平时高出二十来像素。
+# 录下的 1818 帧 + 测试截图：大世界 0.97 以上（640 宽的小窗口 0.87），其他画面都不到 0.7
 HUD_PHONE_ROI = (0, 0, 320, 220)
-HUD_PHONE_THRESHOLD = 0.7
+HUD_PHONE_THRESHOLD = 0.8
 # 交互提示左边的「F」按键图标。模板只取按键方块里面（36x30，2560 画面里左上角在 (1682, 872)），
 # 不带方块外的背景：带上背景的话分数随地面颜色变，草地上只有 0.5-0.8。只取里面时，
 # 录下的 28 帧交互提示都在 0.96 以上，其他画面最高 0.74。
@@ -177,12 +181,40 @@ def _match_at(frame: np.ndarray, name: str, px_box: tuple[int, int, int, int]) -
     return float(score), (x + x0, y + y0)
 
 
+@cache
+def _masked_template(name: str, scale: float) -> tuple[np.ndarray, np.ndarray]:
+    """读带透明通道的模板，返回 (图, 要比的像素)：透明的地方不比。缩放跟 _template 一样。"""
+    tpl = cv2.imdecode(np.fromfile(ASSETS / name, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    img, mask = tpl[:, :, :3], tpl[:, :, 3]
+    if abs(scale - 1) > 1e-3:
+        size = (max(4, round(img.shape[1] * scale)), max(4, round(img.shape[0] * scale)))
+        img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+        mask = cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST)
+    return np.ascontiguousarray(img), mask
+
+
+def _masked_match(frame: np.ndarray, name: str, box: tuple[int, int, int, int]) -> float:
+    """在 box 区域里找带透明通道的模板，只比不透明的像素，返回最高匹配分（TM_CCOEFF_NORMED）。"""
+    img, mask = _masked_template(name, round(scale_of(frame), 4))
+    x0, y0, x1, y1 = _scaled_box(frame, box)
+    roi = frame[max(y0, 0) : y1, max(x0, 0) : x1]
+    if roi.shape[0] < img.shape[0] or roi.shape[1] < img.shape[1]:
+        return 0.0
+    result = cv2.matchTemplate(roi, img, cv2.TM_CCOEFF_NORMED, mask=mask)
+    # 区域里颜色完全一样（黑屏）时分母是 0，结果是 nan / inf；几乎一样时分母很小，会算出大于 1 的分：都算没找到
+    result = np.nan_to_num(result, nan=0.0, posinf=0.0, neginf=0.0)
+    result[result > 1.001] = 0.0
+    return float(result.max())
+
+
+def hud_phone_visible(frame: np.ndarray) -> bool:
+    """大世界左上角的手机图标（「Esc」那个）在。"""
+    return _masked_match(frame, "hud_phone.png", HUD_PHONE_ROI) >= HUD_PHONE_THRESHOLD
+
+
 def world_ui_visible(frame: np.ndarray) -> bool:
     """左上角手机图标或「F」交互提示出现了 → 已经回到大世界。"""
-    return (
-        _match(frame, "hud_phone.png", HUD_PHONE_ROI) >= HUD_PHONE_THRESHOLD
-        or _match(frame, "key_f.png", KEY_F_ROI) >= KEY_F_THRESHOLD
-    )
+    return hud_phone_visible(frame) or _match(frame, "key_f.png", KEY_F_ROI) >= KEY_F_THRESHOLD
 
 
 def is_dialogue_box(frame: np.ndarray) -> tuple[bool, float, float]:
@@ -812,3 +844,326 @@ def find_hungry_toast(frame: np.ndarray) -> tuple[int, int] | None:
     if score < HUNGRY_TOAST_THRESHOLD:
         return None
     return int(point[0]), int(point[1])
+
+
+# ---------------------------------------------------------------- 跳过每日广播
+
+# 每日广播下面的对话框：一整块纯色的深橄榄色（BGR），2560 画面里大约 (657,1020)-(1907,1425)，两头是圆的
+BROADCAST_BGR = (56, 75, 81)
+BROADCAST_TOL = 10
+# 对话框里面靠边的四条：不会有字（字从左边 x≈750 开始），都得几乎全是这个颜色
+BROADCAST_EDGES = (
+    (670, 1180, 730, 1270),  # 左
+    (1840, 1180, 1890, 1270),  # 右
+    (1000, 1045, 1500, 1070),  # 上
+    (1000, 1375, 1500, 1400),  # 下
+)
+BROADCAST_EDGE_MIN = 0.9
+# 对话框中间一大块：字只占一小部分
+BROADCAST_INNER = (800, 1080, 1760, 1380)
+BROADCAST_INNER_MIN = 0.6
+# 对话框上面一条：是星空 / 桌子，不能也是这个颜色（免得一大片同色的墙、地面被当成对话框）
+BROADCAST_ABOVE = (800, 975, 1760, 1005)
+BROADCAST_ABOVE_MAX = 0.3
+
+
+def broadcast_bubble(frame: np.ndarray) -> bool:
+    """画面下方是不是每日广播的深橄榄色对话框。"""
+    for box in BROADCAST_EDGES:
+        if color_ratio(frame, box, BROADCAST_BGR, BROADCAST_TOL) < BROADCAST_EDGE_MIN:
+            return False
+    if color_ratio(frame, BROADCAST_INNER, BROADCAST_BGR, BROADCAST_TOL) < BROADCAST_INNER_MIN:
+        return False
+    return color_ratio(frame, BROADCAST_ABOVE, BROADCAST_BGR, BROADCAST_TOL) <= BROADCAST_ABOVE_MAX
+
+
+# ---------------------------------------------------------------- 快速购买星锚
+
+# 购物商城页面左上角「购物商城」几个字（模板从整屏截图里取，左上角在 (190, 36)）
+SHOP_TITLE_ROI = (0, 0, 700, 200)
+SHOP_TITLE_THRESHOLD = 0.8
+# 左边商品格子里星锚的图案（不管选没选中都认得出；卖完 / 没解锁的格子是灰的，认不出）
+SHOP_ANCHOR_ROI = (100, 150, 1150, 1300)
+SHOP_ANCHOR_THRESHOLD = 0.75
+# 右下角「购买」按钮（整个按钮做模板，左上角在 (2085, 1273)）。购买窗口里的「购买」按钮长得很像，
+# 只在右下角找；购买窗口开着的时候商城还在后面（压暗了也认得出），所以要先看购买窗口
+SHOP_BUY_ROI = (1800, 1100, 2560, 1440)
+SHOP_BUY_THRESHOLD = 0.8
+# 购买窗口标题「购买物品」：窗口在画面哪里没量过，在中间一大块里找
+BUY_DIALOG_ROI = (200, 0, 2360, 1000)
+BUY_DIALOG_THRESHOLD = 0.8
+# 下面这些都是相对「购买物品」模板左上角的偏移（2560 画面里的像素）
+BUY_NAME_OFFSET = (-38, 113)  # 商品名字「星锚」模板的左上角
+BUY_NAME_MARGIN = 25  # 名字模板的搜索范围往外放宽多少
+BUY_NAME_THRESHOLD = 0.8
+BUY_PLUS_OFFSET = (521, 448)  # 「+」按钮中心
+BUY_PLUS_RING = (20, 30)  # 「+」按钮圆圈里深色那一圈的半径范围：能点是深棕色，买到上限就变灰
+BUY_PLUS_DARK_MAX = 80  # 那一圈的平均颜色（三个通道里最大的）低于这个算能点
+BUY_CONFIRM_OFFSET = (306, 690)  # 窗口里「购买」按钮中心
+BUY_CANCEL_OFFSET = (-140, 690)  # 「取消」按钮中心
+# 点「+」前后比一比这两块变没变：「购买数量：N」最后的数字（留了两位数的地方），和下面的滑条（滑块会往右挪）
+BUY_DIGITS_OFFSET = (352, 368, 430, 410)
+BUY_SLIDER_OFFSET = (114, 414, 474, 484)
+
+
+def shop_open(frame: np.ndarray) -> bool:
+    """是不是在购物商城页面（左上角「购物商城」）。购买窗口盖在上面时也算。"""
+    return _match(frame, "shop_title.png", SHOP_TITLE_ROI) >= SHOP_TITLE_THRESHOLD
+
+
+def find_shop_anchor(frame: np.ndarray) -> tuple[int, int] | None:
+    """商城左边商品格子里星锚图案的中心（画面坐标），没有返回 None。"""
+    score, (x, y) = _match_at(frame, "shop_anchor.png", _scaled_box(frame, SHOP_ANCHOR_ROI))
+    if score < SHOP_ANCHOR_THRESHOLD:
+        return None
+    tpl = _template("shop_anchor.png", round(scale_of(frame), 4))
+    return int(x + tpl.shape[1] // 2), int(y + tpl.shape[0] // 2)
+
+
+def shop_buy_button(frame: np.ndarray) -> tuple[int, int] | None:
+    """商城右下角「购买」按钮的中心（画面坐标），没有返回 None。"""
+    score, (x, y) = _match_at(frame, "shop_buy.png", _scaled_box(frame, SHOP_BUY_ROI))
+    if score < SHOP_BUY_THRESHOLD:
+        return None
+    tpl = _template("shop_buy.png", round(scale_of(frame), 4))
+    return int(x + tpl.shape[1] // 2), int(y + tpl.shape[0] // 2)
+
+
+@dataclass(frozen=True)
+class BuyDialog:
+    """点了「购买」弹出来的「购买物品」窗口。坐标都是画面坐标。"""
+
+    is_anchor: bool  # 商品名字是「星锚」
+    plus: tuple[int, int]  # 「+」按钮中心
+    plus_enabled: bool  # 「+」还能点（灰了 = 已经是今天能买的最多了）
+    confirm: tuple[int, int]  # 「购买」按钮中心
+    cancel: tuple[int, int]  # 「取消」按钮中心
+    digits_rect: Rect  # 「购买数量：N」最后的数字
+    slider_rect: Rect  # 数量滑条
+
+
+def find_buy_dialog(frame: np.ndarray) -> BuyDialog | None:
+    """「购买物品」窗口开着就返回它，没有返回 None。"""
+    score, (tx, ty) = _match_at(frame, "buy_dialog_title.png", _scaled_box(frame, BUY_DIALOG_ROI))
+    if score < BUY_DIALOG_THRESHOLD:
+        return None
+    s = scale_of(frame)
+
+    def point(offset: tuple[int, int]) -> tuple[int, int]:
+        return tx + round(offset[0] * s), ty + round(offset[1] * s)
+
+    nx, ny = point(BUY_NAME_OFFSET)
+    name = _template("buy_anchor_name.png", round(s, 4))
+    m = round(BUY_NAME_MARGIN * s)
+    name_score, _ = _match_at(
+        frame, "buy_anchor_name.png", (nx - m, ny - m, nx + name.shape[1] + m, ny + name.shape[0] + m)
+    )
+
+    px, py = point(BUY_PLUS_OFFSET)
+    r0, r1 = (round(r * s) for r in BUY_PLUS_RING)
+    h, w = frame.shape[:2]
+    x0, y0, x1, y1 = max(px - r1, 0), max(py - r1, 0), min(px + r1 + 1, w), min(py + r1 + 1, h)
+    roi = frame[y0:y1, x0:x1].astype(np.int16)
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    dist = np.hypot(xx - px, yy - py)
+    ring = roi[(dist >= r0) & (dist < r1)]
+    plus_enabled = ring.size > 0 and float(ring.mean(axis=0).max()) < BUY_PLUS_DARK_MAX
+
+    def rect(offset: tuple[int, int, int, int]) -> Rect:
+        x0, y0 = point(offset[:2])
+        x1, y1 = point(offset[2:])
+        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, w), min(y1, h)
+        return Rect(x0, y0, max(x1 - x0, 1), max(y1 - y0, 1))
+
+    return BuyDialog(
+        is_anchor=name_score >= BUY_NAME_THRESHOLD,
+        plus=(px, py),
+        plus_enabled=plus_enabled,
+        confirm=point(BUY_CONFIRM_OFFSET),
+        cancel=point(BUY_CANCEL_OFFSET),
+        digits_rect=rect(BUY_DIGITS_OFFSET),
+        slider_rect=rect(BUY_SLIDER_OFFSET),
+    )
+
+
+# ---------------------------------------------------------------- 一键领取
+
+# 各个界面上「有奖励可以领」的礼物角标：橙色实心圆、中间米白色礼物盒，直径大约 45 像素（2560 宽时）。
+# 别处也有橙色的圆（星湾上的「!」角标、「篇章完成」的橙色字、松鼠的橙毛白脸），靠下面几条一起分开：
+# 圆里几乎填满橙色和米白色、橙色占一半左右（「!」角标橙色多、米白色少）、圆心是米白色的礼物盒、圆外一圈没有橙色
+REWARD_GIFT_DIAMETER = (30, 140)
+REWARD_GIFT_FILL = 0.65  # 圆里橙色 + 米白色的比例
+REWARD_GIFT_ORANGE = (0.35, 0.65)  # 圆里橙色的比例
+REWARD_GIFT_CORE_CREAM = 0.45  # 圆心（半径 55% 以内）米白色的比例
+REWARD_GIFT_OUTSIDE = 0.05  # 圆外一圈（半径 1.12 到 1.45 倍）橙色最多这么多
+
+
+def find_reward_gifts(frame: np.ndarray) -> list[tuple[int, int]]:
+    """整个画面上的礼物角标中心（画面坐标），从上到下、从左到右。"""
+    img = frame.astype(np.int16)
+    b, g, r = img[..., 0], img[..., 1], img[..., 2]
+    orange = (r > 215) & (g > 95) & (g < 170) & (b < 120)
+    cream = (r > 235) & (g > 225) & (b > 170)
+    s = scale_of(frame)
+    lo, hi = REWARD_GIFT_DIAMETER[0] * s, REWARD_GIFT_DIAMETER[1] * s
+    h, w = frame.shape[:2]
+    n, _, stats, _ = cv2.connectedComponentsWithStats(orange.astype(np.uint8))
+    found: list[tuple[int, int]] = []
+    for i in range(1, n):
+        x, y, cw, ch, _area = stats[i]
+        if not (lo <= cw <= hi and lo <= ch <= hi) or abs(cw - ch) > 0.3 * max(cw, ch):
+            continue
+        cx, cy, rad = x + cw / 2, y + ch / 2, max(cw, ch) / 2
+        x0, y0 = max(0, int(cx - 1.5 * rad)), max(0, int(cy - 1.5 * rad))
+        x1, y1 = min(w, int(cx + 1.5 * rad) + 1), min(h, int(cy + 1.5 * rad) + 1)
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        dist = np.hypot(xx + 0.5 - cx, yy + 0.5 - cy) / rad
+        o, c = orange[y0:y1, x0:x1], cream[y0:y1, x0:x1]
+        disc, core, ring = dist <= 0.92, dist <= 0.55, (dist > 1.12) & (dist < 1.45)
+        if float((o | c)[disc].mean()) < REWARD_GIFT_FILL:
+            continue
+        if not REWARD_GIFT_ORANGE[0] <= float(o[disc].mean()) <= REWARD_GIFT_ORANGE[1]:
+            continue
+        if float(c[core].mean()) < REWARD_GIFT_CORE_CREAM:
+            continue
+        if ring.any() and float(o[ring].mean()) > REWARD_GIFT_OUTSIDE:
+            continue
+        # 转成 Python 的 int：numpy 的整数传给 Windows 的 SetCursorPos 会报错
+        found.append((int(cx), int(cy)))
+    row = max(1, round(60 * s))
+    return sorted(found, key=lambda p: (p[1] // row, p[0]))
+
+
+# ------------------------------------------------------------ 递茶
+# 背包（按 E）「消耗品」里的和煦花果茶，和按 T 分享以后头上冒出来的表情气泡。
+# 这两个模板是从 1883x1055 的截图里切的（不是 2560 宽），所以先把画面缩到这个大小再找；
+# 截图可能裁过一点边、气泡那张不知道原来多大，所以在这个大小上下再试几个比例。
+TEA_TEMPLATE_WIDTH = 1883
+# 背包右边的物品格子（2560 宽坐标）。左边大世界、右边分类栏不算
+TEA_GRID_ROI = (1700, 120, 2420, 1330)
+TEA_CUP_SCALES = (0.9, 1.0, 1.1)
+TEA_CUP_THRESHOLD = 0.85  # 截图里 5 杯花果茶 0.94 以上，别的东西（同样杯子的另一种汤）最高 0.70
+TEA_CUP_SPACING = 70  # 两个格子中心至少隔这么远（2560 宽）
+# 表情气泡在角色头上：画面中间偏上
+SHARE_BUBBLE_ROI = (560, 0, 2000, 1100)
+SHARE_BUBBLE_SCALES = (0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5)
+# 气泡贴到测试画面上（各种大小、1280 和 2560 宽）0.79 以上；测试截图里别的画面最高 0.33
+SHARE_BUBBLE_THRESHOLD = 0.65
+SHARE_BUBBLE_SHRINK = 0.6  # 气泡大，画面和模板都再缩小一些找，快很多（一次一百毫秒左右）
+
+
+@cache
+def _tea_template(name: str, shrink: float) -> np.ndarray:
+    tpl = cv2.imdecode(np.fromfile(ASSETS / name, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if shrink != 1.0:
+        size = (max(4, round(tpl.shape[1] * shrink)), max(4, round(tpl.shape[0] * shrink)))
+        tpl = cv2.resize(tpl, size, interpolation=cv2.INTER_AREA)
+    return tpl
+
+
+def _scaled_matches(
+    frame: np.ndarray,
+    name: str,
+    box: tuple[int, int, int, int],
+    scales: tuple[float, ...],
+    threshold: float,
+    spacing: int,
+    shrink: float = 1.0,
+) -> list[tuple[float, tuple[int, int]]]:
+    """把 box 那块画面缩到模板的大小（TEA_TEMPLATE_WIDTH 宽时），再按 scales 里每个比例找模板。
+
+    返回分数不低于 threshold 的位置 [(分数, 画面坐标中心)]，分数高的在前；隔得比 spacing（2560 宽像素）近的只留分高的。
+    shrink < 1 时画面和模板都再缩小这么多倍找（模板大的时候快很多）。
+    """
+    tpl = _tea_template(name, shrink)
+    x0, y0, x1, y1 = _scaled_box(frame, box)
+    h, w = frame.shape[:2]
+    x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, w), min(y1, h)
+    roi = frame[y0:y1, x0:x1]
+    if roi.size == 0:
+        return []
+    found: list[tuple[float, tuple[int, int]]] = []
+    for m in scales:
+        r = TEA_TEMPLATE_WIDTH / w * m * shrink  # 画面缩放的比例：m 大 = 模板在画面里比截图里大
+        small = cv2.resize(
+            roi, (max(1, round(roi.shape[1] * r)), max(1, round(roi.shape[0] * r))), interpolation=cv2.INTER_AREA
+        )
+        if small.shape[0] < tpl.shape[0] or small.shape[1] < tpl.shape[1]:
+            continue
+        result = cv2.matchTemplate(small, tpl, cv2.TM_CCOEFF_NORMED)
+        result = np.nan_to_num(result, nan=0.0, posinf=0.0, neginf=0.0)
+        ys, xs = np.where(result >= threshold)
+        for y, x in zip(ys.tolist(), xs.tolist(), strict=True):
+            cx = round((x + tpl.shape[1] / 2) / r) + x0
+            cy = round((y + tpl.shape[0] / 2) / r) + y0
+            found.append((float(result[y, x]), (cx, cy)))
+    found.sort(key=lambda item: -item[0])
+    gap = spacing * scale_of(frame)
+    kept: list[tuple[float, tuple[int, int]]] = []
+    for score, (cx, cy) in found:
+        if all(abs(cx - kx) > gap or abs(cy - ky) > gap for _, (kx, ky) in kept):
+            kept.append((score, (cx, cy)))
+    return kept
+
+
+def find_tea_cups(frame: np.ndarray) -> list[tuple[int, int]]:
+    """背包「消耗品」里的和煦花果茶格子中心（画面坐标），从上到下、从左到右。没找到返回空列表。
+
+    大世界右下角 Z 快捷栏里放的是花果茶时也会找到它：要先确认不在大世界（world_ui_visible 为 False）再用。
+    """
+    cups = [
+        p
+        for _, p in _scaled_matches(
+            frame, "tea_cup.png", TEA_GRID_ROI, TEA_CUP_SCALES, TEA_CUP_THRESHOLD, TEA_CUP_SPACING
+        )
+    ]
+    row = 40 * scale_of(frame)
+    return sorted(cups, key=lambda p: (round(p[1] / row), p[0]))
+
+
+def share_bubble_visible(frame: np.ndarray) -> bool:
+    """按 T 分享以后角色头上的表情气泡（白色小人在挥手、下面两个点）在不在。"""
+    return bool(find_share_bubbles(frame))
+
+
+def find_share_bubbles(frame: np.ndarray) -> list[tuple[int, int]]:
+    """画面上所有分享表情气泡的中心（画面坐标）：自己的和旁边别的玩家的都算。"""
+    found = _scaled_matches(
+        frame,
+        "share_bubble.png",
+        SHARE_BUBBLE_ROI,
+        SHARE_BUBBLE_SCALES,
+        SHARE_BUBBLE_THRESHOLD,
+        200,
+        SHARE_BUBBLE_SHRINK,
+    )
+    return [p for _, p in found]
+
+
+# ------------------------------------------------------------ 自动演奏：乐器的音符键
+#
+# 拿起乐器后屏幕上出现一排 7 个米白色圆形按键：1 do（A）、2 re（S）……7 ti（L）。
+# 用「1 do」那个圆做模板（只比圆里面，圆外的背景不比），在整个画面上找（位置没量过）。
+# 模板是在 2560x1440 的画面上切的，圆直径大约 154 像素。为了快（演奏中要常看），画面先缩到 800 宽再找（大约 30 毫秒），
+# 再上下试几个比例。界面大小按 min(宽/2560, 高/1440) 算：带鱼屏（21:9）界面跟着高度缩
+MUSIC_SEARCH_WIDTH = 800
+MUSIC_KEY_SCALES = (0.9, 1.0, 1.1)
+MUSIC_KEY_THRESHOLD = 0.82  # 演奏界面 0.93 以上；别的音符键（数字不一样）最高 0.70，别的画面最高 0.65
+
+
+def music_keys_visible(frame: np.ndarray) -> bool:
+    """乐器的音符键那一排（看「1 do」那个键）在不在画面上。"""
+    h, w = frame.shape[:2]
+    f = MUSIC_SEARCH_WIDTH / w
+    small = cv2.resize(frame, (MUSIC_SEARCH_WIDTH, max(1, round(h * f))), interpolation=cv2.INTER_AREA)
+    ui = min(w / BASE_W, h / 1440)  # 界面相对 2560x1440 的大小
+    for m in MUSIC_KEY_SCALES:
+        img, mask = _masked_template("music_do.png", round(ui * f * m, 4))
+        if small.shape[0] < img.shape[0] or small.shape[1] < img.shape[1]:
+            continue
+        result = cv2.matchTemplate(small, img, cv2.TM_CCOEFF_NORMED, mask=mask)
+        result = np.nan_to_num(result, nan=0.0, posinf=0.0, neginf=0.0)
+        result[result > 1.001] = 0.0
+        if float(result.max()) >= MUSIC_KEY_THRESHOLD:
+            return True
+    return False

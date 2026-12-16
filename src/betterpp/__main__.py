@@ -76,6 +76,28 @@ def _check(paths: list[str], ocr: bool = False) -> None:
             f"  咬钩={'无' if bite is None else f'{bite.box} 分数={bite.cc_score:.2f}'}"
             f"  红线={red or '无'}（坐标按 1280x720）"
         )
+        dialog = vision.find_buy_dialog(frame)
+        if dialog is not None:
+            print(
+                f"  购买窗口：{'是' if dialog.is_anchor else '不是'}星锚  「+」{'能点' if dialog.plus_enabled else '灰的'}"
+                f"  「购买」{dialog.confirm}"
+            )
+        elif vision.shop_open(frame):
+            print(
+                f"  购物商城：星锚格子={vision.find_shop_anchor(frame)}  「购买」按钮={vision.shop_buy_button(frame)}"
+            )
+        gifts = vision.find_reward_gifts(frame)
+        if gifts:
+            print(f"  礼物角标（一键领取会点，大世界里不点）：{gifts}")
+        if vision.broadcast_bubble(frame):
+            print("  看到每日广播的对话框（跳过每日广播会一直按空格）")
+        cups = [] if vision.world_ui_visible(frame) else vision.find_tea_cups(frame)
+        if cups:
+            print(f"  背包里的和煦花果茶（递茶会点）：{cups}")
+        if vision.music_keys_visible(frame):
+            print("  看到乐器的音符键（自动演奏会按 A S D F J K L）")
+        if vision.share_bubble_visible(frame):
+            print("  看到按 T 分享的表情气泡（递茶等它消失）")
         cook = vision.cook_start_button(frame)
         cards = len(vision.recipe_cards(frame))
         if cards:
@@ -112,10 +134,18 @@ def _nogui(config, start_game: bool) -> None:
         "toggle_catch": "跳过新捕获开关",
         "toggle_bug": "半自动捕虫开关",
         "toggle_eat": "自动吃饭开关",
+        "toggle_broadcast": "跳过每日广播开关",
         "toggle_all": "全部开关",
         "claim_footprint": "领取络米足迹",
         "cook": "半自动烹饪",
         "fish": "自动钓鱼",
+        "daily": "每日一条龙",
+        "fish_coastal": "海岸巡逻钓鱼",
+        "fish_bazaar": "星空街市绕桥钓鱼",
+        "buy_anchor": "快速购买星锚",
+        "collect_all": "一键领取",
+        "share_tea": "递茶",
+        "play_music": "自动演奏",
     }
     hotkey = win32.HotkeyThread(
         {
@@ -124,10 +154,18 @@ def _nogui(config, start_game: bool) -> None:
             "toggle_catch": (hk.toggle_catch, engine.toggle_catch),
             "toggle_bug": (hk.toggle_bug, engine.toggle_bug),
             "toggle_eat": (hk.toggle_eat, engine.toggle_eat),
+            "toggle_broadcast": (hk.toggle_broadcast, engine.toggle_broadcast),
             "toggle_all": (hk.toggle_all, engine.toggle_all),
             "claim_footprint": (hk.claim_footprint, engine.toggle_claim),
             "cook": (hk.cook, engine.toggle_cook),
             "fish": (hk.fish, engine.toggle_fish),
+            "daily": (hk.daily, engine.toggle_daily),
+            "fish_coastal": (hk.fish_coastal, lambda: engine.toggle_patrol("coastal")),
+            "fish_bazaar": (hk.fish_bazaar, lambda: engine.toggle_patrol("bazaar")),
+            "buy_anchor": (hk.buy_anchor, engine.toggle_buy),
+            "collect_all": (hk.collect_all, engine.toggle_collect),
+            "share_tea": (hk.share_tea, engine.toggle_tea),
+            "play_music": (hk.play_music, engine.toggle_music),
         },
         on_error=log,
         labels=labels,
@@ -145,7 +183,7 @@ def _nogui(config, start_game: bool) -> None:
         while True:
             time.sleep(0.5)
     except KeyboardInterrupt:
-        engine.stop()
+        engine.shutdown()
         hotkey.stop()
 
 

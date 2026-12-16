@@ -294,10 +294,59 @@ def test_reject_toast_stops_with_hint() -> None:
 
 
 def test_hungry_eats_then_stops_after_two() -> None:
-    fish, sink, clock, logs = make(lambda t: HUNGRY)
-    run(fish, clock, lambda t: HUNGRY, 10)
-    assert [n for n in sink.names()] == [f"key{VK_Z:02X}"] * 2
+    """每次抛竿都出「没力气」（提示挂 1.5 秒）：吃两次还是这样就停。"""
+
+    def scene(t: float) -> FishView:
+        casts = [x for x, n in sink.events if n.startswith("cast")]
+        return HUNGRY if casts and 0.1 < t - casts[-1] < 1.6 else IDLE
+
+    fish, sink, clock, logs = make(scene)
+    run(fish, clock, scene, 20)
+    z = f"key{VK_Z:02X}"
+    assert sink.names() == ["cast0.35", z, "cast0.35", z, "cast0.35"]
     assert fish.eats == 2 and fish.done and "还是没力气" in logs[-1]
+
+
+def test_long_toast_is_eaten_once() -> None:
+    """「没力气」提示在按 Z 以后还挂 4 秒：只按一次 Z，提示消失了再抛竿，不算吃了没用。"""
+
+    def scene(t: float) -> FishView:
+        casts = [x for x, n in sink.events if n.startswith("cast")]
+        return HUNGRY if len(casts) == 1 and 0.1 < t - casts[0] < 4.5 else IDLE
+
+    fish, sink, clock, logs = make(scene, FishConfig(max_casts=1))
+    run(fish, clock, scene, 15)
+    z = f"key{VK_Z:02X}"
+    assert sink.names()[:3] == ["cast0.35", z, "cast0.35"]
+    assert sink.names().count(z) == 1
+    assert not any("还是没力气" in line for line in logs)
+
+
+def test_toast_that_never_goes_stops() -> None:
+    fish, sink, clock, logs = make(lambda t: HUNGRY)
+    run(fish, clock, lambda t: HUNGRY, 15)
+    assert sink.names() == [f"key{VK_Z:02X}"]
+    assert fish.done and "不消失" in logs[-1]
+
+
+def test_rod_without_tab_stops() -> None:
+    """认得出鱼竿、Tab 标记一直认不出：不能一直干等，过一会儿停下说明原因。"""
+    rod_only = replace(IDLE, tab=False)
+    fish, sink, clock, logs = make(lambda t: rod_only)
+    run(fish, clock, lambda t: rod_only, 20)
+    assert fish.done and sink.names() == [] and "Tab 标记" in logs[-1]
+
+
+def test_next_cast_soon_after_a_long_reel() -> None:
+    """拉线拉了 15 秒（在处理函数里截图、没回到 on_frame）：拉完不算游戏切到后台，很快抛下一竿。"""
+    holder: dict[str, Script] = {}
+    fish, sink, clock, _ = make(lambda t: holder["s"](t), FishConfig(max_casts=2))
+    holder["s"] = Script(sink, catch_after=15.0)
+    run(fish, clock, holder["s"], 40)
+    casts = [t for t, n in sink.events if n.startswith("cast")]
+    up = [t for t, n in sink.events if n == "up"]
+    assert len(casts) == 2 and up
+    assert casts[1] - up[0] < 1.5
 
 
 def test_hungry_without_auto_eat_stops() -> None:

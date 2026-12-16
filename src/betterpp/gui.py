@@ -66,7 +66,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     )
     from qfluentwidgets import FluentIcon as FIF
 
-from betterpp import __version__, hotkey, vision, win32
+from betterpp import __version__, hotkey, win32
 from betterpp.config import (
     ADVANCE_CLICK,
     ADVANCE_F,
@@ -84,6 +84,7 @@ from betterpp.config import (
 from betterpp.engine import Engine
 from betterpp.game_start import GAME_EXE, find_game_exe
 from betterpp.logfile import LOG_DIR, LogFile, stamp
+from betterpp.music import SONGS_DIR, all_songs
 from betterpp.ocr import ocr_available
 from betterpp.overlay import LogOverlay
 
@@ -102,13 +103,25 @@ HOTKEY_ACTIONS = [
     ("toggle_catch", "跳过新捕获开关", "开 / 关跳过新捕获提示"),
     ("toggle_bug", "半自动捕虫开关", "开 / 关半自动捕虫"),
     ("toggle_eat", "自动吃饭开关", "开 / 关自动吃饭"),
-    ("toggle_all", "全部开关", "自动对话、拾取、跳过新捕获、自动吃饭：有任何一个开着就全关，都关着就全开"),
+    ("toggle_broadcast", "跳过每日广播开关", "开 / 关跳过每日广播"),
+    (
+        "toggle_all",
+        "全部开关",
+        "自动对话、拾取、跳过新捕获、自动吃饭、跳过每日广播：有任何一个开着就全关，都关着就全开",
+    ),
     ("claim_footprint", "领取络米足迹", "领一遍常驻和每日的足迹奖励；正在领时再按一次停下"),
     ("cook", "半自动烹饪", "在烹饪台的菜谱界面上反复做选好的菜；正在做时再按一次停下"),
     ("fish", "自动钓鱼", "站在水边拿着鱼竿：自动抛竿、等咬钩、拉线；正在钓时再按一次停下"),
+    ("fish_coastal", "海岸巡逻钓鱼", "站在海边沙滩上：沿海岸线走着找鱼影钓；正在跑时再按一次停下"),
+    ("fish_bazaar", "星空街市绕桥钓鱼", "站在星空街市拱桥附近：在四个桥角之间来回钓；正在跑时再按一次停下"),
+    ("daily", "每日一条龙", "按顺序领飞件箱、活动中心、络米足迹、万象收藏等；正在跑时再按一次停下"),
+    ("buy_anchor", "快速购买星锚", "在售货柜旁边打开「洛米电视购」买星锚；正在买时再按一次停下"),
+    ("collect_all", "一键领取（测试）", "一直点看得到的礼物角标，点完按 Esc 退回手机菜单；正在领时再按一次停下"),
+    ("share_tea", "递茶（测试）", "背包里拿上和煦花果茶，按 T 一杯杯递出去；正在递时再按一次停下"),
+    ("play_music", "自动演奏（测试）", "拿出乐器、打开演奏界面后按：演奏设置里选的曲子；正在演奏时再按一次停下"),
 ]
-RECIPE_LABELS = {key: name for key, (name, _) in vision.RECIPES.items()}
 HOTKEY_LABELS = {name: label for name, label, _ in HOTKEY_ACTIONS}
+QUALITY_LABELS = {"all": "全部鱼影", "gold_priority": "金边优先", "gold_only": "只钓金边"}
 # 几个自动功能：(engine.set_enabled 的参数名, 图标, 名字, 启动页上的说明, 对应热键)
 FEATURES = [
     ("dialogue", FIF.CHAT, "自动对话", "自动推进对话、选第一个选项", "toggle_dialogue"),
@@ -116,6 +129,7 @@ FEATURES = [
     ("catch", FIF.MESSAGE, "跳过新捕获", "「抓到了！」「上钩了！」「网到了！」气泡自动关掉", "toggle_catch"),
     ("bug", FIF.PIN, "半自动捕虫", "换上捕虫网；自己走到虫子旁边，出现黄色标记就挥网", "toggle_bug"),
     ("eat", FIF.CAFE, "自动吃饭", "弹出「没有力气时无法使用工具」就按一下 Z 吃快捷栏里的食物", "toggle_eat"),
+    ("broadcast", FIF.MEGAPHONE, "跳过每日广播", "每日广播的对话框出来就一直按空格翻完", "toggle_broadcast"),
 ]
 WARN_COLOR = "#e5484d"
 
@@ -200,7 +214,7 @@ class Banner(QWidget):
         font.setWeight(QFont.Weight.DemiBold)
         self.title.setFont(font)
         self.subtitle = sub = BodyLabel(
-            "星布谷地 · 一键进游戏 · 自动对话 · 自动拾取 · 跳过新捕获 · 领取足迹 · 半自动烹饪 · 自动吃饭"
+            "星布谷地 · 一键进游戏 · 自动对话 / 拾取 / 吃饭 · 跳过新捕获 / 每日广播 · 领足迹 · 烹饪 · 买星锚 · 一键领取"
         )
         sub.setTextColor(QColor(255, 255, 255, 225), QColor(255, 255, 255, 225))
         font = QFont(sub.font())
@@ -333,11 +347,15 @@ class App(FluentWindow):
 
         self.home = self._build_home()
         self.features = self._build_features()
+        self.daily_page = self._build_daily()
+        self.fish_page = self._build_fish()
         self.hotkeys_page = self._build_hotkeys()
         self.log_page = self._build_log()
         self.settings_page = self._build_settings()
         self.addSubInterface(self.home, FIF.HOME, "启动")
+        self.addSubInterface(self.daily_page, FIF.DATE_TIME, "每日一条龙")
         self.addSubInterface(self.features, FIF.ROBOT, "自动功能")
+        self.addSubInterface(self.fish_page, FIF.LEAF, "钓鱼")
         self.addSubInterface(self.hotkeys_page, FIF.COMMAND_PROMPT, "热键")
         self.addSubInterface(self.log_page, FIF.HISTORY, "日志")
         self.addSubInterface(self.settings_page, FIF.SETTING, "设置", NavigationItemPosition.BOTTOM)
@@ -399,21 +417,38 @@ class App(FluentWindow):
         self.claim_card.addGroup(
             FIF.PLAY, "进游戏后自动领", "用「启动游戏」进到游戏里以后，自动领一次", self.claim_after_enter
         )
+        fp = self.config.footprint
+        self.claim_open_wait = self._wait_box(fp.open_wait_s)
+        self.claim_card.addGroup(
+            FIF.STOP_WATCH,
+            "打开 / 跳转后等",
+            "打开手机和络米足迹、点跳转和分类栏、关页面以后等多久再看",
+            self.claim_open_wait,
+        )
+        self.claim_card_wait = self._wait_box(fp.card_wait_s)
+        self.claim_card.addGroup(
+            FIF.STOP_WATCH,
+            "领完一张卡片后等",
+            "卡片翻面、冒星星的动画放完再点下一张（每日礼物也是）",
+            self.claim_card_wait,
+        )
+        self.claim_daily_wait = self._wait_box(fp.daily_wait_s)
+        self.claim_card.addGroup(
+            FIF.STOP_WATCH, "点「每日」后等", "每日页的数字和进度条滚完、气泡上的礼物出来再点", self.claim_daily_wait
+        )
         game.addSettingCard(self.claim_card)
 
         cook = self.config.cook
         self.cook_card = ExpandGroupSettingCard(
             FIF.CAFE,
             "半自动烹饪",
-            "先走到烹饪台、打开菜谱界面再点：反复点菜谱、开始烹饪、点「跳过」跳过动画，做到做不了为止",
+            "先走到烹饪台、打开菜谱界面、自己点好要做的菜（或者已经点了开始烹饪）再点："
+            "反复点「跳过」跳过动画、再点「开始烹饪」，做到做不了为止",
         )
         self.cook_btn = PushButton(FIF.CAFE, "半自动烹饪")
         self.cook_btn.setMinimumWidth(150)
         self.cook_btn.clicked.connect(self._cook)
         self.cook_card.addWidget(self.cook_btn)
-        self.recipe = _combo(RECIPE_LABELS, cook.recipe)
-        self.recipe.currentIndexChanged.connect(self._save_cook)
-        self.cook_card.addGroup(FIF.BOOK_SHELF, "做哪道菜", "要在菜谱界面左边不往下翻就看得到", self.recipe)
         self.cook_times = _SpinBox()
         self.cook_times.setRange(0, 999)
         self.cook_times.setSpecialValueText("做到做不了")
@@ -422,10 +457,208 @@ class App(FluentWindow):
         self.cook_card.addGroup(FIF.SYNC, "最多做几份", "0 = 一直做到材料不够", self.cook_times)
         game.addSettingCard(self.cook_card)
 
+        self.buy_card = ExpandGroupSettingCard(
+            FIF.SHOPPING_CART,
+            "快速购买星锚",
+            "先走到售货柜旁边（出现「F 洛米电视购」）再点：打开商城、点星锚、加到设置的个数、购买",
+        )
+        self.buy_btn = PushButton(FIF.SHOPPING_CART, "购买星锚")
+        self.buy_btn.setMinimumWidth(150)
+        self.buy_btn.clicked.connect(self._buy_anchor)
+        self.buy_card.addWidget(self.buy_btn)
+        self.anchor_count = _SpinBox()
+        self.anchor_count.setRange(1, 99)
+        self.anchor_count.setValue(self.config.shop.anchor_count)
+        self.anchor_count.valueChanged.connect(self._save_shop)
+        self.buy_card.addGroup(
+            FIF.SHOPPING_CART, "买几个", "今天库存不够就买到库存那么多（「+」变灰为止）", self.anchor_count
+        )
+        game.addSettingCard(self.buy_card)
+
+        self.tea_card = ExpandGroupSettingCard(
+            FIF.CAFE,
+            "递茶（测试）",
+            "在大世界里点：按 E 拿上和煦花果茶，按 T 分享；头上的表情消失 = 被接走了，等 1 秒再递",
+        )
+        self.tea_btn = PushButton(FIF.CAFE, "递茶")
+        self.tea_btn.setMinimumWidth(150)
+        self.tea_btn.clicked.connect(self._share_tea)
+        self.tea_card.addWidget(self.tea_btn)
+        self.tea_count = _SpinBox()
+        self.tea_count.setRange(1, 99)
+        self.tea_count.setValue(self.config.tea.count)
+        self.tea_count.valueChanged.connect(self._save_tea)
+        self.tea_card.addGroup(FIF.CAFE, "递几杯", "每杯都等别人接走了再递下一杯", self.tea_count)
+        game.addSettingCard(self.tea_card)
+
+        music = self.config.music
+        self.music_card = ExpandGroupSettingCard(
+            FIF.MUSIC,
+            "自动演奏（测试）",
+            "先拿出乐器、打开演奏界面（下面一排 1 do 到 7 ti）再点：按简谱一个个按 A S D F J K L",
+        )
+        self.music_btn = PushButton(FIF.PLAY, "演奏")
+        self.music_btn.setMinimumWidth(150)
+        self.music_btn.clicked.connect(self._play_music)
+        self.music_card.addWidget(self.music_btn)
+        self.music_song = _combo({name: name for name in all_songs()[0]}, music.song)
+        self.music_song.currentIndexChanged.connect(self._save_music)
+        self.music_card.addGroup(FIF.MUSIC, "曲子", "演奏哪一首", self.music_song)
+        songs_btn = PushButton(FIF.FOLDER, "打开曲子文件夹")
+        songs_btn.clicked.connect(self._open_songs)
+        reload_btn = PushButton(FIF.SYNC, "重新读取")
+        reload_btn.clicked.connect(self._reload_songs)
+        songs_row = QWidget()
+        songs_layout = QHBoxLayout(songs_row)
+        songs_layout.setContentsMargins(0, 0, 0, 0)
+        songs_layout.addWidget(songs_btn)
+        songs_layout.addWidget(reload_btn)
+        self.music_card.addGroup(
+            FIF.DOCUMENT,
+            "自己的曲子",
+            "曲子文件夹里放 .txt 简谱（文件名就是曲子名，第一行可写「速度 72」），放好点「重新读取」",
+            songs_row,
+        )
+        self.music_speed = _SpinBox()
+        self.music_speed.setRange(25, 300)
+        self.music_speed.setSuffix(" %")
+        self.music_speed.setValue(music.speed_percent)
+        self.music_speed.valueChanged.connect(self._save_music)
+        self.music_card.addGroup(FIF.SPEED_HIGH, "速度", "原速的百分之几（100 = 原速）", self.music_speed)
+        self.music_repeat = _SpinBox()
+        self.music_repeat.setRange(1, 99)
+        self.music_repeat.setValue(music.repeat)
+        self.music_repeat.valueChanged.connect(self._save_music)
+        self.music_card.addGroup(FIF.SYNC, "演奏几遍", "一遍演奏完空两拍接着下一遍", self.music_repeat)
+        game.addSettingCard(self.music_card)
+
+        self.collect_card = SettingCard(
+            FIF.HEART,
+            "一键领取（测试）",
+            "打开手机菜单再点：一直点礼物角标，点完按 Esc 退回菜单；络米足迹的接着领",
+        )
+        self.collect_btn = PushButton(FIF.HEART, "一键领取")
+        self.collect_btn.setMinimumWidth(150)
+        self.collect_btn.clicked.connect(self._collect_all)
+        _add_right(self.collect_card, self.collect_btn)
+        self.collect_card.hBoxLayout.addSpacing(40)  # 和上面带展开箭头的卡片的按钮对齐
+        game.addSettingCard(self.collect_card)
+
+        self.window_card = SettingCard(FIF.GAME, "游戏窗口", "没找到")
+        self.window_state = CaptionLabel("")
+        _add_right(self.window_card, self.window_state)
+        game.addSettingCard(self.window_card)
+
+        admin = win32.is_admin()
+        self.admin_card = SettingCard(
+            FIF.CERTIFICATE,
+            "管理员权限",
+            "已经是管理员" if admin else "星布谷地以管理员运行，本程序不是管理员时按键会被 Windows 拦掉",
+        )
+        if not admin:
+            btn = PushButton(FIF.SYNC, "以管理员重启")
+            btn.clicked.connect(self._relaunch_admin)
+            _add_right(self.admin_card, btn)
+        game.addSettingCard(self.admin_card)
+        page.add(game)
+
+        quick = SettingCardGroup("自动功能")
+        self.home_switches: dict[str, SwitchCard] = {}
+        for key, icon, title, content, _ in FEATURES:
+            card = SwitchCard(icon, title, content, self._feature_on(key))
+            card.switch.checkedChanged.connect(lambda on, k=key: self._set_feature(k, on))
+            quick.addSettingCard(card)
+            self.home_switches[key] = card
+        page.add(quick)
+
+        self.last_action = CaptionLabel("上一个动作：-")
+        page.add(self.last_action)
+        return page
+
+    # ------------------------------------------------------------ 每日一条龙页
+
+    def _build_daily(self) -> Page:
+        page = Page("daily", "每日一条龙")
+        d = self.config.daily
+        group = SettingCardGroup("一键做完每日领奖")
+        self.daily_card = ExpandGroupSettingCard(
+            FIF.DATE_TIME,
+            "每日一条龙",
+            "按下面勾的顺序一项项做，每项做完回到大世界再做下一项；哪项出错就跳过，再点一次随时停下",
+        )
+        self.daily_btn = PrimaryPushButton(FIF.PLAY_SOLID, "开始")
+        self.daily_btn.setMinimumWidth(150)
+        self.daily_btn.clicked.connect(self._daily)
+        self.daily_card.addWidget(self.daily_btn)
+        self.daily_start_game = _switch(d.start_game)
+        self.daily_start_game.checkedChanged.connect(self._save_daily)
+        self.daily_card.addGroup(
+            FIF.PLAY, "先启动游戏", "没找到游戏窗口时先快速启动，进到游戏里再开始", self.daily_start_game
+        )
+        self.daily_close_game = _switch(d.close_game)
+        self.daily_close_game.checkedChanged.connect(self._save_daily)
+        self.daily_card.addGroup(FIF.POWER_BUTTON, "做完关游戏", "全部做完以后关掉游戏窗口", self.daily_close_game)
+        self.daily_card.setExpand(True)
+        group.addSettingCard(self.daily_card)
+        page.add(group)
+
+        steps = SettingCardGroup("要做的（按这个顺序）")
+        self.daily_steps: dict[str, SwitchCard] = {}
+        for key, icon, title, content in (
+            ("mail", FIF.MAIL, "领取飞件箱", "打开手机里的飞件箱，「日常飞件」「系统飞件」各点一次「领取全部」"),
+            (
+                "events",
+                FIF.CALENDAR,
+                "活动中心签到与领奖",
+                "七盏茶签到一天，带红点的活动页点「领取」（不点购买、充值、前往）",
+            ),
+            ("footprint", FIF.HEART, "领取络米足迹", "和启动页的「领取络米足迹」一样，等待间隔也用那里的设置"),
+            ("encyclopedia", FIF.LIBRARY, "领取万象收藏", "带礼物角标的分类、收集度、收藏值一个个领"),
+            (
+                "bazaar",
+                FIF.SHOPPING_CART,
+                "星空街市每日交游",
+                "要已经站在星空街市里（还不会自己走过去）：打开街市导览领每日交游",
+            ),
+            ("redeem", FIF.TAG, "兑换码", "手机 → 设置 → 账号 → 前往兑换，一个个试；用过的、失效的记下来下次不再试"),
+        ):
+            card = SwitchCard(icon, title, content, getattr(d, key))
+            card.switch.checkedChanged.connect(self._save_daily)
+            steps.addSettingCard(card)
+            self.daily_steps[key] = card
+        page.add(steps)
+
+        more = SettingCardGroup("选项")
+        self.daily_delete_mail = SwitchCard(
+            FIF.DELETE, "领完删除已读飞件", "删了找不回来；默认留着", d.delete_read_mail
+        )
+        self.daily_delete_mail.switch.checkedChanged.connect(self._save_daily)
+        more.addSettingCard(self.daily_delete_mail)
+        self.daily_builtin_codes = SwitchCard(
+            FIF.CERTIFICATE, "用内置的兑换码", "试一遍程序自带的公测兑换码", d.builtin_codes
+        )
+        self.daily_builtin_codes.switch.checkedChanged.connect(self._save_daily)
+        more.addSettingCard(self.daily_builtin_codes)
+        codes_card = SettingCard(FIF.EDIT, "自己填的兑换码", "多个用空格或逗号隔开")
+        self.daily_codes = LineEdit()
+        self.daily_codes.setMinimumWidth(300)
+        self.daily_codes.setPlaceholderText("比如 ABC123 DEF456")
+        self.daily_codes.setText(d.custom_codes)
+        self.daily_codes.editingFinished.connect(self._save_daily)
+        _add_right(codes_card, self.daily_codes)
+        more.addSettingCard(codes_card)
+        page.add(more)
+        return page
+
+    # ------------------------------------------------------------ 钓鱼页
+
+    def _build_fish(self) -> Page:
+        page = Page("fish", "自动钓鱼")
+        group = SettingCardGroup("定点钓鱼")
         fish = self.config.fish
         self.fish_card = ExpandGroupSettingCard(
-            FIF.GAME,
-            "自动钓鱼",
+            FIF.LEAF,
+            "定点钓鱼",
             "站在水边、拿着鱼竿、面朝水面再点：自动抛竿、等咬钩、拉线（线太紧会松开一下），一竿接一竿",
         )
         self.fish_btn = PushButton(FIF.PLAY, "自动钓鱼")
@@ -464,37 +697,62 @@ class App(FluentWindow):
             "开了 Windows HDR、红线认不出来老断线时打开：拉线时每半秒松开一下（会拉得慢一点）",
             self.fish_hdr,
         )
-        game.addSettingCard(self.fish_card)
+        group.addSettingCard(self.fish_card)
+        self.fish_card.setExpand(True)
+        page.add(group)
 
-        self.window_card = SettingCard(FIF.GAME, "游戏窗口", "没找到")
-        self.window_state = CaptionLabel("")
-        _add_right(self.window_card, self.window_state)
-        game.addSettingCard(self.window_card)
-
-        admin = win32.is_admin()
-        self.admin_card = SettingCard(
-            FIF.CERTIFICATE,
-            "管理员权限",
-            "已经是管理员" if admin else "星布谷地以管理员运行，本程序不是管理员时按键会被 Windows 拦掉",
+        patrol = SettingCardGroup("边走边钓（要 AI 模型，装了文字识别的版本才有）")
+        self.coastal_card = ExpandGroupSettingCard(
+            FIF.GLOBE,
+            "海岸巡逻",
+            "站在海边沙滩 / 浅滩再点：自动换鱼竿、视角压到俯视，沿海岸线来回走，看到鱼影停下瞄准抛竿收线；"
+            "镜头滚轮先拉到最远。别在河塘、水池、城里用",
         )
-        if not admin:
-            btn = PushButton(FIF.SYNC, "以管理员重启")
-            btn.clicked.connect(self._relaunch_admin)
-            _add_right(self.admin_card, btn)
-        game.addSettingCard(self.admin_card)
-        page.add(game)
+        self.coastal_btn = PushButton(FIF.PLAY, "海岸巡逻")
+        self.coastal_btn.setMinimumWidth(150)
+        self.coastal_btn.clicked.connect(lambda: self._patrol("coastal"))
+        self.coastal_card.addWidget(self.coastal_btn)
+        self.fish_quality = _combo(QUALITY_LABELS, fish.target_quality)
+        self.fish_quality.currentIndexChanged.connect(self._save_fish)
+        self.coastal_card.addGroup(FIF.FILTER, "钓哪些鱼影", "金边 = 高品质鱼影", self.fish_quality)
+        self.coast_offset = _SpinBox()
+        self.coast_offset.setRange(-40, 260)
+        self.coast_offset.setSingleStep(5)
+        self.coast_offset.setValue(fish.coast_offset_px)
+        self.coast_offset.valueChanged.connect(self._save_fish)
+        self.coastal_card.addGroup(
+            FIF.ALIGNMENT,
+            "离海岸线多远",
+            "沿着离水边这么多像素（1280x720 画面）的地方走，越大离水越远",
+            self.coast_offset,
+        )
+        patrol.addSettingCard(self.coastal_card)
 
-        quick = SettingCardGroup("自动功能")
-        self.home_switches: dict[str, SwitchCard] = {}
-        for key, icon, title, content, _ in FEATURES:
-            card = SwitchCard(icon, title, content, self._feature_on(key))
-            card.switch.checkedChanged.connect(lambda on, k=key: self._set_feature(k, on))
-            quick.addSettingCard(card)
-            self.home_switches[key] = card
-        page.add(quick)
+        self.bazaar_card = ExpandGroupSettingCard(
+            FIF.SHOPPING_CART,
+            "星空街市绕桥",
+            "站在星空街市拱桥入口或桥角附近再点：在四个桥角之间按 H 形来回走，每个桥角钓几条再换下一个",
+        )
+        self.bazaar_btn = PushButton(FIF.PLAY, "绕桥钓鱼")
+        self.bazaar_btn.setMinimumWidth(150)
+        self.bazaar_btn.clicked.connect(lambda: self._patrol("bazaar"))
+        self.bazaar_card.addWidget(self.bazaar_btn)
+        self.fish_avoid = _switch(fish.avoid_competition)
+        self.fish_avoid.checkedChanged.connect(self._save_fish)
+        self.bazaar_card.addGroup(
+            FIF.PEOPLE, "别抢别人的鱼", "这个桥角已经有别的玩家在钓，就去下一个桥角", self.fish_avoid
+        )
+        patrol.addSettingCard(self.bazaar_card)
 
-        self.last_action = CaptionLabel("上一个动作：-")
-        page.add(self.last_action)
+        self.patrol_catches = _SpinBox()
+        self.patrol_catches.setRange(0, 999)
+        self.patrol_catches.setSpecialValueText("一直钓")
+        self.patrol_catches.setValue(fish.patrol_max_catches)
+        self.patrol_catches.valueChanged.connect(self._save_fish)
+        catches_card = SettingCard(FIF.SYNC, "最多钓几条", "海岸巡逻和绕桥都用；背包满了、没吃的了也会停")
+        _add_right(catches_card, self.patrol_catches)
+        patrol.addSettingCard(catches_card)
+        page.add(patrol)
         return page
 
     # ------------------------------------------------------------ 自动功能页
@@ -606,6 +864,15 @@ class App(FluentWindow):
         )
         card.switch.checkedChanged.connect(lambda on: self._set_feature("eat", on))
         self.eat_card = page.add(card)
+
+        card = SwitchCard(
+            FIF.MEGAPHONE,
+            "跳过每日广播",
+            "每日广播（星空背景、下面深色对话框）出来就一直按空格往下翻，翻完自己停",
+            self.config.auto_broadcast.enabled,
+        )
+        card.switch.checkedChanged.connect(lambda on: self._set_feature("broadcast", on))
+        self.broadcast_card = page.add(card)
         return page
 
     # ------------------------------------------------------------ 热键页
@@ -717,6 +984,7 @@ class App(FluentWindow):
             "catch": self.config.auto_catch.enabled,
             "bug": self.config.auto_bug.enabled,
             "eat": self.config.auto_eat.enabled,
+            "broadcast": self.config.auto_broadcast.enabled,
         }[key]
 
     def _set_feature(self, key: str, on: bool) -> None:
@@ -763,12 +1031,24 @@ class App(FluentWindow):
         qs.on_launch = bool(self.on_launch.isChecked())
         self._save()
 
+    def _wait_box(self, seconds: int) -> _SpinBox:
+        """络米足迹的等待间隔：1~30 秒，改了马上保存。"""
+        box = _SpinBox()
+        box.setRange(1, 30)
+        box.setSuffix(" 秒")
+        box.setValue(seconds)
+        box.valueChanged.connect(self._save_footprint)
+        return box
+
     def _save_footprint(self, *_args: object) -> None:
-        self.config.footprint.after_enter = bool(self.claim_after_enter.isChecked())
+        fp = self.config.footprint
+        fp.after_enter = bool(self.claim_after_enter.isChecked())
+        fp.open_wait_s = int(self.claim_open_wait.value())
+        fp.card_wait_s = int(self.claim_card_wait.value())
+        fp.daily_wait_s = int(self.claim_daily_wait.value())
         self._save()
 
     def _save_cook(self, *_args: object) -> None:
-        self.config.cook.recipe = self.recipe.currentData()
         self.config.cook.max_times = int(self.cook_times.value())
         self._save()
 
@@ -779,6 +1059,25 @@ class App(FluentWindow):
         fish.bite_timeout_s = int(self.fish_bite.value())
         fish.auto_eat = bool(self.fish_eat.isChecked())
         fish.hdr_safe = bool(self.fish_hdr.isChecked())
+        fish.target_quality = self.fish_quality.currentData()
+        fish.coast_offset_px = int(self.coast_offset.value())
+        fish.avoid_competition = bool(self.fish_avoid.isChecked())
+        fish.patrol_max_catches = int(self.patrol_catches.value())
+        self._save()
+
+    def _save_shop(self, *_args: object) -> None:
+        self.config.shop.anchor_count = int(self.anchor_count.value())
+        self._save()
+
+    def _save_music(self, *_args: object) -> None:
+        music = self.config.music
+        music.song = str(self.music_song.currentData())
+        music.speed_percent = int(self.music_speed.value())
+        music.repeat = int(self.music_repeat.value())
+        self._save()
+
+    def _save_tea(self, *_args: object) -> None:
+        self.config.tea.count = int(self.tea_count.value())
         self._save()
 
     def _save_bug(self, *_args: object) -> None:
@@ -829,12 +1128,84 @@ class App(FluentWindow):
         else:
             self.engine.cook()
 
+    def _save_daily(self, *_args: object) -> None:
+        d = self.config.daily
+        d.start_game = bool(self.daily_start_game.isChecked())
+        d.close_game = bool(self.daily_close_game.isChecked())
+        for key, card in self.daily_steps.items():
+            setattr(d, key, bool(card.switch.isChecked()))
+        d.delete_read_mail = bool(self.daily_delete_mail.switch.isChecked())
+        d.builtin_codes = bool(self.daily_builtin_codes.switch.isChecked())
+        d.custom_codes = self.daily_codes.text().strip()
+        self._save()
+
+    def _daily(self) -> None:
+        # 按按钮上显示的状态来，同 _cook
+        if self.daily_btn.property("running"):
+            self.engine.cancel_daily()
+        else:
+            self.engine.daily()
+
+    def _patrol(self, mode: str) -> None:
+        # 正在跑（哪一种都算）就停下，没跑就开始点的这一种
+        if self.engine.status.patrol:
+            self.engine.cancel_patrol()
+        else:
+            self.engine.patrol(mode)
+
     def _fish(self) -> None:
         # 按按钮上显示的状态来，同 _cook
         if self.fish_btn.property("fishing"):
             self.engine.cancel_fish()
         else:
             self.engine.fish()
+
+    def _buy_anchor(self) -> None:
+        # 和烹饪一样按按钮上显示的状态来
+        if self.buy_btn.property("buying"):
+            self.engine.cancel_buy()
+        else:
+            self.engine.buy_anchor()
+
+    def _open_songs(self) -> None:
+        _open_folder(SONGS_DIR)
+
+    def _reload_songs(self) -> None:
+        """重新读曲子文件夹，更新下拉列表（选着的曲子还在就还选它）。"""
+        songs, errors = all_songs()
+        current = self.config.music.song
+        self.music_song.blockSignals(True)
+        self.music_song.clear()
+        for name in songs:
+            self.music_song.addItem(name, userData=name)
+        names = list(songs)
+        self.music_song.setCurrentIndex(names.index(current) if current in names else 0)
+        self.music_song.blockSignals(False)
+        for err in errors:
+            self._log(f"曲子文件读不了：{err}")
+        self._log(f"曲子列表：{'、'.join(names)}")
+        self._save_music()
+
+    def _play_music(self) -> None:
+        # 和烹饪一样按按钮上显示的状态来
+        if self.music_btn.property("playing"):
+            self.engine.cancel_music()
+        else:
+            self.engine.play_music()
+
+    def _share_tea(self) -> None:
+        # 和烹饪一样按按钮上显示的状态来
+        if self.tea_btn.property("sharing"):
+            self.engine.cancel_tea()
+        else:
+            self.engine.share_tea()
+
+    def _collect_all(self) -> None:
+        # 和烹饪一样按按钮上显示的状态来
+        if self.collect_btn.property("collecting"):
+            self.engine.cancel_collect()
+        else:
+            self.engine.collect_all()
 
     def _relaunch_admin(self) -> None:
         # 新进程起来要注册同样的热键、操作同一个游戏：先把这边的热键放掉、截图循环暂停
@@ -857,11 +1228,19 @@ class App(FluentWindow):
             "toggle_catch": (hk.toggle_catch, lambda: self._toggle(self.engine.toggle_catch)),
             "toggle_bug": (hk.toggle_bug, lambda: self._toggle(self.engine.toggle_bug)),
             "toggle_eat": (hk.toggle_eat, lambda: self._toggle(self.engine.toggle_eat)),
+            "toggle_broadcast": (hk.toggle_broadcast, lambda: self._toggle(self.engine.toggle_broadcast)),
             "toggle_all": (hk.toggle_all, lambda: self._toggle(self.engine.toggle_all)),
             "claim_footprint": (hk.claim_footprint, self.engine.toggle_claim),
             "show_window": (hk.show_window, self._request_window_toggle),
             "cook": (hk.cook, self.engine.toggle_cook),
             "fish": (hk.fish, self.engine.toggle_fish),
+            "daily": (hk.daily, self.engine.toggle_daily),
+            "fish_coastal": (hk.fish_coastal, lambda: self.engine.toggle_patrol("coastal")),
+            "fish_bazaar": (hk.fish_bazaar, lambda: self.engine.toggle_patrol("bazaar")),
+            "buy_anchor": (hk.buy_anchor, self.engine.toggle_buy),
+            "collect_all": (hk.collect_all, self.engine.toggle_collect),
+            "share_tea": (hk.share_tea, self.engine.toggle_tea),
+            "play_music": (hk.play_music, self.engine.toggle_music),
         }
 
     def _start_hotkey(self, retry_seconds: float = 3.0, announce: bool = False) -> None:
@@ -987,6 +1366,7 @@ class App(FluentWindow):
         _set_switch(self.catch_card.switch, self._feature_on("catch"))
         _set_switch(self.bug_card.switch, self._feature_on("bug"))
         _set_switch(self.eat_card.switch, self._feature_on("eat"))
+        _set_switch(self.broadcast_card.switch, self._feature_on("broadcast"))
 
     def _poll(self) -> None:
         while not self.logs.empty():
@@ -1024,11 +1404,43 @@ class App(FluentWindow):
             self.cook_btn.setProperty("cooking", cooking)
             self.cook_btn.setText("停止烹饪" if cooking else "半自动烹饪")
             self.cook_btn.setIcon(FIF.PAUSE if cooking else FIF.CAFE)
+        patrol = st.patrol
+        for mode, btn, idle in (("coastal", self.coastal_btn, "海岸巡逻"), ("bazaar", self.bazaar_btn, "绕桥钓鱼")):
+            running = patrol == mode
+            if btn.property("running") != running:
+                btn.setProperty("running", running)
+                btn.setText("停止" if running else idle)
+                btn.setIcon(FIF.PAUSE if running else FIF.PLAY)
+        daily = st.daily
+        if self.daily_btn.property("running") != daily:
+            self.daily_btn.setProperty("running", daily)
+            self.daily_btn.setText("停止" if daily else "开始")
+            self.daily_btn.setIcon(FIF.PAUSE if daily else FIF.PLAY_SOLID)
         fishing = st.fishing
         if self.fish_btn.property("fishing") != fishing:
             self.fish_btn.setProperty("fishing", fishing)
             self.fish_btn.setText("停止钓鱼" if fishing else "自动钓鱼")
             self.fish_btn.setIcon(FIF.PAUSE if fishing else FIF.PLAY)
+        buying = st.buying
+        if self.buy_btn.property("buying") != buying:
+            self.buy_btn.setProperty("buying", buying)
+            self.buy_btn.setText("停止购买" if buying else "购买星锚")
+            self.buy_btn.setIcon(FIF.PAUSE if buying else FIF.SHOPPING_CART)
+        playing = st.playing
+        if self.music_btn.property("playing") != playing:
+            self.music_btn.setProperty("playing", playing)
+            self.music_btn.setText("停止演奏" if playing else "演奏")
+            self.music_btn.setIcon(FIF.PAUSE if playing else FIF.PLAY)
+        sharing = st.sharing_tea
+        if self.tea_btn.property("sharing") != sharing:
+            self.tea_btn.setProperty("sharing", sharing)
+            self.tea_btn.setText("停止递茶" if sharing else "递茶")
+            self.tea_btn.setIcon(FIF.PAUSE if sharing else FIF.CAFE)
+        collecting = st.collecting
+        if self.collect_btn.property("collecting") != collecting:
+            self.collect_btn.setProperty("collecting", collecting)
+            self.collect_btn.setText("停止领取" if collecting else "一键领取")
+            self.collect_btn.setIcon(FIF.PAUSE if collecting else FIF.HEART)
         self._sync_switches()
         working = self.working_hotkeys()
         for key, _, _, _, hk_name in FEATURES:
@@ -1062,7 +1474,8 @@ class App(FluentWindow):
         self._closing = True
         self._timer.stop()
         self.overlay.close()
-        self.engine.stop()
+        # 不只是叫停：等后台线程停下，把按着的键 / 左键松开，再退出
+        self.engine.shutdown()
         if self.recording is not None:
             self.hotkey_buttons[self.recording].releaseKeyboard()
             self.recording = None

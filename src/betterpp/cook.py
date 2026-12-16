@@ -1,21 +1,21 @@
-"""半自动烹饪：在烹饪台的菜谱界面上，反复「点菜谱 → 点开始烹饪 → 点右上角「Esc 跳过」」，直到做不了为止。
+"""半自动烹饪：在烹饪台上，反复「点右上角「Esc 跳过」→ 回到菜谱界面 → 点开始烹饪」，直到做不了为止。
 
-要先自己走到烹饪台、打开菜谱界面（左边一格格三列的菜谱卡片），再点「半自动烹饪」按钮或按热键。
+菜由玩家自己选：先走到烹饪台、打开菜谱界面、点好要做的菜，再点「半自动烹饪」按钮或按热键。
+也可以自己先点一次「开始烹饪」，在放做菜动画时再开始：从点「跳过」接着做。
 
 一轮：
-1. 在左边的菜谱卡片里找到要做的菜（先只认和煦花果茶），点它；右下角出现黄色「开始烹饪」按钮
-2. 点「开始烹饪」
-3. 菜谱界面不见了（在放做菜的动画）：用 OCR 在画面上方找「跳过」两个字，用鼠标点一下；
+1. 在菜谱界面上：右下角黄色「开始烹饪」按钮亮着就点（选着的菜还是玩家选的那道）
+2. 菜谱界面不见了（在放做菜的动画）：用 OCR 在画面上方找「跳过」两个字，用鼠标点一下；
    没找到就隔一会儿再找（不按 Esc：菜谱界面上按 Esc 会把烹饪台关掉）。只有没装 OCR 时才改按 Esc
-4. 回到菜谱界面 = 做好一份，从 1 再来
+3. 回到菜谱界面 = 做好一份，从 1 再来
 
 画面一闪（一两帧没认出来）不算数：菜谱界面要连续不见 GONE_SECONDS 才算开始做了 / 被关掉了，
 回来也要连续看到 BACK_SECONDS 才算做好一份；按钮要一直是灰的 GREY_SECONDS 才算做不了（画面变暗时按钮也会被认成灰的）。
 画面变暗时卡片认不出来，但菜的图案和「开始烹饪」几个字还认得出：看到它们就是菜谱界面在淡入 / 盖着弹窗，不点跳过也不按 Esc。
 
 什么时候停：
-- 点了这道菜以后「开始烹饪」按钮是灰的（材料不够了），或者点了两次都没反应
-- 菜谱里找不到这道菜（没解锁，或者要往下翻才看得到）
+- 「开始烹饪」按钮是灰的（材料不够了），或者点了两次都没反应
+- 菜谱界面上一直没有「开始烹饪」按钮（还没选菜）
 - 做够了设置里的份数
 - 回到了大世界（菜谱界面被关掉了）、好一会儿没进展、跳过点了好几次还回不到菜谱界面
 """
@@ -31,19 +31,19 @@ import numpy as np
 from betterpp import vision
 
 VK_ESCAPE = 0x1B
-SELECT_WAIT = 1.0  # 点完菜谱卡片等多久再看「开始烹饪」按钮
 START_WAIT = 3.0  # 点完「开始烹饪」等多久看有没有反应
 SKIP_DELAY = 1.0  # 菜谱界面不见了以后，等多久点第一下「跳过」（动画开始放）
 SKIP_INTERVAL = 2.0  # 点完「跳过」还没回到菜谱界面，隔多久再点
 MAX_SKIP = 5  # 一轮里最多找几次 / 点几次「跳过」
-MAX_SELECT_CLICKS = 2  # 点了几次菜谱卡片都没出现「开始烹饪」按钮就停
+NO_BUTTON_SECONDS = 1.0  # 菜谱界面上一直没有「开始烹饪」按钮这么久：还没选菜
 MAX_START_CLICKS = 2  # 点了几次「开始烹饪」都没反应就当做不了
 GONE_SECONDS = 0.4  # 菜谱界面连续不见这么久才算真的不见了
 BACK_SECONDS = 0.3  # 菜谱界面连续看到这么久才算回来了
 GREY_SECONDS = 0.5  # 「开始烹饪」按钮一直是灰的这么久才算做不了
-NO_SCREEN_SECONDS = 5.0  # 开始后这么久都没看到菜谱界面：没打开烹饪台
 IDLE_TIMEOUT = 40.0  # 这么久没有进展算卡住
 MAX_COOK = 999  # 怎么都不会超过这么多份
+NO_SCREEN_SECONDS = 5.0  # 一开始既不在菜谱界面、也没看到做菜动画的「跳过」：这么久以后停下
+LOOK_INTERVAL = 0.5  # 一开始不在菜谱界面时，隔多久用 OCR 找一次「跳过」
 FRAME_GAP = 2.0  # 两帧隔了这么久以上（游戏切到后台，引擎不送帧）：多出来的时间不算进超时
 
 # 找字：(画面, 画面像素范围 x0 y0 x1 y1, 要找的字) → 字的中心，找不到 None
@@ -64,15 +64,12 @@ class AutoCook:
     def __init__(
         self,
         sink: CookSink,
-        recipe: str = "tea",
         max_times: int = 0,
         find_text: FindText | None = None,
         clock: Callable[[], float] = time.monotonic,
         log: Callable[[str], None] = lambda _: None,
     ) -> None:
         self.sink = sink
-        self.recipe = recipe
-        self.name = vision.RECIPES[recipe][0]
         self.max_times = max_times if max_times > 0 else MAX_COOK
         self.find_text = find_text
         self.clock = clock
@@ -80,8 +77,8 @@ class AutoCook:
         self.done = False
         self.ok = False
         self.cooked = 0
-        # select（要点菜）→ selected（点了菜，等按钮）→ started（点了开始，等界面不见）→ cooking（放动画）→ select …
-        self.step = "select"
+        # ready（在菜谱界面上，看按钮）→ started（点了开始，等界面不见）→ cooking（放动画）→ ready …
+        self.step = "ready"
         now = clock()
         self._started = now
         self._last_progress = now
@@ -91,11 +88,12 @@ class AutoCook:
         self._on_since: float | None = None  # 菜谱界面从什么时候开始一直看得到
         self._off_since: float | None = None  # 菜谱界面从什么时候开始一直看不到
         self._grey_since: float | None = None  # 「开始烹饪」从什么时候开始一直是灰的
-        self._select_clicks = 0
+        self._no_button_since: float | None = None  # 菜谱界面上从什么时候开始一直没有「开始烹饪」按钮
         self._start_clicks = 0
         self._left_at = 0.0  # 开始做菜（菜谱界面不见了）的时间
         self._skips = 0
         self._last_skip = 0.0
+        self._next_look = 0.0  # 一开始不在菜谱界面时，下次找「跳过」的时间
 
     # ------------------------------------------------------------ 内部
 
@@ -105,7 +103,7 @@ class AutoCook:
         self.log(message)
 
     def _summary(self) -> str:
-        return f"一共做了 {self.cooked} 份{self.name}"
+        return f"一共做了 {self.cooked} 份"
 
     def _click(self, point: tuple[int, int], wait: float, what: str) -> bool:
         if not self.sink.click(*point):
@@ -124,6 +122,8 @@ class AutoCook:
             self._off_since += gap
         if self._grey_since is not None:
             self._grey_since += gap
+        if self._no_button_since is not None:
+            self._no_button_since += gap
 
     # ------------------------------------------------------------ 每帧
 
@@ -171,64 +171,48 @@ class AutoCook:
             # 放完动画回来了：做好一份
             self.cooked += 1
             self._last_progress = now
-            self.log(f"回到菜谱界面，做好了第 {self.cooked} 份{self.name}")
-            self.step = "select"
-            self._select_clicks = 0
+            self.log(f"回到菜谱界面，做好了第 {self.cooked} 份")
+            self.step = "ready"
+            self._start_clicks = 0
+            self._grey_since = None
+            self._no_button_since = None
             if self.cooked >= self.max_times:
                 self._finish(True, f"做够了，{self._summary()}")
                 return None
-        if self.step == "select":
-            card = vision.find_recipe(frame, self.recipe)
-            if card is None:
-                self._finish(
-                    self.cooked > 0,
-                    f"菜谱里没看到{self.name}（没解锁，或者要往下翻才看得到）。{self._summary()}",
-                )
-                return None
-            if not self._click(card, SELECT_WAIT, f"菜谱「{self.name}」"):
-                return None
-            self.step = "selected"
-            self._select_clicks += 1
-            self._start_clicks = 0
-            self._grey_since = None
-            self._last_progress = now
-            return "cook-select"
         if self.step == "started":
             # 点过「开始烹饪」，等完 START_WAIT 菜谱界面还在：没反应，回去再看一次按钮
-            self.step = "selected"
-        # step == "selected"：点了菜，看右下角的「开始烹饪」
+            self.step = "ready"
+        # step == "ready"：看右下角的「开始烹饪」（菜是玩家选好的）
         button = vision.cook_start_button(frame)
         if button is None:
             self._grey_since = None
-            if self._select_clicks >= MAX_SELECT_CLICKS:
-                self._finish(
-                    self.cooked > 0,
-                    f"点了 {MAX_SELECT_CLICKS} 次「{self.name}」都没出现「开始烹饪」按钮，停下了。{self._summary()}",
-                )
-                return None
-            self.step = "select"  # 下一帧再点一次菜
+            if self._no_button_since is None:
+                self._no_button_since = now
+            if now - self._no_button_since < NO_BUTTON_SECONDS:
+                return None  # 可能在淡入：再等等
+            self._finish(self.cooked > 0, f"菜谱界面上没有「开始烹饪」按钮：先点一道菜再开始。{self._summary()}")
             return None
+        self._no_button_since = None
         if not button.enabled:
             # 画面变暗（弹窗、淡入淡出）时按钮也会被认成灰的：要一直是灰的才算做不了
             if self._grey_since is None:
                 self._grey_since = now
             if now - self._grey_since < GREY_SECONDS:
                 return None
-            self._finish(
-                self.cooked > 0, f"「开始烹饪」按钮是灰的，{self.name}做不了了（材料不够？）。{self._summary()}"
-            )
+            self._finish(self.cooked > 0, f"「开始烹饪」按钮是灰的，做不了了（材料不够？）。{self._summary()}")
             return None
         self._grey_since = None
         if self._start_clicks >= MAX_START_CLICKS:
             self._finish(
                 self.cooked > 0,
-                f"点了 {MAX_START_CLICKS} 次「开始烹饪」都没反应，{self.name}做不了了（材料不够？）。{self._summary()}",
+                f"点了 {MAX_START_CLICKS} 次「开始烹饪」都没反应，做不了了（材料不够？）。{self._summary()}",
             )
             return None
         if not self._click(button.point, START_WAIT, "「开始烹饪」"):
             return None
         self.step = "started"
         self._start_clicks += 1
+        self._last_progress = now
         return "cook-start"
 
     def _off_screen(self, frame: np.ndarray, now: float) -> str | None:
@@ -241,9 +225,27 @@ class AutoCook:
             else:
                 self._finish(self.cooked > 0, f"菜谱界面关掉了，回到了大世界，停下了。{self._summary()}")
             return None
-        if not self._seen_screen:
-            if now - self._started > NO_SCREEN_SECONDS:
-                self._finish(False, "没看到烹饪台的菜谱界面：先走到烹饪台、打开菜谱界面再开始")
+        if not self._seen_screen and self.step == "ready":
+            # 一开始就不在菜谱界面、也不在大世界：可能是玩家自己点了「开始烹饪」，正在放做菜动画；
+            # 也可能是手机菜单、商店之类别的画面。看到画面上方有「跳过」才算是在做菜，不然别乱按 Esc / 点跳过
+            if self.find_text is None or now < self._next_look:
+                looked = None
+            else:
+                self._next_look = now + LOOK_INTERVAL
+                s = vision.scale_of(frame)
+                x0, y0, x1, y1 = vision.COOK_SKIP_ROI
+                box = (round(x0 * s), round(y0 * s), round(x1 * s), round(y1 * s))
+                looked = self.find_text(frame, box, vision.COOK_SKIP_TEXT)
+            if looked is None:
+                if now - self._started > NO_SCREEN_SECONDS:
+                    self._finish(False, "没看到烹饪台的菜谱界面：先走到烹饪台、打开菜谱界面再开始")
+                return None
+            self.step = "cooking"
+            self._wait_until = 0.0
+            self._left_at = self._off_since
+            self._skips = 0
+            self._last_progress = now
+            self.log("正在放做菜的动画（自己点的「开始烹饪」），接着点「跳过」")
             return None
         if self.step == "started":
             # 点了「开始烹饪」以后菜谱界面不见了：开始做了
@@ -258,7 +260,9 @@ class AutoCook:
             return None  # 还没点「开始烹饪」时画面变了：等它回来（太久没回来算卡住）
         if now - self._left_at < SKIP_DELAY or (self._skips and now - self._last_skip < SKIP_INTERVAL):
             return None
-        if vision.find_recipe(frame, self.recipe) is not None or vision.cook_start_button(frame) is not None:
+        if vision.cook_start_button(frame) is not None or any(
+            vision.find_recipe(frame, key) is not None for key in vision.RECIPES
+        ):
             return None  # 菜谱界面在淡入 / 盖着弹窗（变暗了卡片认不出来）：不点跳过、不按 Esc，等它亮起来
         if self._skips >= MAX_SKIP:
             self._finish(False, f"找了 {MAX_SKIP} 次「跳过」还没回到菜谱界面，停下了。{self._summary()}")

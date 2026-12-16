@@ -281,6 +281,35 @@ def test_cooking(window: gui.App) -> None:
     assert calls == ["cook", "cancel"]
 
 
+def test_fishing(window: gui.App) -> None:
+    """对应 test_fish_has_its_own_page：左边栏单独的「钓鱼」页，设置直接摊开；正在钓时按钮变成「停止钓鱼」。"""
+    calls: list[str] = []
+    window.engine.fish = lambda: calls.append("fish")  # type: ignore[method-assign]
+    window.engine.cancel_fish = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    _show_page(window, window.fish_page)
+    window._poll()
+    assert window.fish_btn.text() == "自动钓鱼"
+    window.fish_btn.click()
+    window.engine.status.fishing = True
+    window._poll()
+    assert window.fish_btn.text() == "停止钓鱼"
+    assert window.fish_card.isExpand
+    _settle(500)
+    _shoot(window, "10-fishing.png")
+    window.fish_btn.click()
+    assert calls == ["fish", "cancel"]
+
+
+def test_daily(window: gui.App) -> None:
+    """对应 test_daily_page：左边栏的「每日一条龙」页，勾要做的几项，点「开始」。"""
+    _show_page(window, window.daily_page)
+    window._poll()
+    assert window.daily_btn.text() == "开始"
+    assert window.daily_card.isExpand
+    _settle(500)
+    _shoot(window, "11-daily.png")
+
+
 def test_overlay(monkeypatch: pytest.MonkeyPatch) -> None:
     """对应 test_overlay_collapses_repeats_and_follows_game：游戏里的日志浮窗，连续一样的日志合成一行（×2）。"""
     monkeypatch.setattr(win32, "exclude_from_capture", lambda _h: True)

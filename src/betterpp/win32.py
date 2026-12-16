@@ -326,6 +326,7 @@ class ScreenCapture:
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
 MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
@@ -392,6 +393,7 @@ class SendInputSink:
         self._get_window = get_window
         self._can_send = can_send
         self._left_held = False  # left_down 按下了还没 left_up
+        self._keys_held: set[int] = set()  # key_down 按下了还没 key_up 的键
 
     def press_key(self, vk: int) -> bool:
         if not self._can_send():
@@ -399,6 +401,15 @@ class SendInputSink:
         _send(_key(vk, False))
         time.sleep(0.03)
         _send(_key(vk, True))  # 按下了就一定松开，不管中途状态
+        return True
+
+    def press_keys(self, vks: list[int]) -> bool:
+        """几个键同时按一下（和弦）：一起按下、30ms 后一起松开。"""
+        if not self._can_send():
+            return False
+        _send(*(_key(vk, False) for vk in vks))
+        time.sleep(0.03)
+        _send(*(_key(vk, True) for vk in vks))  # 按下了就一定松开，不管中途状态
         return True
 
     def hold_key(self, vk: int, seconds: float) -> bool:
@@ -414,6 +425,35 @@ class SendInputSink:
             return self._wait(seconds)
         finally:
             _send(_key(vk, True))
+
+    def key_down(self, vk: int) -> bool:
+        """按下不松（走路、跑步用）。已经按着就不再发。一定要配 key_up / release_all。"""
+        if vk in self._keys_held:
+            return True
+        if not self._can_send():
+            return False
+        _send(_key(vk, False))
+        self._keys_held.add(vk)
+        return True
+
+    def key_up(self, vk: int) -> None:
+        """松开 key_down 按下的键（不管现在能不能发，按着的键一定要松开）。"""
+        if vk in self._keys_held:
+            self._keys_held.discard(vk)
+            _send(_key(vk, True))
+
+    def release_all(self) -> None:
+        """松开所有 key_down 按着的键和左键：停下 / 出错时调，不留按死的键。"""
+        for vk in list(self._keys_held):
+            self.key_up(vk)
+        self.left_up()
+
+    def move_relative(self, dx: int, dy: int) -> bool:
+        """鼠标相对移动（转视角、按住左键时挪准星）：dx 正 = 往右，dy 正 = 往下。"""
+        if not self._can_send():
+            return False
+        _send(_mouse(MOUSEEVENTF_MOVE, 0, int(dx), int(dy)))
+        return True
 
     def _wait(self, seconds: float) -> bool:
         """等 seconds 秒，每 20ms 查一次 can_send；中途不能发了返回 False。"""
@@ -534,6 +574,162 @@ class SendInputSink:
             sent = False
         user32.SetCursorPos(old.x, old.y)
         return sent
+
+    def drag(self, x0: int, y0: int, x1: int, y1: int, seconds: float) -> bool:
+        """按住左键从 (x0, y0) 拖到 (x1, y1)，拖 seconds 秒，到了停一下再松开（翻列表用）。"""
+        win = self._get_window()
+        if win is None or not self._can_send():
+            return False
+        old = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(old))
+        user32.SetCursorPos(int(win.left + x0), int(win.top + y0))
+        time.sleep(0.05)
+        if not self._can_send():
+            user32.SetCursorPos(old.x, old.y)
+            return False
+        _send(_mouse(MOUSEEVENTF_LEFTDOWN))
+        steps = max(4, int(seconds / 0.02))
+        try:
+            for i in range(1, steps + 1):
+                if not self._can_send():
+                    return False
+                x = x0 + (x1 - x0) * i / steps
+                y = y0 + (y1 - y0) * i / steps
+                user32.SetCursorPos(int(win.left + x), int(win.top + y))
+                time.sleep(seconds / steps)
+            time.sleep(0.3)  # 停一下再松开，列表不会顺着惯性滑走
+            return True
+        finally:
+            _send(_mouse(MOUSEEVENTF_LEFTUP))
+            time.sleep(0.05)
+            user32.SetCursorPos(old.x, old.y)
+
+    def type_text(self, text: str) -> bool:
+        """一个字一个字打进当前输入框（Unicode 按键，不管输入法和键盘布局）。"""
+        for ch in text:
+            if not self._can_send():
+                return False
+            code = ord(ch)
+            down = INPUT(INPUT_KEYBOARD, _INPUTUNION(ki=KEYBDINPUT(0, code, KEYEVENTF_UNICODE, 0, 0)))
+            up = INPUT(INPUT_KEYBOARD, _INPUTUNION(ki=KEYBDINPUT(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)))
+            _send(down)
+            time.sleep(0.02)
+            _send(up)
+            time.sleep(0.03)
+        return True
+
+
+# ---------------------------------------------------------------- 剪贴板、关窗口
+
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+WM_CLOSE = 0x0010
+
+kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+kernel32.GlobalLock.restype = wintypes.LPVOID
+kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+user32.SetClipboardData.restype = wintypes.HANDLE
+user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+user32.GetClipboardData.restype = wintypes.HANDLE
+user32.GetClipboardData.argtypes = [wintypes.UINT]
+user32.CountClipboardFormats.restype = ctypes.c_int
+user32.EnumClipboardFormats.restype = wintypes.UINT
+user32.EnumClipboardFormats.argtypes = [wintypes.UINT]
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+
+def _open_clipboard() -> bool:
+    for _ in range(10):  # 别的程序正开着剪贴板时稍等一下再试
+        if user32.OpenClipboard(None):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def get_clipboard() -> str | None:
+    """读剪贴板里的文字；没有文字或打不开返回 None。"""
+    if not _open_clipboard():
+        return None
+    try:
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return None
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return None
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+def clipboard_has_data() -> bool:
+    """剪贴板里有没有东西（文字、图片、文件都算）。不用打开剪贴板。"""
+    return user32.CountClipboardFormats() > 0
+
+
+# 只有这些格式的剪贴板是「纯文字」，存下文字就能原样放回去（CF_TEXT / CF_OEMTEXT / CF_UNICODETEXT / CF_LOCALE）
+_PLAIN_TEXT_FORMATS = frozenset({1, 7, 13, 16})
+
+
+def clipboard_is_plain_text() -> bool:
+    """剪贴板里是不是只有文字（从 Word、网页复制的会带格式 / 图片，放回去时会丢）。打不开时返回 False。"""
+    if not _open_clipboard():
+        return False
+    try:
+        fmt = user32.EnumClipboardFormats(0)
+        while fmt:
+            if fmt not in _PLAIN_TEXT_FORMATS:
+                return False
+            fmt = user32.EnumClipboardFormats(fmt)
+        return True
+    finally:
+        user32.CloseClipboard()
+
+
+def clear_clipboard() -> bool:
+    """清空剪贴板。"""
+    if not _open_clipboard():
+        return False
+    try:
+        return bool(user32.EmptyClipboard())
+    finally:
+        user32.CloseClipboard()
+
+
+def set_clipboard(text: str) -> bool:
+    """把文字放到剪贴板（游戏里点「粘贴」用）。"""
+    data = ctypes.create_unicode_buffer(text)
+    size = ctypes.sizeof(data)
+    if not _open_clipboard():
+        return False
+    try:
+        user32.EmptyClipboard()
+        handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, size)
+        if not handle:
+            return False
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            kernel32.GlobalFree(handle)
+            return False
+        ctypes.memmove(ptr, data, size)
+        kernel32.GlobalUnlock(handle)
+        if not user32.SetClipboardData(CF_UNICODETEXT, handle):
+            kernel32.GlobalFree(handle)  # 没放进去，内存还归我们
+            return False
+        return True  # 放进去以后内存归剪贴板管，不能再释放
+    finally:
+        user32.CloseClipboard()
+
+
+def close_window(hwnd: int) -> bool:
+    """让窗口自己关掉（和点右上角 X 一样），不强行结束进程。"""
+    return bool(user32.PostMessageW(hwnd, WM_CLOSE, 0, 0))
 
 
 # ---------------------------------------------------------------- 全局热键
