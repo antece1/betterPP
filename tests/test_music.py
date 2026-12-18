@@ -928,3 +928,35 @@ def test_band_first_note_not_late_when_screenshots_are_slow() -> None:
     player.run()
     times = [t for t, _ in game.presses]
     assert times[0] == pytest.approx(160.0, abs=0.012)
+
+
+def test_nettime_offset_from_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+    """服务器比本机快 2 秒、来回 0.1 秒：算出 offset +2、rtt 0.1。"""
+    import struct
+
+    from betterpp import nettime
+
+    now = [1_000.0]
+    monkeypatch.setattr(nettime.time, "time", lambda: now[0])
+
+    def stamp(t: float) -> bytes:
+        t += nettime.NTP_EPOCH
+        return struct.pack("!II", int(t), int((t % 1) * 2**32))
+
+    class Sock:
+        def __init__(self, *_a: object) -> None: ...
+        def __enter__(self) -> Sock:  # noqa: PYI034
+            return self
+
+        def __exit__(self, *_a: object) -> None: ...
+        def settimeout(self, _t: float) -> None: ...
+        def sendto(self, _d: bytes, _addr: object) -> None: ...
+        def recvfrom(self, _n: int) -> tuple[bytes, object]:
+            reply = b"\0" * 32 + stamp(1_002.05) + stamp(1_002.05)  # 服务器在本机 1000.05 时收到并回答
+            now[0] += 0.1
+            return reply, None
+
+    monkeypatch.setattr(nettime.socket, "socket", Sock)
+    result = nettime.check(("测试",), samples=2)
+    assert result is not None
+    assert result.offset == pytest.approx(2.0, abs=1e-3) and result.rtt == pytest.approx(0.1, abs=1e-3)

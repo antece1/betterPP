@@ -70,7 +70,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     )
     from qfluentwidgets import FluentIcon as FIF
 
-from betterpp import __version__, hotkey, win32
+from betterpp import __version__, hotkey, nettime, win32
 from betterpp.config import (
     ADVANCE_CLICK,
     ADVANCE_F,
@@ -206,6 +206,12 @@ def next_band_start(now: float, lead: float = BAND_MIN_LEAD) -> float:
     if start - now < lead:
         start += 60
     return float(start)
+
+
+def band_shift(ping_ms: int, offset_ms: int) -> float:
+    """乐队：我这边比约好的时间推后几秒开始（负数 = 提前）。
+    按下的音要大约半个 ping 才传到游戏服务器，提前这么久，每个人的音就同时到服务器；再加上自己的微调。"""
+    return (offset_ms - ping_ms / 2) / 1000
 
 
 def _clock(t: float) -> str:
@@ -883,7 +889,9 @@ class App(FluentWindow):
         page = Page("music", "音乐")
 
         band = SettingCardGroup("乐队（几个人一起演奏）")
-        self._band_at: float | None = None  # 约好的开始时间（time.time()），没在等是 None
+        self._band_at: float | None = None  # 约好的开始时间（标准时间，见 _net_now），没在等是 None
+        self._time_check: nettime.TimeCheck | None = None  # 网络对时的结果；没对上是 None（用本机时间）
+        self._time_checking = False
         self._band_started = False  # 约好以后演奏线程已经开始了（停下了就算这次结束）
         self.band_minute_card = SettingCard(
             FIF.PEOPLE,
@@ -893,7 +901,7 @@ class App(FluentWindow):
         self.band_next = CaptionLabel("")
         self.band_minute_btn = PrimaryPushButton(FIF.PLAY, "整分钟开始")
         self.band_minute_btn.setMinimumWidth(150)
-        self.band_minute_btn.clicked.connect(lambda: self._band_start(next_band_start(time.time())))
+        self.band_minute_btn.clicked.connect(lambda: self._band_start(next_band_start(self._net_now())))
         _add_right(self.band_minute_card, self.band_next)
         self.band_minute_card.hBoxLayout.addSpacing(12)
         _add_right(self.band_minute_card, self.band_minute_btn)
@@ -913,14 +921,47 @@ class App(FluentWindow):
         _add_right(self.band_time_card, self.band_time_btn)
         band.addSettingCard(self.band_time_card)
 
+        self.band_ping_card = SettingCard(
+            FIF.WIFI,
+            "我的 ping",
+            "填游戏里显示的网络延迟：按它的一半提前开始（音传到服务器要这么久），每个人都填自己的，大家的音同时到",
+        )
+        self.band_ping = _SpinBox()
+        self.band_ping.setRange(0, 1000)
+        self.band_ping.setSingleStep(10)
+        self.band_ping.setSuffix(" ms")
+        self.band_ping.setValue(self.config.music.band_ping_ms)
+        self.band_ping.valueChanged.connect(self._save_band_offset)
+        _add_right(self.band_ping_card, self.band_ping)
+        band.addSettingCard(self.band_ping_card)
+
+        self.band_offset_card = SettingCard(
+            FIF.SPEED_HIGH,
+            "我这边提前 / 推后（微调）",
+            "填了 ping 还差一点点时用：别人听着你慢了就往负的调（提前），快了往正的调",
+        )
+        self.band_offset = _SpinBox()
+        self.band_offset.setRange(-1000, 1000)
+        self.band_offset.setSingleStep(10)
+        self.band_offset.setSuffix(" ms")
+        self.band_offset.setValue(self.config.music.band_offset_ms)
+        self.band_offset.valueChanged.connect(self._save_band_offset)
+        _add_right(self.band_offset_card, self.band_offset)
+        band.addSettingCard(self.band_offset_card)
+
         self.band_state_card = SettingCard(
             FIF.HISTORY,
-            "电脑时间",
-            "几台电脑要对准时间才能一起开始：Windows 设置 → 时间和语言 → 日期和时间 → 「立即同步」",
+            "对时",
+            "按网络标准时间开始（每台电脑自己问时间服务器），连不上网才用电脑时间",
         )
         self.band_state = CaptionLabel("")
+        self.band_sync_btn = PushButton(FIF.SYNC, "重新对时")
+        self.band_sync_btn.clicked.connect(self._check_time)
         _add_right(self.band_state_card, self.band_state)
+        self.band_state_card.hBoxLayout.addSpacing(12)
+        _add_right(self.band_state_card, self.band_sync_btn)
         band.addSettingCard(self.band_state_card)
+        self._check_time()
         page.add(band)
 
         play = SettingCardGroup("演奏")
@@ -1324,16 +1365,51 @@ class App(FluentWindow):
             return
         self._band_at = at
         self._band_started = False
-        self._log(f"乐队：约好 {_clock(at)} 一起开始，先拿出乐器、打开演奏界面")
-        self.engine.play_music(at)
+        offset = self._time_check.offset if self._time_check is not None else 0.0
+        shift = band_shift(self.config.music.band_ping_ms, self.config.music.band_offset_ms)
+        local = at - offset + shift  # 标准时间 → 本机时间，再按 ping 和微调提前 / 推后
+        extra = f"，我这边{'推后' if shift > 0 else '提前'} {abs(shift) * 1000:.0f} 毫秒" if shift else ""
+        self._log(f"乐队：约好 {_clock(at)} 一起开始（{self._time_note()}{extra}），先拿出乐器、打开演奏界面")
+        self.engine.play_music(local)
         self._update_band()
+
+    def _net_now(self) -> float:
+        """标准时间：本机时间加上网络对时量出来的差（没对上就是本机时间）。"""
+        return time.time() + (self._time_check.offset if self._time_check is not None else 0.0)
+
+    def _time_note(self) -> str:
+        if self._time_check is None:
+            return "没连上时间服务器，用电脑自己的时间" if not self._time_checking else "正在对时"
+        ms = self._time_check.offset * 1000
+        fast = "慢" if ms > 0 else "快"
+        return f"已对时：电脑{fast} {abs(ms):.0f} 毫秒，误差 ±{self._time_check.rtt * 500:.0f} 毫秒"
+
+    def _check_time(self) -> None:
+        """在后台问时间服务器（要一两秒），问完 _update_band 会显示。"""
+        if self._time_checking:
+            return
+        self._time_checking = True
+
+        def run() -> None:
+            result = nettime.check()
+            if result is not None:
+                self._time_check = result
+            self._time_checking = False
+            self._log(f"对时：{self._time_note()}" + (f"（{result.server}）" if result else ""))
+
+        threading.Thread(target=run, name="nettime", daemon=True).start()
+
+    def _save_band_offset(self, *_args: object) -> None:
+        self.config.music.band_offset_ms = int(self.band_offset.value())
+        self.config.music.band_ping_ms = int(self.band_ping.value())
+        self._save()
 
     def _band_start_picked(self) -> None:
         if self._band_at is not None or self.music_btn.property("playing"):
             self._band_start(0.0)  # 取消
             return
         picked = self.band_time.getTime()
-        now = time.time()
+        now = self._net_now()
         at = datetime.fromtimestamp(now).replace(
             hour=picked.hour(), minute=picked.minute(), second=picked.second(), microsecond=0
         )
@@ -1344,7 +1420,7 @@ class App(FluentWindow):
 
     def _update_band(self) -> None:
         """每 200ms：电脑时间、下一个整分钟、乐队在等还是在演奏，按钮在「开始」和「取消」之间切。"""
-        now = time.time()
+        now = self._net_now()
         playing = bool(self.engine.status.playing)
         if self._band_at is not None:
             if playing:
@@ -1354,7 +1430,7 @@ class App(FluentWindow):
                 self._band_started = False
         self.band_next.setText(_clock(next_band_start(now)))
         if self._band_at is None:
-            state = f"现在 {_clock(now)}"
+            state = f"现在 {_clock(now)} · {self._time_note()}"
         elif now < self._band_at:
             state = f"现在 {_clock(now)} · 等 {_clock(self._band_at)} 一起开始，还有 {int(self._band_at - now) + 1} 秒"
         else:

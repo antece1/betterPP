@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
 
-from betterpp import gui, win32
+from betterpp import gui, nettime, win32
 from betterpp.config import ADVANCE_F, OPTION_LAST, AppConfig
 
 
@@ -45,6 +45,7 @@ def window(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setattr(win32, "place_topmost", lambda h, *rect: True)
     monkeypatch.setattr(win32, "HotkeyThread", FakeHotkeyThread)
     monkeypatch.setattr(win32, "modifier_state", lambda: 0)
+    monkeypatch.setattr(nettime, "check", lambda *a, **k: None)  # 测试不上网对时
     app = QApplication.instance() or QApplication([])
     gui.apply_theme("dark")
     w = gui.App(AppConfig())
@@ -593,3 +594,24 @@ def test_accompaniment_row(window: gui.App, tmp_path: Path, monkeypatch: pytest.
     assert window.config.music.accompaniment == "Shape of You（吉他伴奏）"
     window.music_instrument.setCurrentIndex(music.INSTRUMENTS.index(music.RECORDER))
     assert window.config.music.accompaniment == ""  # 换乐器：这种乐器没有这个伴奏
+
+
+def test_band_start_uses_network_time_and_my_offset(window: gui.App) -> None:
+    calls: list[float] = []
+    window.engine.play_music = lambda start_at=None: calls.append(start_at)  # type: ignore[method-assign]
+    window._time_check = nettime.TimeCheck(offset=0.5, rtt=0.02, server="测试")  # 电脑慢了 0.5 秒
+    window.band_ping.setValue(120)
+    window.band_offset.setValue(-20)
+    assert (window.config.music.band_ping_ms, window.config.music.band_offset_ms) == (120, -20)
+    window.band_minute_btn.click()
+    at = window._band_at
+    assert at is not None and at % 60 == 0  # 按标准时间约的整分钟
+    assert calls == [pytest.approx(at - 0.5 - 0.06 - 0.02)]  # 换成本机时间，再按半个 ping 提前 60、微调提前 20 毫秒
+    window._poll()
+    assert "一起开始" in window.band_state.text()
+
+
+def test_band_shift_half_ping() -> None:
+    assert gui.band_shift(0, 0) == 0
+    assert gui.band_shift(120, 0) == pytest.approx(-0.06)  # ping 120：提前 60 毫秒
+    assert gui.band_shift(120, 30) == pytest.approx(-0.03)

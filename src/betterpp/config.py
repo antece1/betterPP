@@ -194,6 +194,10 @@ class MusicConfig:
     speed_percent: int = 100
     # 演奏几遍
     repeat: int = 1
+    # 乐队：我这边比约好的时间推后多少毫秒开始（负数 = 提前）；别人听着你慢了就往负的调
+    band_offset_ms: int = 0
+    # 乐队：我的 ping（游戏里显示的网络延迟，毫秒）；按它的一半提前开始，按下的音和别人的同时到服务器
+    band_ping_ms: int = 0
 
 
 @dataclass
