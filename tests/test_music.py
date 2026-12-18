@@ -639,6 +639,9 @@ def test_music_t_icon(name: str, expected: bool) -> None:
         ("铃儿响叮当（完全版·吉他伴奏）", 4, 0),
         ("铃儿响叮当（完全版·沙锤伴奏）", 4, 0),
         ("铃儿响叮当（完全版·架子鼓伴奏）", 4, 0),
+        # 吉他伴奏不在这里：扫弦跨小节线延长（「c - - c | - - c -」），单独一小节算不了；总长度见 test_shape_of_you_only_accompaniments
+        ("Shape of You（和弦长音·沙锤伴奏）", 4, 0),
+        ("Shape of You（和弦长音·架子鼓伴奏）", 4, 0),
         ("圣诞快乐（We Wish You a Merry Christmas）", 3, 1),
         ("圣诞快乐（完全版）", 3, 1),
         ("圣诞快乐（完全版·吉他伴奏）", 3, 1),
@@ -673,6 +676,9 @@ def test_every_builtin_song_has_a_test() -> None:
         "铃儿响叮当（完全版·吉他伴奏）",
         "铃儿响叮当（完全版·沙锤伴奏）",
         "铃儿响叮当（完全版·架子鼓伴奏）",
+        "Shape of You（和弦长音·吉他伴奏）",
+        "Shape of You（和弦长音·沙锤伴奏）",
+        "Shape of You（和弦长音·架子鼓伴奏）",
         "圣诞快乐（We Wish You a Merry Christmas）",
         "圣诞快乐（完全版）",
         "圣诞快乐（完全版·吉他伴奏）",
@@ -683,6 +689,14 @@ def test_every_builtin_song_has_a_test() -> None:
         "卡农（和弦）",
         "卡农（长版）",
     }
+
+
+def test_shape_of_you_only_accompaniments() -> None:
+    """Shape of You 还在版权期内：只内置三个伴奏（一样长、一样快），没有竖笛旋律。"""
+    parts = [SONGS[f"Shape of You（和弦长音·{i}伴奏）"] for i in (music.GUITAR, music.MARACAS, music.DRUM)]
+    assert {p.bpm for p in parts} == {192}
+    assert {sum(n.beats for n in parse_score(p.score)) for p in parts} == {740}
+    assert not [n for n, s in SONGS.items() if "Shape of You" in n and s.instrument == music.RECORDER]
 
 
 @pytest.mark.parametrize("song", ["圣诞快乐", "铃儿响叮当"])
@@ -888,3 +902,29 @@ def test_songs_sorted_by_letter_with_pinyin() -> None:
         "wonderwall",
         "小星星",
     ]
+
+
+def test_band_first_note_not_late_when_screenshots_are_slow() -> None:
+    """截一张图要 80 毫秒：到点前已经看过，第一个音不用再截图，照样准时。"""
+    clock = Clock()
+    game = Game(clock)
+
+    def slow_grab() -> np.ndarray | None:
+        clock.t += 0.08
+        return game.grab()
+
+    player = MusicPlayer(
+        game,
+        slow_grab,
+        Song("测试", 60, "1 2"),
+        should_stop=lambda: False,
+        log=lambda _s: None,
+        clock=clock,
+        sleep=clock.sleep,
+        keys_visible=lambda _f: game.keys_open,
+        start_at=160.0,
+        wall=lambda: clock.t,
+    )
+    player.run()
+    times = [t for t, _ in game.presses]
+    assert times[0] == pytest.approx(160.0, abs=0.012)
