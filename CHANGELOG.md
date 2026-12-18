@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.10.0] - 2026-12-18
+
 ### 新增
 
 - 内置《铃儿响叮当（完全版）》（竖笛，主歌 → 副歌 → 主歌 → 副歌）和它的三个伴奏：吉他、沙锤、架子鼓（都是速度 120、256 拍，乐队里几个人分着弹就能合上）。
@@ -138,7 +140,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.9.0...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/antece1/betterPP/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/antece1/betterPP/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/antece1/betterPP/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/antece1/betterPP/compare/v0.6.0...v0.7.0
