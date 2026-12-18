@@ -586,7 +586,8 @@ def test_accompaniment_row(window: gui.App, tmp_path: Path, monkeypatch: pytest.
     songs = [window.music_song.itemData(i) for i in range(window.music_song.count())]
     parts = [window.music_accomp.itemData(i) for i in range(window.music_accomp.count())]
     assert "扫弦" in songs and "Shape of You（吉他伴奏）" not in songs  # 伴奏不进「曲子」
-    assert parts == ["", *music.sorted_songs(["Shape of You（吉他伴奏）", "圣诞快乐（完全版·吉他伴奏）"])]
+    builtin_parts = [n for n, s in music.SONGS.items() if s.instrument == music.GUITAR]
+    assert parts == ["", *music.sorted_songs(["Shape of You（吉他伴奏）", *builtin_parts])]
     assert window.music_accomp.currentText() == gui.NO_ACCOMPANIMENT
     window.music_accomp.setCurrentIndex(parts.index("Shape of You（吉他伴奏）"))
     assert window.config.music.accompaniment == "Shape of You（吉他伴奏）"

@@ -635,6 +635,10 @@ def test_music_t_icon(name: str, expected: bool) -> None:
         ("欢乐颂（和弦）", 4, 0),
         ("致爱丽丝（简化）", 3, 1),
         ("铃儿响叮当", 4, 0),
+        ("铃儿响叮当（完全版）", 4, 0),
+        ("铃儿响叮当（完全版·吉他伴奏）", 4, 0),
+        ("铃儿响叮当（完全版·沙锤伴奏）", 4, 0),
+        ("铃儿响叮当（完全版·架子鼓伴奏）", 4, 0),
         ("圣诞快乐（We Wish You a Merry Christmas）", 3, 1),
         ("圣诞快乐（完全版）", 3, 1),
         ("圣诞快乐（完全版·吉他伴奏）", 3, 1),
@@ -665,6 +669,10 @@ def test_every_builtin_song_has_a_test() -> None:
         "欢乐颂（和弦）",
         "致爱丽丝（简化）",
         "铃儿响叮当",
+        "铃儿响叮当（完全版）",
+        "铃儿响叮当（完全版·吉他伴奏）",
+        "铃儿响叮当（完全版·沙锤伴奏）",
+        "铃儿响叮当（完全版·架子鼓伴奏）",
         "圣诞快乐（We Wish You a Merry Christmas）",
         "圣诞快乐（完全版）",
         "圣诞快乐（完全版·吉他伴奏）",
@@ -677,12 +685,13 @@ def test_every_builtin_song_has_a_test() -> None:
     }
 
 
-def test_christmas_full_accompaniments_line_up() -> None:
-    """圣诞快乐（完全版）的三个伴奏和竖笛旋律一样长、一样快，乐队一起开始就能合上。"""
-    melody = SONGS["圣诞快乐（完全版）"]
+@pytest.mark.parametrize("song", ["圣诞快乐", "铃儿响叮当"])
+def test_full_version_accompaniments_line_up(song: str) -> None:
+    """完全版的三个伴奏和竖笛旋律一样长、一样快，乐队一起开始就能合上。"""
+    melody = SONGS[f"{song}（完全版）"]
     total = sum(n.beats for n in parse_score(melody.score))
     for instrument in (music.GUITAR, music.MARACAS, music.DRUM):
-        part = SONGS[f"圣诞快乐（完全版·{instrument}伴奏）"]
+        part = SONGS[f"{song}（完全版·{instrument}伴奏）"]
         assert part.instrument == instrument and music.is_accompaniment(part.name)
         assert part.bpm == melody.bpm
         assert sum(n.beats for n in parse_score(part.score)) == total
