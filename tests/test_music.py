@@ -416,6 +416,11 @@ def test_chord_low_key_first_then_high_key() -> None:
 # ---------------------------------------------------------------- 自己的曲子文件
 
 
+def builtin(instrument: str) -> list[str]:
+    """这种乐器的内置曲子名（按 SONGS 里的顺序）。"""
+    return [name for name, song in SONGS.items() if song.instrument == instrument]
+
+
 def test_song_files(tmp_path: Path) -> None:
     (tmp_path / "练习.txt").write_text("# 注释\n速度：72\n1 2 3 |\n[35] -\n", encoding="utf-8")
     (tmp_path / "没写速度.txt").write_text("\ufeff5 5 5\n", encoding="utf-8")  # 记事本存的带 BOM
@@ -424,7 +429,7 @@ def test_song_files(tmp_path: Path) -> None:
     (tmp_path / "小星星.txt").write_text("1\n", encoding="utf-8")
     (tmp_path / "不是曲子.md").write_text("说明", encoding="utf-8")
     songs, errors = music.all_songs(music.RECORDER, tmp_path)
-    assert list(songs) == [*SONGS, "没写速度", "练习"]
+    assert list(songs) == [*builtin(music.RECORDER), "没写速度", "练习"]
     assert songs["练习"].bpm == 72 and songs["没写速度"].bpm == music.DEFAULT_BPM
     assert parse_score(songs["练习"].score)[-1] == Note((3, 5), 2.0)
     assert len(errors) == 3
@@ -435,7 +440,7 @@ def test_song_files(tmp_path: Path) -> None:
 
 def test_no_song_folder(tmp_path: Path) -> None:
     songs, errors = music.all_songs(music.RECORDER, tmp_path / "没有")
-    assert list(songs) == list(SONGS) and errors == []
+    assert list(songs) == builtin(music.RECORDER) and errors == []
 
 
 @pytest.mark.parametrize("width", [2560, 1920, 1280])
@@ -456,8 +461,8 @@ def test_songs_split_by_instrument(tmp_path: Path) -> None:
     (tmp_path / "吉他" / "扫弦.txt").write_text("速度 90\n1 6 4 5\n", encoding="utf-8")
     recorder, _ = music.all_songs(music.RECORDER, tmp_path)
     guitar, errors = music.all_songs(music.GUITAR, tmp_path)
-    assert list(recorder) == [*SONGS, "旧的", "旋律"]
-    assert list(guitar) == ["扫弦"] and errors == []
+    assert list(recorder) == [*builtin(music.RECORDER), "旧的", "旋律"]
+    assert list(guitar) == [*builtin(music.GUITAR), "扫弦"] and errors == []
     assert guitar["扫弦"].instrument == music.GUITAR
 
 
@@ -631,6 +636,10 @@ def test_music_t_icon(name: str, expected: bool) -> None:
         ("致爱丽丝（简化）", 3, 1),
         ("铃儿响叮当", 4, 0),
         ("圣诞快乐（We Wish You a Merry Christmas）", 3, 1),
+        ("圣诞快乐（完全版）", 3, 1),
+        ("圣诞快乐（完全版·吉他伴奏）", 3, 1),
+        ("圣诞快乐（完全版·沙锤伴奏）", 3, 1),
+        ("圣诞快乐（完全版·架子鼓伴奏）", 3, 1),
         ("装饰大厅（Deck the Halls）", 4, 0),
         ("新年好", 3, 0),
         ("卡农（和弦）", 4, 0),
@@ -657,11 +666,26 @@ def test_every_builtin_song_has_a_test() -> None:
         "致爱丽丝（简化）",
         "铃儿响叮当",
         "圣诞快乐（We Wish You a Merry Christmas）",
+        "圣诞快乐（完全版）",
+        "圣诞快乐（完全版·吉他伴奏）",
+        "圣诞快乐（完全版·沙锤伴奏）",
+        "圣诞快乐（完全版·架子鼓伴奏）",
         "装饰大厅（Deck the Halls）",
         "新年好",
         "卡农（和弦）",
         "卡农（长版）",
     }
+
+
+def test_christmas_full_accompaniments_line_up() -> None:
+    """圣诞快乐（完全版）的三个伴奏和竖笛旋律一样长、一样快，乐队一起开始就能合上。"""
+    melody = SONGS["圣诞快乐（完全版）"]
+    total = sum(n.beats for n in parse_score(melody.score))
+    for instrument in (music.GUITAR, music.MARACAS, music.DRUM):
+        part = SONGS[f"圣诞快乐（完全版·{instrument}伴奏）"]
+        assert part.instrument == instrument and music.is_accompaniment(part.name)
+        assert part.bpm == melody.bpm
+        assert sum(n.beats for n in parse_score(part.score)) == total
 
 
 @pytest.mark.parametrize(("melody", "harmony"), [("小星星", "小星星（和弦）"), ("欢乐颂", "欢乐颂（和弦）")])
@@ -829,7 +853,7 @@ def test_two_key_instruments_reject_other_numbers(tmp_path: Path) -> None:
         (tmp_path / instrument / "好的.txt").write_text("1 2 1_ 1_ 2\n", encoding="utf-8")
         (tmp_path / instrument / "写错了.txt").write_text("1 3 2\n", encoding="utf-8")
         songs, errors = music.all_songs(instrument, tmp_path)
-        assert list(songs) == ["好的"] and songs["好的"].instrument == instrument
+        assert list(songs) == [*builtin(instrument), "好的"] and songs["好的"].instrument == instrument
         assert len(errors) == 1 and "写错了.txt" in errors[0] and "3" in errors[0]
 
 

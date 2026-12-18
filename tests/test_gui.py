@@ -516,13 +516,15 @@ def test_music_reload_song_files(window: gui.App, tmp_path: Path, monkeypatch: p
     monkeypatch.setattr(window, "_log", logs.append)
     window._reload_songs()
     names = [window.music_song.itemData(i) for i in range(window.music_song.count())]
-    assert names == music.sorted_songs([*music.SONGS, "练习"])  # 按字母（拼音）排
+    recorder = [n for n, s in music.SONGS.items() if s.instrument == music.RECORDER]
+    assert names == music.sorted_songs([*recorder, "练习"])  # 按字母（拼音）排
     assert window.music_song.currentData() == "小星星"
     assert any("写错了.txt" in line for line in logs)
     window.music_song.setCurrentIndex(names.index("练习"))
     assert window.config.music.song == "练习"
     window.music_instrument.setCurrentIndex(1)  # 换成吉他：只列吉他的曲子
     assert window.config.music.instrument == "吉他"
+    # 内置的吉他曲子只有伴奏，伴奏不进「曲子」
     assert [window.music_song.itemData(i) for i in range(window.music_song.count())] == ["扫弦"]
     assert window.config.music.song == "扫弦"
 
@@ -584,9 +586,9 @@ def test_accompaniment_row(window: gui.App, tmp_path: Path, monkeypatch: pytest.
     songs = [window.music_song.itemData(i) for i in range(window.music_song.count())]
     parts = [window.music_accomp.itemData(i) for i in range(window.music_accomp.count())]
     assert "扫弦" in songs and "Shape of You（吉他伴奏）" not in songs  # 伴奏不进「曲子」
-    assert parts == ["", "Shape of You（吉他伴奏）"]
+    assert parts == ["", *music.sorted_songs(["Shape of You（吉他伴奏）", "圣诞快乐（完全版·吉他伴奏）"])]
     assert window.music_accomp.currentText() == gui.NO_ACCOMPANIMENT
-    window.music_accomp.setCurrentIndex(1)
+    window.music_accomp.setCurrentIndex(parts.index("Shape of You（吉他伴奏）"))
     assert window.config.music.accompaniment == "Shape of You（吉他伴奏）"
     window.music_instrument.setCurrentIndex(music.INSTRUMENTS.index(music.RECORDER))
     assert window.config.music.accompaniment == ""  # 换乐器：这种乐器没有这个伴奏
