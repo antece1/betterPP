@@ -340,3 +340,16 @@ def test_music_section(tmp_path: Path) -> None:
     path.write_text(json.dumps({"music": {"speed_percent": 1000, "repeat": 0}}), encoding="utf-8")
     music = AppConfig.load(path).music
     assert (music.speed_percent, music.repeat) == (300, 1)
+
+
+def test_toggle_log_gets_f11_when_free(tmp_path: Path) -> None:
+    """「日志开关」是新加的：设置文件里没有这一项、F11 没被别的热键用就给 F11；被用了就空着；自己设过的照旧。"""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"hotkey_version": 2, "hotkeys": {"toggle_all": "PageUp"}}), encoding="utf-8")
+    assert AppConfig.load(path).hotkeys.toggle_log == "F11"
+    path.write_text(json.dumps({"hotkey_version": 2, "hotkeys": {"toggle_all": "F11"}}), encoding="utf-8")
+    assert AppConfig.load(path).hotkeys.toggle_log == ""
+    path.write_text(
+        json.dumps({"hotkey_version": 2, "hotkeys": {"toggle_all": "", "toggle_log": ""}}), encoding="utf-8"
+    )
+    assert AppConfig.load(path).hotkeys.toggle_log == ""

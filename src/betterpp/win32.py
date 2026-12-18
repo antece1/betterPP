@@ -403,15 +403,6 @@ class SendInputSink:
         _send(_key(vk, True))  # 按下了就一定松开，不管中途状态
         return True
 
-    def press_keys(self, vks: list[int]) -> bool:
-        """几个键同时按一下（和弦）：一起按下、30ms 后一起松开。"""
-        if not self._can_send():
-            return False
-        _send(*(_key(vk, False) for vk in vks))
-        time.sleep(0.03)
-        _send(*(_key(vk, True) for vk in vks))  # 按下了就一定松开，不管中途状态
-        return True
-
     def hold_key(self, vk: int, seconds: float) -> bool:
         """按住 seconds 秒再松开。按住期间每 20ms 查一次 can_send：游戏切走了、功能关了、程序要退出了就马上松开。
 

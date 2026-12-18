@@ -5,6 +5,7 @@
 - 自动功能：自动对话、自动拾取、跳过新捕获，每个一张卡片，右上角开关，展开是它的设置
 - 热键：点按钮录新热键
 - 日志
+- 音乐：乐队（几个人约好整分钟 / 指定时间一起开始）、自动演奏（乐器、曲子、速度、遍数）
 - 设置（左下角）：主题、设置文件、日志（游戏里的日志浮窗、日志文件）、关于
 
 截图循环（Engine）和热键在别的线程里跑，它们改了开关、写了日志，界面每 200ms 去看一次。
@@ -18,10 +19,12 @@ import os
 import queue
 import sys
 import threading
+import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QRectF, Qt, QTime, QTimer
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
@@ -60,6 +63,7 @@ with contextlib.redirect_stdout(io.StringIO()):
         SpinBox,
         SwitchButton,
         Theme,
+        TimePicker,
         TitleLabel,
         setTheme,
         setThemeColor,
@@ -84,7 +88,7 @@ from betterpp.config import (
 from betterpp.engine import Engine
 from betterpp.game_start import GAME_EXE, find_game_exe
 from betterpp.logfile import LOG_DIR, LogFile, stamp
-from betterpp.music import SONGS_DIR, all_songs
+from betterpp.music import INSTRUMENTS, all_songs, is_accompaniment, songs_dir, sorted_songs
 from betterpp.ocr import ocr_available
 from betterpp.overlay import LogOverlay
 
@@ -98,6 +102,7 @@ THEMES = {THEME_DARK: Theme.DARK, THEME_LIGHT: Theme.LIGHT, THEME_AUTO: Theme.AU
 # 热键设置里的几项：(HotkeyConfig 字段名, 显示名, 说明)
 HOTKEY_ACTIONS = [
     ("show_window", "显示 / 收起窗口", "显示 BetterPP 窗口；已经在最前面就收起来、回到游戏。游戏照样收得到这个键"),
+    ("toggle_log", "游戏里的日志开关", "显示 / 关掉游戏画面左下角的日志（和设置里「游戏里显示日志」是同一个开关）"),
     ("toggle_dialogue", "自动对话开关", "开 / 关自动对话"),
     ("toggle_pick", "自动拾取开关", "开 / 关自动拾取"),
     ("toggle_catch", "跳过新捕获开关", "开 / 关跳过新捕获提示"),
@@ -189,6 +194,22 @@ def _set_switch(switch: SwitchButton, on: bool) -> None:
         switch.blockSignals(True)
         switch.setChecked(on)
         switch.blockSignals(False)
+
+
+NO_ACCOMPANIMENT = "不弹伴奏"
+BAND_MIN_LEAD = 10  # 乐队：离开始不到这么多秒就来不及拿出乐器，约下一分钟
+
+
+def next_band_start(now: float, lead: float = BAND_MIN_LEAD) -> float:
+    """乐队的开始时间：下一个整分钟（秒数 00）；离它不到 lead 秒就再往后一分钟。"""
+    start = (int(now) // 60 + 1) * 60
+    if start - now < lead:
+        start += 60
+    return float(start)
+
+
+def _clock(t: float) -> str:
+    return time.strftime("%H:%M:%S", time.localtime(t))
 
 
 def _add_right(card: SettingCard, widget: QWidget) -> None:
@@ -335,6 +356,7 @@ class App(FluentWindow):
         self._closing = False
         # 热键线程按了「显示 / 收起窗口」：交给界面线程的 _poll 去做
         self._window_request = threading.Event()
+        self._log_request = threading.Event()  # 热键线程按了「日志开关」，交给 _poll 在界面线程里切
         # 设置里没填路径时，显示自动找到的路径（没改的话仍然存成空 = 自动找）
         self._detected_game = "" if config.quick_start.game_path else str(find_game_exe("") or "")
 
@@ -351,6 +373,7 @@ class App(FluentWindow):
         self.fish_page = self._build_fish()
         self.hotkeys_page = self._build_hotkeys()
         self.log_page = self._build_log()
+        self.music_page = self._build_music()
         self.settings_page = self._build_settings()
         self.addSubInterface(self.home, FIF.HOME, "启动")
         self.addSubInterface(self.daily_page, FIF.DATE_TIME, "每日一条龙")
@@ -358,6 +381,7 @@ class App(FluentWindow):
         self.addSubInterface(self.fish_page, FIF.LEAF, "钓鱼")
         self.addSubInterface(self.hotkeys_page, FIF.COMMAND_PROMPT, "热键")
         self.addSubInterface(self.log_page, FIF.HISTORY, "日志")
+        self.addSubInterface(self.music_page, FIF.MUSIC, "音乐")
         self.addSubInterface(self.settings_page, FIF.SETTING, "设置", NavigationItemPosition.BOTTOM)
         self.navigationInterface.setExpandWidth(180)
         self.navigationInterface.setMinimumExpandWidth(900)
@@ -490,47 +514,6 @@ class App(FluentWindow):
         self.tea_count.valueChanged.connect(self._save_tea)
         self.tea_card.addGroup(FIF.CAFE, "递几杯", "每杯都等别人接走了再递下一杯", self.tea_count)
         game.addSettingCard(self.tea_card)
-
-        music = self.config.music
-        self.music_card = ExpandGroupSettingCard(
-            FIF.MUSIC,
-            "自动演奏（测试）",
-            "先拿出乐器、打开演奏界面（下面一排 1 do 到 7 ti）再点：按简谱一个个按 A S D F J K L",
-        )
-        self.music_btn = PushButton(FIF.PLAY, "演奏")
-        self.music_btn.setMinimumWidth(150)
-        self.music_btn.clicked.connect(self._play_music)
-        self.music_card.addWidget(self.music_btn)
-        self.music_song = _combo({name: name for name in all_songs()[0]}, music.song)
-        self.music_song.currentIndexChanged.connect(self._save_music)
-        self.music_card.addGroup(FIF.MUSIC, "曲子", "演奏哪一首", self.music_song)
-        songs_btn = PushButton(FIF.FOLDER, "打开曲子文件夹")
-        songs_btn.clicked.connect(self._open_songs)
-        reload_btn = PushButton(FIF.SYNC, "重新读取")
-        reload_btn.clicked.connect(self._reload_songs)
-        songs_row = QWidget()
-        songs_layout = QHBoxLayout(songs_row)
-        songs_layout.setContentsMargins(0, 0, 0, 0)
-        songs_layout.addWidget(songs_btn)
-        songs_layout.addWidget(reload_btn)
-        self.music_card.addGroup(
-            FIF.DOCUMENT,
-            "自己的曲子",
-            "曲子文件夹里放 .txt 简谱（文件名就是曲子名，第一行可写「速度 72」），放好点「重新读取」",
-            songs_row,
-        )
-        self.music_speed = _SpinBox()
-        self.music_speed.setRange(25, 300)
-        self.music_speed.setSuffix(" %")
-        self.music_speed.setValue(music.speed_percent)
-        self.music_speed.valueChanged.connect(self._save_music)
-        self.music_card.addGroup(FIF.SPEED_HIGH, "速度", "原速的百分之几（100 = 原速）", self.music_speed)
-        self.music_repeat = _SpinBox()
-        self.music_repeat.setRange(1, 99)
-        self.music_repeat.setValue(music.repeat)
-        self.music_repeat.valueChanged.connect(self._save_music)
-        self.music_card.addGroup(FIF.SYNC, "演奏几遍", "一遍演奏完空两拍接着下一遍", self.music_repeat)
-        game.addSettingCard(self.music_card)
 
         self.collect_card = SettingCard(
             FIF.HEART,
@@ -894,6 +877,120 @@ class App(FluentWindow):
         self._refresh_hotkey_buttons()
         return page
 
+    # ------------------------------------------------------------ 音乐页
+
+    def _build_music(self) -> Page:
+        page = Page("music", "音乐")
+
+        band = SettingCardGroup("乐队（几个人一起演奏）")
+        self._band_at: float | None = None  # 约好的开始时间（time.time()），没在等是 None
+        self._band_started = False  # 约好以后演奏线程已经开始了（停下了就算这次结束）
+        self.band_minute_card = SettingCard(
+            FIF.PEOPLE,
+            "下一个整分钟开始",
+            f"大家在同一分钟里都点：到右边这个整分钟一起按第一个音（不到 {BAND_MIN_LEAD} 秒就约再下一分钟）",
+        )
+        self.band_next = CaptionLabel("")
+        self.band_minute_btn = PrimaryPushButton(FIF.PLAY, "整分钟开始")
+        self.band_minute_btn.setMinimumWidth(150)
+        self.band_minute_btn.clicked.connect(lambda: self._band_start(next_band_start(time.time())))
+        _add_right(self.band_minute_card, self.band_next)
+        self.band_minute_card.hBoxLayout.addSpacing(12)
+        _add_right(self.band_minute_card, self.band_minute_btn)
+        band.addSettingCard(self.band_minute_card)
+
+        self.band_time_card = SettingCard(
+            FIF.STOP_WATCH, "指定时间开始", "大家约好一个时间（时 : 分 : 秒），都选这个时间点「到点开始」"
+        )
+        self.band_time = TimePicker(showSeconds=True)
+        first = datetime.fromtimestamp(next_band_start(time.time()) + 60)
+        self.band_time.setTime(QTime(first.hour, first.minute, 0))
+        self.band_time_btn = PushButton(FIF.PLAY, "到点开始")
+        self.band_time_btn.setMinimumWidth(150)
+        self.band_time_btn.clicked.connect(self._band_start_picked)
+        _add_right(self.band_time_card, self.band_time)
+        self.band_time_card.hBoxLayout.addSpacing(12)
+        _add_right(self.band_time_card, self.band_time_btn)
+        band.addSettingCard(self.band_time_card)
+
+        self.band_state_card = SettingCard(
+            FIF.HISTORY,
+            "电脑时间",
+            "几台电脑要对准时间才能一起开始：Windows 设置 → 时间和语言 → 日期和时间 → 「立即同步」",
+        )
+        self.band_state = CaptionLabel("")
+        _add_right(self.band_state_card, self.band_state)
+        band.addSettingCard(self.band_state_card)
+        page.add(band)
+
+        play = SettingCardGroup("演奏")
+        music = self.config.music
+        self.music_card = ExpandGroupSettingCard(
+            FIF.MUSIC,
+            "自动演奏（测试）",
+            "先拿出乐器、打开演奏界面（下面一排 1 do 到 7 ti）再点：按简谱一个个按 A S D F J K L",
+        )
+        self.music_btn = PushButton(FIF.PLAY, "演奏")
+        self.music_btn.setMinimumWidth(150)
+        self.music_btn.clicked.connect(self._play_music)
+        self.music_card.addWidget(self.music_btn)
+        self.music_instrument = _combo({name: name for name in INSTRUMENTS}, music.instrument)
+        self.music_instrument.currentIndexChanged.connect(self._change_instrument)
+        self.music_card.addGroup(
+            FIF.MUSIC,
+            "使用乐器",
+            "竖笛：7 个音（1 do 到 7 ti）；吉他：7 个和弦（C Dm Em F G Am G7）；沙锤：1 轻摇（F）、2 重摇（J）；架子鼓：1 咚（F）、2 哒（J）",
+            self.music_instrument,
+        )
+        songs = all_songs(music.instrument)[0]
+        self.music_song = _combo(
+            {n: n for n in sorted_songs([n for n in songs if not is_accompaniment(n)])}, music.song
+        )
+        self.music_song.currentIndexChanged.connect(self._save_music)
+        self.music_card.addGroup(FIF.ALBUM, "曲子", "演奏哪一首（只列这种乐器的曲子）", self.music_song)
+        self.music_accomp = _combo(
+            {"": NO_ACCOMPANIMENT, **{n: n for n in sorted_songs([n for n in songs if is_accompaniment(n)])}},
+            music.accompaniment,
+        )
+        self.music_accomp.currentIndexChanged.connect(self._save_music)
+        self.music_card.addGroup(
+            FIF.PEOPLE,
+            "伴奏",
+            "选了伴奏就弹伴奏、不弹上面的曲子（乐队里配别人的主旋律）；名字里有「伴奏」的曲子都在这里",
+            self.music_accomp,
+        )
+        songs_btn = PushButton(FIF.FOLDER, "打开曲子文件夹")
+        songs_btn.clicked.connect(self._open_songs)
+        reload_btn = PushButton(FIF.SYNC, "重新读取")
+        reload_btn.clicked.connect(self._reload_songs)
+        songs_row = QWidget()
+        songs_layout = QHBoxLayout(songs_row)
+        songs_layout.setContentsMargins(0, 0, 0, 0)
+        songs_layout.addWidget(songs_btn)
+        songs_layout.addWidget(reload_btn)
+        self.music_card.addGroup(
+            FIF.DOCUMENT,
+            "自己的曲子",
+            "每种乐器一个曲子文件夹，里面放 .txt 简谱（文件名就是曲子名，可写一行「速度 72」），放好点「重新读取」",
+            songs_row,
+        )
+        self.music_speed = _SpinBox()
+        self.music_speed.setRange(25, 300)
+        self.music_speed.setSuffix(" %")
+        self.music_speed.setValue(music.speed_percent)
+        self.music_speed.valueChanged.connect(self._save_music)
+        self.music_card.addGroup(FIF.SPEED_HIGH, "速度", "原速的百分之几（100 = 原速）", self.music_speed)
+        self.music_repeat = _SpinBox()
+        self.music_repeat.setRange(1, 99)
+        self.music_repeat.setValue(music.repeat)
+        self.music_repeat.valueChanged.connect(self._save_music)
+        self.music_card.addGroup(FIF.SYNC, "演奏几遍", "一遍演奏完空两拍接着下一遍", self.music_repeat)
+        self.music_card.setExpand(True)  # 自己一页了，设置直接摊开
+        play.addSettingCard(self.music_card)
+        page.add(play)
+        self._update_band()
+        return page
+
     # ------------------------------------------------------------ 日志 / 设置页
 
     def _build_log(self) -> Page:
@@ -1071,7 +1168,9 @@ class App(FluentWindow):
 
     def _save_music(self, *_args: object) -> None:
         music = self.config.music
-        music.song = str(self.music_song.currentData())
+        music.instrument = str(self.music_instrument.currentData())
+        music.song = str(self.music_song.currentData() or "")
+        music.accompaniment = str(self.music_accomp.currentData() or "")
         music.speed_percent = int(self.music_speed.value())
         music.repeat = int(self.music_repeat.value())
         self._save()
@@ -1083,6 +1182,14 @@ class App(FluentWindow):
     def _save_bug(self, *_args: object) -> None:
         self.config.auto_bug.equip_net = bool(self.equip_net.isChecked())
         self._save()
+
+    def _toggle_log(self) -> None:
+        """「日志开关」热键：切设置里「游戏里显示日志」那个开关（会一起存下来）。"""
+        if not self.overlay.available:
+            return
+        on = not self.overlay_card.switch.isChecked()
+        self.overlay_card.switch.setChecked(on)
+        self.logs.put(f"{stamp()} 游戏里的日志：{'开' if on else '关'}")
 
     def _save_log(self, *_args: object) -> None:
         self.config.log.overlay = bool(self.overlay_card.switch.isChecked())
@@ -1168,22 +1275,36 @@ class App(FluentWindow):
             self.engine.buy_anchor()
 
     def _open_songs(self) -> None:
-        _open_folder(SONGS_DIR)
+        _open_folder(songs_dir(str(self.music_instrument.currentData())))
+
+    def _change_instrument(self, *_args: object) -> None:
+        self.config.music.instrument = str(self.music_instrument.currentData())
+        self._reload_songs()
 
     def _reload_songs(self) -> None:
-        """重新读曲子文件夹，更新下拉列表（选着的曲子还在就还选它）。"""
-        songs, errors = all_songs()
+        """重新读这种乐器的曲子文件夹，更新下拉列表（选着的曲子还在就还选它）。"""
+        instrument = str(self.music_instrument.currentData())
+        songs, errors = all_songs(instrument)
         current = self.config.music.song
         self.music_song.blockSignals(True)
         self.music_song.clear()
-        for name in songs:
+        names = sorted_songs([n for n in songs if not is_accompaniment(n)])
+        for name in names:
             self.music_song.addItem(name, userData=name)
-        names = list(songs)
         self.music_song.setCurrentIndex(names.index(current) if current in names else 0)
         self.music_song.blockSignals(False)
+        accomp = self.config.music.accompaniment
+        parts = ["", *sorted_songs([n for n in songs if is_accompaniment(n)])]
+        self.music_accomp.blockSignals(True)
+        self.music_accomp.clear()
+        for name in parts:
+            self.music_accomp.addItem(name or NO_ACCOMPANIMENT, userData=name)
+        self.music_accomp.setCurrentIndex(parts.index(accomp) if accomp in parts else 0)
+        self.music_accomp.blockSignals(False)
+        names = sorted_songs(list(songs))
         for err in errors:
             self._log(f"曲子文件读不了：{err}")
-        self._log(f"曲子列表：{'、'.join(names)}")
+        self._log(f"{instrument}的曲子：{'、'.join(names) or '还没有，打开曲子文件夹放 .txt'}")
         self._save_music()
 
     def _play_music(self) -> None:
@@ -1192,6 +1313,59 @@ class App(FluentWindow):
             self.engine.cancel_music()
         else:
             self.engine.play_music()
+
+    def _band_start(self, at: float) -> None:
+        """乐队：约好 at 一起开始（马上去拿乐器、打开演奏界面，到点按第一个音）；正在等 / 演奏时点 = 取消。"""
+        if self._band_at is not None or self.music_btn.property("playing"):
+            self.engine.cancel_music()
+            self._band_at = None
+            self._band_started = False
+            self._update_band()
+            return
+        self._band_at = at
+        self._band_started = False
+        self._log(f"乐队：约好 {_clock(at)} 一起开始，先拿出乐器、打开演奏界面")
+        self.engine.play_music(at)
+        self._update_band()
+
+    def _band_start_picked(self) -> None:
+        if self._band_at is not None or self.music_btn.property("playing"):
+            self._band_start(0.0)  # 取消
+            return
+        picked = self.band_time.getTime()
+        now = time.time()
+        at = datetime.fromtimestamp(now).replace(
+            hour=picked.hour(), minute=picked.minute(), second=picked.second(), microsecond=0
+        )
+        if at.timestamp() - now < BAND_MIN_LEAD:
+            self._log(f"乐队：{at:%H:%M:%S} 已经过了或太近（要至少提前 {BAND_MIN_LEAD} 秒），选晚一点的时间")
+            return
+        self._band_start(at.timestamp())
+
+    def _update_band(self) -> None:
+        """每 200ms：电脑时间、下一个整分钟、乐队在等还是在演奏，按钮在「开始」和「取消」之间切。"""
+        now = time.time()
+        playing = bool(self.engine.status.playing)
+        if self._band_at is not None:
+            if playing:
+                self._band_started = True
+            elif self._band_started or now > self._band_at + 5:  # 演奏完 / 停下了 / 没开始成（日志里有原因）
+                self._band_at = None
+                self._band_started = False
+        self.band_next.setText(_clock(next_band_start(now)))
+        if self._band_at is None:
+            state = f"现在 {_clock(now)}"
+        elif now < self._band_at:
+            state = f"现在 {_clock(now)} · 等 {_clock(self._band_at)} 一起开始，还有 {int(self._band_at - now) + 1} 秒"
+        else:
+            state = f"现在 {_clock(now)} · {_clock(self._band_at)} 开始的，正在演奏"
+        self.band_state.setText(state)
+        busy = self._band_at is not None or playing
+        for btn, idle in ((self.band_minute_btn, "整分钟开始"), (self.band_time_btn, "到点开始")):
+            if btn.property("busy") != busy:
+                btn.setProperty("busy", busy)
+                btn.setText("取消" if busy else idle)
+                btn.setIcon(FIF.CLOSE if busy else FIF.PLAY)
 
     def _share_tea(self) -> None:
         # 和烹饪一样按按钮上显示的状态来
@@ -1232,6 +1406,7 @@ class App(FluentWindow):
             "toggle_all": (hk.toggle_all, lambda: self._toggle(self.engine.toggle_all)),
             "claim_footprint": (hk.claim_footprint, self.engine.toggle_claim),
             "show_window": (hk.show_window, self._request_window_toggle),
+            "toggle_log": (hk.toggle_log, self._log_request.set),
             "cook": (hk.cook, self.engine.toggle_cook),
             "fish": (hk.fish, self.engine.toggle_fish),
             "daily": (hk.daily, self.engine.toggle_daily),
@@ -1387,6 +1562,9 @@ class App(FluentWindow):
         if self._window_request.is_set():
             self._window_request.clear()
             self._toggle_window()
+        if self._log_request.is_set():
+            self._log_request.clear()
+            self._toggle_log()
         self.overlay.set_style(self.config.log.overlay_background, self.config.log.overlay_font_px)
         self.overlay.follow(st.window if self.config.log.overlay and not self._closing else None)
         starting = st.starting
@@ -1431,6 +1609,7 @@ class App(FluentWindow):
             self.music_btn.setProperty("playing", playing)
             self.music_btn.setText("停止演奏" if playing else "演奏")
             self.music_btn.setIcon(FIF.PAUSE if playing else FIF.PLAY)
+        self._update_band()
         sharing = st.sharing_tea
         if self.tea_btn.property("sharing") != sharing:
             self.tea_btn.setProperty("sharing", sharing)

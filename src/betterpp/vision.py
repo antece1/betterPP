@@ -1148,17 +1148,19 @@ def find_share_bubbles(frame: np.ndarray) -> list[tuple[int, int]]:
 # 再上下试几个比例。界面大小按 min(宽/2560, 高/1440) 算：带鱼屏（21:9）界面跟着高度缩
 MUSIC_SEARCH_WIDTH = 800
 MUSIC_KEY_SCALES = (0.9, 1.0, 1.1)
+# 竖笛等旋律乐器看「1 do」键；吉他看「C」键（吉他每个键是一个和弦：C Dm Em F G Am G7）
+MUSIC_KEY_TEMPLATES = ("music_do.png", "music_guitar_c.png", "music_maracas_f.png", "music_drum_f.png")
 MUSIC_KEY_THRESHOLD = 0.82  # 演奏界面 0.93 以上；别的音符键（数字不一样）最高 0.70，别的画面最高 0.65
 
 
-def music_keys_visible(frame: np.ndarray) -> bool:
-    """乐器的音符键那一排（看「1 do」那个键）在不在画面上。"""
+def music_keys_visible(frame: np.ndarray, templates: tuple[str, ...] = MUSIC_KEY_TEMPLATES) -> bool:
+    """乐器的音符键那一排在不在画面上（竖笛看「1 do」键，吉他看「C」键，沙锤 / 架子鼓看 F 键）。"""
     h, w = frame.shape[:2]
     f = MUSIC_SEARCH_WIDTH / w
     small = cv2.resize(frame, (MUSIC_SEARCH_WIDTH, max(1, round(h * f))), interpolation=cv2.INTER_AREA)
     ui = min(w / BASE_W, h / 1440)  # 界面相对 2560x1440 的大小
-    for m in MUSIC_KEY_SCALES:
-        img, mask = _masked_template("music_do.png", round(ui * f * m, 4))
+    for name, m in ((n, m) for n in templates for m in MUSIC_KEY_SCALES):
+        img, mask = _masked_template(name, round(ui * f * m, 4))
         if small.shape[0] < img.shape[0] or small.shape[1] < img.shape[1]:
             continue
         result = cv2.matchTemplate(small, img, cv2.TM_CCOEFF_NORMED, mask=mask)
@@ -1167,3 +1169,34 @@ def music_keys_visible(frame: np.ndarray) -> bool:
         if float(result.max()) >= MUSIC_KEY_THRESHOLD:
             return True
     return False
+
+
+# ------------------------------------------------------------ 自动演奏：背包「杂物」里的乐器
+BAG_ITEM_ROI = (1700, 100, 2400, 1320)  # 背包右边的物品格子
+BAG_ITEM_THRESHOLD = 0.8  # 自己 1.0；别的物品最高 0.55
+
+
+def find_bag_item(frame: np.ndarray, template: str) -> tuple[int, int] | None:
+    """在背包物品格子里找某个物品（带透明通道的图标模板），返回中心点（画面坐标）；没找到 None。"""
+    img, mask = _masked_template(template, round(scale_of(frame), 4))
+    x0, y0, x1, y1 = _scaled_box(frame, BAG_ITEM_ROI)
+    roi = frame[max(y0, 0) : y1, max(x0, 0) : x1]
+    if roi.shape[0] < img.shape[0] or roi.shape[1] < img.shape[1]:
+        return None
+    result = cv2.matchTemplate(roi, img, cv2.TM_CCOEFF_NORMED, mask=mask)
+    result = np.nan_to_num(result, nan=0.0, posinf=0.0, neginf=0.0)
+    result[result > 1.001] = 0.0
+    if float(result.max()) < BAG_ITEM_THRESHOLD:
+        return None
+    y, x = np.unravel_index(int(result.argmax()), result.shape)
+    return max(x0, 0) + int(x) + img.shape[1] // 2, max(y0, 0) + int(y) + img.shape[0] // 2
+
+
+# ------------------------------------------------------------ 自动演奏：乐器拿在手上时右下角的「♫ T」图标
+MUSIC_T_ROI = (1850, 1150, 2560, 1440)  # 右下角
+MUSIC_T_THRESHOLD = 0.75  # 拿着竖笛 0.96 以上；别的画面最高 0.30
+
+
+def music_t_visible(frame: np.ndarray) -> bool:
+    """右下角有没有「♫ T」图标（乐器已经拿在手上，按 T 就打开演奏界面）。"""
+    return _masked_match(frame, "music_t_icon.png", MUSIC_T_ROI) >= MUSIC_T_THRESHOLD

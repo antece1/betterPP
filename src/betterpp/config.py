@@ -184,8 +184,12 @@ class ShopConfig:
 class MusicConfig:
     """自动演奏：拿起乐器、打开演奏界面后按简谱按音符键。"""
 
-    # 演奏哪首（曲子名字，见 music.SONGS）
+    # 用哪种乐器：竖笛（7 个音）/ 吉他（7 个和弦）；曲子按乐器分开
+    instrument: str = "竖笛"
+    # 演奏哪首（曲子名字，见 music.SONGS 和 user/songs/<乐器>）
     song: str = "小星星"
+    # 伴奏：名字里有「伴奏」的曲子，选了就弹它、不弹上面的曲子；空 = 不弹伴奏
+    accompaniment: str = ""
     # 速度：原速的百分之几
     speed_percent: int = 100
     # 演奏几遍
@@ -282,6 +286,8 @@ class HotkeyConfig:
     toggle_all: str = "F11"
     # 显示 / 收起 BetterPP 窗口。F12 注册不了全局热键（Windows 留给调试器），是直接看按键状态的，游戏照样收得到 F12
     show_window: str = "F12"
+    # 游戏里的日志浮窗开关（默认空着：「全部开关」默认用了 F11；旧设置里 F11 没人用就给它 F11）
+    toggle_log: str = ""
     toggle_dialogue: str = "F10"
     toggle_pick: str = "F8"
     toggle_catch: str = ""
@@ -409,6 +415,9 @@ class AppConfig:
         # 「显示 / 收起窗口」是新加的：设置文件里没有这一项、别的热键又已经用了 F12 时先空着，免得两个撞在一起
         if not isinstance(raw_hk.get("show_window"), str) and "F12" in others("show_window"):
             hk.show_window = ""
+        # 「日志浮窗开关」是新加的：设置文件里没有这一项、F11 又没被别的热键用时给它 F11
+        if not isinstance(raw_hk.get("toggle_log"), str) and "F11" not in others("toggle_log"):
+            hk.toggle_log = "F11"
         return cls(**_known(cls, raw), **sections), True
 
 
@@ -440,6 +449,7 @@ _CHOICES = {
     "option_mode": {OPTION_FIRST, OPTION_LAST, OPTION_RANDOM, OPTION_NONE},
     "ui_theme": {THEME_DARK, THEME_LIGHT, THEME_AUTO},
     "target_quality": {"all", "gold_priority", "gold_only"},
+    "instrument": {"竖笛", "吉他"},
 }
 # 数值字段的范围
 _RANGES = {

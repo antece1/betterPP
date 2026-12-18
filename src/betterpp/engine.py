@@ -10,7 +10,7 @@ from typing import Protocol
 
 import numpy as np
 
-from betterpp import win32
+from betterpp import vision, win32
 from betterpp.auto_broadcast import AutoBroadcast
 from betterpp.auto_bug import AutoBug
 from betterpp.auto_catch import AutoCatch
@@ -24,7 +24,7 @@ from betterpp.cook import AutoCook
 from betterpp.daily_runner import DailyOneDragon, GameIO, JobThread
 from betterpp.footprint import FootprintClaim
 from betterpp.game_start import GAME_EXE, AutoEnter, find_game_exe
-from betterpp.music import MusicPlayer, all_songs
+from betterpp.music import INSTRUMENT_TEMPLATES, MusicPlayer, all_songs
 from betterpp.ocr import RapidOcrReader, ocr_available
 from betterpp.shop import BuyAnchor
 from betterpp.tea import ShareTea
@@ -266,6 +266,7 @@ class Engine(threading.Thread):
         self._music_request = threading.Event()
         self._music_cancel = threading.Event()
         self._music: MusicPlayer | None = None
+        self._music_start_at: float | None = None  # 乐队约好的开始时间（time.time()），None = 准备好就开始
         self._music_thread: JobThread | None = None
         self._music_sink = win32.SendInputSink(
             self._geometry, lambda: self._can_send(self._music is not None and not self._music_cancel.is_set())
@@ -1192,8 +1193,10 @@ class Engine(threading.Thread):
 
     # ------------------------------------------------------------ 自动演奏
 
-    def play_music(self) -> None:
-        """演奏设置里选的曲子（要先拿出乐器、打开演奏界面）。可以从任何线程调用。"""
+    def play_music(self, start_at: float | None = None) -> None:
+        """演奏设置里选的曲子（要先拿出乐器、打开演奏界面）。可以从任何线程调用。
+        start_at：乐队用，几个人约好的开始时间（电脑时钟 time.time()），马上去准备、到点按第一个音。"""
+        self._music_start_at = start_at
         self._music_cancel.clear()
         self._music_request.set()
 
@@ -1232,13 +1235,15 @@ class Engine(threading.Thread):
             self.log("没找到游戏窗口，没法演奏")
             return
         mc = self.config.music
-        songs, errors = all_songs()
-        song = songs.get(mc.song)
+        songs, errors = all_songs(mc.instrument)
+        name = mc.accompaniment or mc.song  # 选了伴奏就弹伴奏
+        song = songs.get(name)
         if song is None:
             for err in errors:
                 self.log(f"曲子文件读不了：{err}")
-            self.log(f"没有这首曲子：{mc.song}（有：{'、'.join(songs)}）")
+            self.log(f"{mc.instrument}没有这首曲子：{name}（有：{'、'.join(songs) or '没有'}）")
             return
+        templates = INSTRUMENT_TEMPLATES[mc.instrument]
         self._music_cancel.clear()
         self._music = MusicPlayer(
             self._music_sink,
@@ -1248,7 +1253,11 @@ class Engine(threading.Thread):
             speed=mc.speed_percent / 100,
             times=mc.repeat,
             log=self.log,
+            keys_visible=lambda frame: vision.music_keys_visible(frame, templates),
+            reader=self._reader,
+            start_at=self._music_start_at,
         )
+        self._music_start_at = None
         self._music_thread = JobThread(self._music.run, "music")
         self.status.playing = True
         if not win32.is_foreground(self._hwnd):

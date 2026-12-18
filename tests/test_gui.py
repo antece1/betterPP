@@ -508,14 +508,85 @@ def test_music_reload_song_files(window: gui.App, tmp_path: Path, monkeypatch: p
     from betterpp import music
 
     monkeypatch.setattr(music, "SONGS_DIR", tmp_path)
-    (tmp_path / "练习.txt").write_text("速度 80\n1 2 [135]\n", encoding="utf-8")
+    (tmp_path / "吉他").mkdir()
+    (tmp_path / "吉他" / "扫弦.txt").write_text("1 6 4 5\n", encoding="utf-8")
+    (tmp_path / "练习.txt").write_text("速度 80\n1 2 [35]\n", encoding="utf-8")
     (tmp_path / "写错了.txt").write_text("9\n", encoding="utf-8")
     logs: list[str] = []
     monkeypatch.setattr(window, "_log", logs.append)
     window._reload_songs()
     names = [window.music_song.itemData(i) for i in range(window.music_song.count())]
-    assert names == ["小星星", "小星星（和弦）", "练习"]
+    assert names == music.sorted_songs([*music.SONGS, "练习"])  # 按字母（拼音）排
     assert window.music_song.currentData() == "小星星"
     assert any("写错了.txt" in line for line in logs)
-    window.music_song.setCurrentIndex(2)
+    window.music_song.setCurrentIndex(names.index("练习"))
     assert window.config.music.song == "练习"
+    window.music_instrument.setCurrentIndex(1)  # 换成吉他：只列吉他的曲子
+    assert window.config.music.instrument == "吉他"
+    assert [window.music_song.itemData(i) for i in range(window.music_song.count())] == ["扫弦"]
+    assert window.config.music.song == "扫弦"
+
+
+def test_toggle_log_hotkey(window: gui.App) -> None:
+    """热键线程里按「日志开关」只记下来，_poll 在界面线程里切开关、存设置。"""
+    if not window.overlay.available:
+        pytest.skip("这台电脑用不了浮窗")
+    before = window.overlay_card.switch.isChecked()
+    window._bindings()["toggle_log"][1]()
+    assert window.overlay_card.switch.isChecked() == before
+    window._poll()
+    assert window.overlay_card.switch.isChecked() == (not before)
+    assert window.config.log.overlay == (not before)
+    window._bindings()["toggle_log"][1]()
+    window._poll()
+    assert window.config.log.overlay == before
+
+
+def test_next_band_start_is_whole_minute() -> None:
+    base = 1_800_000_000.0 - 1_800_000_000.0 % 60  # 某个整分钟
+    assert gui.next_band_start(base + 20) == base + 60
+    assert gui.next_band_start(base + 49.9) == base + 60
+    assert gui.next_band_start(base + 52) == base + 120  # 不到 10 秒来不及拿乐器，约下一分钟
+    assert gui.next_band_start(base) == base + 60
+
+
+def test_music_page_and_band(window: gui.App) -> None:
+    # 演奏挪到了「音乐」页，乐队在最上面
+    assert window.music_page.objectName() == "music"
+    assert window.music_page.isAncestorOf(window.music_card)
+    assert not window.home.isAncestorOf(window.music_card)
+    assert window.music_page.isAncestorOf(window.band_minute_btn)
+    assert window.band_minute_card.parent() is window.band_time_card.parent()
+    calls: list[object] = []
+    window.engine.play_music = lambda start_at=None: calls.append(start_at)  # type: ignore[method-assign]
+    window.engine.cancel_music = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    window._poll()
+    assert window.band_minute_btn.text() == "整分钟开始"
+    window.band_minute_btn.click()
+    assert len(calls) == 1 and isinstance(calls[0], float) and calls[0] % 60 == 0
+    window._poll()
+    assert window.band_minute_btn.text() == "取消" and window.band_time_btn.text() == "取消"
+    assert "一起开始" in window.band_state.text()
+    window.band_time_btn.click()
+    assert calls[-1] == "cancel"
+    window._poll()
+    assert window.band_minute_btn.text() == "整分钟开始"
+
+
+def test_accompaniment_row(window: gui.App, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from betterpp import music
+
+    monkeypatch.setattr(music, "SONGS_DIR", tmp_path)
+    (tmp_path / "吉他").mkdir()
+    (tmp_path / "吉他" / "扫弦.txt").write_text("1 6 4 5\n", encoding="utf-8")
+    (tmp_path / "吉他" / "Shape of You（吉他伴奏）.txt").write_text("2 5 7 1\n", encoding="utf-8")
+    window.music_instrument.setCurrentIndex(music.INSTRUMENTS.index(music.GUITAR))
+    songs = [window.music_song.itemData(i) for i in range(window.music_song.count())]
+    parts = [window.music_accomp.itemData(i) for i in range(window.music_accomp.count())]
+    assert "扫弦" in songs and "Shape of You（吉他伴奏）" not in songs  # 伴奏不进「曲子」
+    assert parts == ["", "Shape of You（吉他伴奏）"]
+    assert window.music_accomp.currentText() == gui.NO_ACCOMPANIMENT
+    window.music_accomp.setCurrentIndex(1)
+    assert window.config.music.accompaniment == "Shape of You（吉他伴奏）"
+    window.music_instrument.setCurrentIndex(music.INSTRUMENTS.index(music.RECORDER))
+    assert window.config.music.accompaniment == ""  # 换乐器：这种乐器没有这个伴奏
