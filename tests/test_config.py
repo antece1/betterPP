@@ -342,6 +342,22 @@ def test_music_section(tmp_path: Path) -> None:
     assert (music.speed_percent, music.repeat) == (300, 1)
 
 
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("卡农（和弦）", "卡农（和弦长完全版）"),
+        ("卡农（长版）", "卡农（和弦长完全版）"),
+        ("欢乐颂", "欢乐颂（和弦长完全版）"),
+        ("欢乐颂（和弦）", "欢乐颂（和弦长完全版）"),
+    ],
+)
+def test_merged_song_names_move_to_full_version(tmp_path: Path, old: str, new: str) -> None:
+    """合并掉的内置曲子：设置里存着旧名字的，读出来就是新名字（不然点演奏会说没有这首）。"""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"music": {"song": old}}, ensure_ascii=False), encoding="utf-8")
+    assert AppConfig.load(path).music.song == new
+
 def test_toggle_log_gets_f11_when_free(tmp_path: Path) -> None:
     """「日志开关」是新加的：设置文件里没有这一项、F11 没被别的热键用就给 F11；被用了就空着；自己设过的照旧。"""
     path = tmp_path / "config.json"

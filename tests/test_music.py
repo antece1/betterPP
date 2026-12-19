@@ -631,8 +631,10 @@ def test_music_t_icon(name: str, expected: bool) -> None:
     [
         ("小星星", 4, 0),
         ("小星星（和弦）", 4, 0),
-        ("欢乐颂", 4, 0),
-        ("欢乐颂（和弦）", 4, 0),
+        ("欢乐颂（和弦长完全版）", 4, 0),
+        ("欢乐颂（和弦长完全版·吉他伴奏）", 4, 0),
+        ("欢乐颂（和弦长完全版·沙锤伴奏）", 4, 0),
+        ("欢乐颂（和弦长完全版·架子鼓伴奏）", 4, 0),
         ("致爱丽丝（简化）", 3, 1),
         ("铃儿响叮当", 4, 0),
         ("铃儿响叮当（完全版）", 4, 0),
@@ -649,8 +651,10 @@ def test_music_t_icon(name: str, expected: bool) -> None:
         ("圣诞快乐（完全版·架子鼓伴奏）", 3, 1),
         ("装饰大厅（Deck the Halls）", 4, 0),
         ("新年好", 3, 0),
-        ("卡农（和弦）", 4, 0),
-        ("卡农（长版）", 4, 0),
+        ("卡农（和弦长完全版）", 4, 0),
+        ("卡农（和弦长完全版·吉他伴奏）", 4, 0),
+        ("卡农（和弦长完全版·沙锤伴奏）", 4, 0),
+        ("卡农（和弦长完全版·架子鼓伴奏）", 4, 0),
     ],
 )
 def test_builtin_songs_fill_whole_bars(name: str, per_bar: int, pickup: float) -> None:
@@ -668,8 +672,10 @@ def test_every_builtin_song_has_a_test() -> None:
     assert set(SONGS) == {
         "小星星",
         "小星星（和弦）",
-        "欢乐颂",
-        "欢乐颂（和弦）",
+        "欢乐颂（和弦长完全版）",
+        "欢乐颂（和弦长完全版·吉他伴奏）",
+        "欢乐颂（和弦长完全版·沙锤伴奏）",
+        "欢乐颂（和弦长完全版·架子鼓伴奏）",
         "致爱丽丝（简化）",
         "铃儿响叮当",
         "铃儿响叮当（完全版）",
@@ -689,8 +695,10 @@ def test_every_builtin_song_has_a_test() -> None:
         "圣诞快乐（完全版·架子鼓伴奏）",
         "装饰大厅（Deck the Halls）",
         "新年好",
-        "卡农（和弦）",
-        "卡农（长版）",
+        "卡农（和弦长完全版）",
+        "卡农（和弦长完全版·吉他伴奏）",
+        "卡农（和弦长完全版·沙锤伴奏）",
+        "卡农（和弦长完全版·架子鼓伴奏）",
     }
 
 
@@ -725,11 +733,25 @@ def test_full_version_accompaniments_line_up(song: str) -> None:
         assert sum(n.beats for n in parse_score(part.score)) == total
 
 
-@pytest.mark.parametrize(("melody", "harmony"), [("小星星", "小星星（和弦）"), ("欢乐颂", "欢乐颂（和弦）")])
-def test_harmony_keeps_melody_on_top(melody: str, harmony: str) -> None:
+def _ode_pass(i: int) -> str:
+    """欢乐颂完全版的第 i 遍主题（每遍 16 小节，从 0 数）。"""
+    bars = [b for b in SONGS["欢乐颂（和弦长完全版）"].score.split("|") if b.strip()]
+    return " ".join(bars[16 * i : 16 * (i + 1)])
+
+
+@pytest.mark.parametrize(
+    ("melody", "harmony"),
+    [
+        (lambda: SONGS["小星星"].score, lambda: SONGS["小星星（和弦）"].score),
+        (lambda: _ode_pass(0), lambda: _ode_pass(1)),
+        (lambda: _ode_pass(0), lambda: _ode_pass(3)),
+    ],
+    ids=["小星星", "欢乐颂第二遍", "欢乐颂第四遍"],
+)
+def test_harmony_keeps_melody_on_top(melody: Callable[[], str], harmony: Callable[[], str]) -> None:
     """带和弦的版本：节奏和旋律版一样，每个音最高的那个键就是旋律音（和声音在下面）。"""
-    m = parse_score(SONGS[melody].score)
-    h = parse_score(SONGS[harmony].score)
+    m = parse_score(melody())
+    h = parse_score(harmony())
     assert [n.beats for n in m] == [n.beats for n in h]
     assert [n.keys[-1] for n in m] == [n.keys[-1] for n in h]
 
@@ -974,3 +996,23 @@ def test_nettime_offset_from_reply(monkeypatch: pytest.MonkeyPatch) -> None:
     result = nettime.check(("测试",), samples=2)
     assert result is not None
     assert result.offset == pytest.approx(2.0, abs=1e-3) and result.rtt == pytest.approx(0.1, abs=1e-3)
+
+
+def test_canon_parts_line_up() -> None:
+    """卡农和弦长完全版和三个伴奏一样快、一样长（41 小节），乐队一起弹能合上。"""
+    parts = [SONGS[n] for n in ['卡农（和弦长完全版）', '卡农（和弦长完全版·吉他伴奏）', '卡农（和弦长完全版·沙锤伴奏）', '卡农（和弦长完全版·架子鼓伴奏）']]
+    assert [p.instrument for p in parts] == [music.RECORDER, music.GUITAR, music.MARACAS, music.DRUM]
+    assert {p.bpm for p in parts} == {72}
+    assert {sum(n.beats for n in parse_score(p.score)) for p in parts} == {164}
+
+
+def test_ode_to_joy_parts_line_up() -> None:
+    """欢乐颂和弦长完全版和三个伴奏一样快、一样长（65 小节）；第三遍是跳音：同样的音，每个都只按一半就停。"""
+    parts = [SONGS[n] for n in ['欢乐颂（和弦长完全版）', '欢乐颂（和弦长完全版·吉他伴奏）', '欢乐颂（和弦长完全版·沙锤伴奏）', '欢乐颂（和弦长完全版·架子鼓伴奏）']]
+    assert [p.instrument for p in parts] == [music.RECORDER, music.GUITAR, music.MARACAS, music.DRUM]
+    assert {p.bpm for p in parts} == {110}
+    assert {sum(n.beats for n in parse_score(p.score)) for p in parts} == {260}
+    plain = [n for n in parse_score(_ode_pass(1))]
+    short = [n for n in parse_score(_ode_pass(2)) if n.keys]
+    assert [n.keys for n in short] == [n.keys for n in plain]
+    assert all(s.beats == min(0.5, p.beats / 2) for s, p in zip(short, plain, strict=True))
