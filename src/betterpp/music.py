@@ -84,7 +84,7 @@ INSTRUMENT_TEMPLATES = {
 # 背包「杂物」里乐器的图标；名字里要有的字（吉他的名字没见过，不查；沙锤叫「聆音沙锤」）
 # 架子鼓的全名没见过，只查「鼓」
 BAG_ICONS = {RECORDER: "bag_recorder.png", GUITAR: "bag_guitar.png", MARACAS: "bag_maracas.png", DRUM: "bag_drum.png"}
-BAG_NAMES = {RECORDER: "竖笛", GUITAR: "", MARACAS: "沙锤", DRUM: "鼓"}
+BAG_NAMES = {RECORDER: "竖笛", GUITAR: "", MARACAS: "沙锤", DRUM: "鼓"}  # 架子鼓在游戏里叫「聆音小军鼓」
 
 # 拿出乐器（2560 宽的坐标）
 VK_E = 0x45

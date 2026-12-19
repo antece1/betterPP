@@ -937,6 +937,14 @@ def test_find_maracas_in_bag() -> None:
     assert vision.find_bag_item(frame, music.BAG_ICONS[music.DRUM]) is None  # 这一页没有架子鼓
 
 
+
+def test_find_drum_in_bag() -> None:
+    """2000 宽的整屏截图，架子鼓（聆音小军鼓）右上角带「正在用」的绿色小标，也要认出来，别的乐器也照样在。"""
+    frame = load("music_bag_drum")
+    assert vision.find_bag_item(frame, music.BAG_ICONS[music.DRUM]) == pytest.approx((1686, 160), abs=8)
+    assert vision.find_bag_item(frame, music.BAG_ICONS[music.RECORDER]) == pytest.approx((1575, 158), abs=4)
+    assert vision.find_bag_item(frame, music.BAG_ICONS[music.MARACAS]) == pytest.approx((1782, 273), abs=4)
+
 def test_songs_sorted_by_letter_with_pinyin() -> None:
     names = ["小星星", "Shape of You", "稻香", "Baby", "圣诞快乐", "欢乐颂", "wonderwall", "财神到", "龙猫"]
     assert music.sorted_songs(names) == [
