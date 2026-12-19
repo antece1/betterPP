@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+## [Unreleased]
+
+### Added
+
+- 内置《雨爱》的吉他、沙锤、架子鼓伴奏（只有伴奏，竖笛旋律要自己放进曲子文件夹）
+
 ## [0.10.0] - 2026-12-18
 
 ### 新增
@@ -141,6 +147,7 @@
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
 [未发布]: https://github.com/antece1/betterPP/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/antece1/betterPP/compare/v0.10.0...HEAD
 [0.10.0]: https://github.com/antece1/betterPP/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/antece1/betterPP/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/antece1/betterPP/compare/v0.7.0...v0.8.0

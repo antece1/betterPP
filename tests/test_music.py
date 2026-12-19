@@ -679,6 +679,9 @@ def test_every_builtin_song_has_a_test() -> None:
         "Shape of You（和弦长音·吉他伴奏）",
         "Shape of You（和弦长音·沙锤伴奏）",
         "Shape of You（和弦长音·架子鼓伴奏）",
+        "雨爱（吉他伴奏）",
+        "雨爱（沙锤伴奏）",
+        "雨爱（架子鼓伴奏）",
         "圣诞快乐（We Wish You a Merry Christmas）",
         "圣诞快乐（完全版）",
         "圣诞快乐（完全版·吉他伴奏）",
@@ -697,6 +700,17 @@ def test_shape_of_you_only_accompaniments() -> None:
     assert {p.bpm for p in parts} == {192}
     assert {sum(n.beats for n in parse_score(p.score)) for p in parts} == {740}
     assert not [n for n, s in SONGS.items() if "Shape of You" in n and s.instrument == music.RECORDER]
+
+
+def test_yu_ai_only_accompaniments() -> None:
+    """雨爱还在版权期内：只内置三个伴奏，小节一一对齐竖笛谱（第 30 小节只有 2 拍），没有竖笛旋律。"""
+    parts = [SONGS[f"雨爱（{i}伴奏）"] for i in (music.GUITAR, music.MARACAS, music.DRUM)]
+    assert [p.instrument for p in parts] == [music.GUITAR, music.MARACAS, music.DRUM]
+    assert {p.bpm for p in parts} == {76}
+    for p in parts:
+        bars = [sum(n.beats for n in parse_score(b)) for b in p.score.split("|") if b.strip()]
+        assert bars == [4] * 29 + [2] + [4] * 37, p.name
+    assert not [n for n, s in SONGS.items() if "雨爱" in n and s.instrument == music.RECORDER]
 
 
 @pytest.mark.parametrize("song", ["圣诞快乐", "铃儿响叮当"])
