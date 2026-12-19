@@ -643,6 +643,9 @@ def test_music_t_icon(name: str, expected: bool) -> None:
         ("铃儿响叮当（完全版·架子鼓伴奏）", 4, 0),
         # 吉他伴奏不在这里：扫弦跨小节线延长（「c - - c | - - c -」），单独一小节算不了；总长度见 test_shape_of_you_only_accompaniments
         ("Shape of You（和弦长音·沙锤伴奏）", 4, 0),
+        ("Wonderwall（吉他伴奏）", 4, 0),
+        ("Wonderwall（沙锤伴奏）", 4, 0),
+        ("Wonderwall（架子鼓伴奏）", 4, 0),
         ("Shape of You（和弦长音·架子鼓伴奏）", 4, 0),
         ("圣诞快乐（We Wish You a Merry Christmas）", 3, 1),
         ("圣诞快乐（完全版）", 3, 1),
@@ -685,6 +688,9 @@ def test_every_builtin_song_has_a_test() -> None:
         "Shape of You（和弦长音·吉他伴奏）",
         "Shape of You（和弦长音·沙锤伴奏）",
         "Shape of You（和弦长音·架子鼓伴奏）",
+        "Wonderwall（吉他伴奏）",
+        "Wonderwall（沙锤伴奏）",
+        "Wonderwall（架子鼓伴奏）",
         "雨爱（吉他伴奏）",
         "雨爱（沙锤伴奏）",
         "雨爱（架子鼓伴奏）",
@@ -1016,3 +1022,12 @@ def test_ode_to_joy_parts_line_up() -> None:
     short = [n for n in parse_score(_ode_pass(2)) if n.keys]
     assert [n.keys for n in short] == [n.keys for n in plain]
     assert all(s.beats == min(0.5, p.beats / 2) for s, p in zip(short, plain, strict=True))
+
+
+def test_wonderwall_only_accompaniments() -> None:
+    """Wonderwall 还在版权期内：只内置三个伴奏（速度 89、26 小节、104 拍），没有竖笛旋律。"""
+    parts = [SONGS[n] for n in ['Wonderwall（吉他伴奏）', 'Wonderwall（沙锤伴奏）', 'Wonderwall（架子鼓伴奏）']]
+    assert [p.instrument for p in parts] == [music.GUITAR, music.MARACAS, music.DRUM]
+    assert {p.bpm for p in parts} == {89}
+    assert {sum(n.beats for n in parse_score(p.score)) for p in parts} == {104}
+    assert not [n for n, s in SONGS.items() if "Wonderwall" in n and s.instrument == music.RECORDER]
