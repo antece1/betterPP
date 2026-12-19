@@ -891,7 +891,7 @@ def test_band_too_late_plays_nothing() -> None:
 KEY_BARS = {
     music.GUITAR: ("guitar_keys", slice(440, 620)),
     music.MARACAS: ("maracas_keys", slice(320, 500)),
-    music.DRUM: ("drum_keys", slice(510, 690)),
+    music.DRUM: ("drum_keys", slice(0, 220)),  # 按实际演奏界面（2560 宽）截的 F J 键那一排
 }
 
 
