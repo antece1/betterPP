@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.13.0] - 2026-12-20
+
 ### 新增
 
 - 内置《We Will Rock You（完全版）》的三个伴奏：吉他、沙锤、架子鼓（速度 96、43 小节，比原来多一轮主歌 + 副歌）。
@@ -178,7 +180,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.12.1...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/antece1/betterPP/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/antece1/betterPP/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/antece1/betterPP/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/antece1/betterPP/compare/v0.10.0...v0.11.0
