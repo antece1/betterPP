@@ -661,6 +661,15 @@ def test_music_t_icon(name: str, expected: bool) -> None:
         ("卡农（和弦长完全版·吉他伴奏）", 4, 0),
         ("卡农（和弦长完全版·沙锤伴奏）", 4, 0),
         ("卡农（和弦长完全版·架子鼓伴奏）", 4, 0),
+        ("We Will Rock You（完全版·吉他伴奏）", 4, 0),
+        ("We Will Rock You（完全版·沙锤伴奏）", 4, 0),
+        ("We Will Rock You（完全版·架子鼓伴奏）", 4, 0),
+        ("千与千寻（永远同在·完全版·吉他伴奏）", 3, 0),
+        ("千与千寻（永远同在·完全版·沙锤伴奏）", 3, 0),
+        ("千与千寻（永远同在·完全版·架子鼓伴奏）", 3, 0),
+        ("龙猫（完全版·吉他伴奏）", 4, 0),
+        ("龙猫（完全版·沙锤伴奏）", 4, 0),
+        ("龙猫（完全版·架子鼓伴奏）", 4, 0),
     ],
 )
 def test_builtin_songs_fill_whole_bars(name: str, per_bar: int, pickup: float) -> None:
@@ -711,6 +720,21 @@ def test_every_builtin_song_has_a_test() -> None:
         "卡农（和弦长完全版·吉他伴奏）",
         "卡农（和弦长完全版·沙锤伴奏）",
         "卡农（和弦长完全版·架子鼓伴奏）",
+        "We Will Rock You（完全版·吉他伴奏）",
+        "We Will Rock You（完全版·沙锤伴奏）",
+        "We Will Rock You（完全版·架子鼓伴奏）",
+        "We Will Rock You（测试慢速完全版·吉他伴奏）",
+        "We Will Rock You（测试慢速完全版·沙锤伴奏）",
+        "We Will Rock You（测试慢速完全版·架子鼓伴奏）",
+        "We Will Rock You（慢速测试完全版·吉他伴奏）",
+        "We Will Rock You（慢速测试完全版·沙锤伴奏）",
+        "We Will Rock You（慢速测试完全版·架子鼓伴奏）",
+        "千与千寻（永远同在·完全版·吉他伴奏）",
+        "千与千寻（永远同在·完全版·沙锤伴奏）",
+        "千与千寻（永远同在·完全版·架子鼓伴奏）",
+        "龙猫（完全版·吉他伴奏）",
+        "龙猫（完全版·沙锤伴奏）",
+        "龙猫（完全版·架子鼓伴奏）",
     }
 
 
@@ -1054,3 +1078,23 @@ def test_we_will_rock_you_only_accompaniments() -> None:
     assert {p.bpm for p in parts} == {96}
     assert {sum(n.beats for n in parse_score(p.score)) for p in parts} == {116}
     assert not [n for n, s in SONGS.items() if "We Will Rock You" in n and s.instrument == music.RECORDER]
+
+
+@pytest.mark.parametrize(
+    ("song", "bpm", "beats"),
+    [
+        ("We Will Rock You（完全版）", 96, 172),
+        ("We Will Rock You（测试慢速完全版）", 288, 532),
+        ("We Will Rock You（慢速测试完全版）", 96, 188),
+        ("千与千寻（永远同在·完全版）", 120, 441),
+        ("龙猫（完全版）", 96, 344),
+    ],
+)
+def test_copyrighted_full_versions_only_accompaniments(song: str, bpm: int, beats: float) -> None:
+    """还在版权期内的完全版：只内置三个伴奏（一样快、一样长，配本机的竖笛谱），没有竖笛旋律。"""
+    parts = [SONGS[f"{song[:-1]}·{i}伴奏）"] for i in (music.GUITAR, music.MARACAS, music.DRUM)]
+    assert [p.instrument for p in parts] == [music.GUITAR, music.MARACAS, music.DRUM]
+    assert all(music.is_accompaniment(p.name) for p in parts)
+    assert {p.bpm for p in parts} == {bpm}
+    assert {sum(n.beats for n in parse_score(p.score)) for p in parts} == {beats}
+    assert song not in SONGS
