@@ -735,6 +735,12 @@ def test_every_builtin_song_has_a_test() -> None:
         "龙猫（完全版·吉他伴奏）",
         "龙猫（完全版·沙锤伴奏）",
         "龙猫（完全版·架子鼓伴奏）",
+        "圣诞快乐，劳伦斯先生（吉他伴奏）",
+        "圣诞快乐，劳伦斯先生（沙锤伴奏）",
+        "圣诞快乐，劳伦斯先生（架子鼓伴奏）",
+        "Time Machine（吉他伴奏）",
+        "Time Machine（沙锤伴奏）",
+        "Time Machine（架子鼓伴奏）",
     }
 
 
@@ -1097,4 +1103,27 @@ def test_copyrighted_full_versions_only_accompaniments(song: str, bpm: int, beat
     assert all(music.is_accompaniment(p.name) for p in parts)
     assert {p.bpm for p in parts} == {bpm}
     assert {sum(n.beats for n in parse_score(p.score)) for p in parts} == {beats}
+    assert song not in SONGS
+
+
+@pytest.mark.parametrize(
+    ("song", "bpm", "bar_beats"),
+    [
+        # 前奏 16 小节是 6/8（十六分音符写成半拍，一小节 6 拍），之后 82 小节 4/4
+        ("圣诞快乐，劳伦斯先生", 96, [6.0] * 16 + [4.0] * 82),
+        # 6/8 拍，一拍 = 八分音符，74 小节
+        ("Time Machine", 120, [6.0] * 74),
+    ],
+)
+def test_copyrighted_songs_only_accompaniments_line_up(song: str, bpm: int, bar_beats: list[float]) -> None:
+    """还在版权期内：只内置三个伴奏，小节一一对齐本机的竖笛谱（混合拍子也对得上），没有竖笛旋律。"""
+    parts = [SONGS[f"{song}（{i}伴奏）"] for i in (music.GUITAR, music.MARACAS, music.DRUM)]
+    assert [p.instrument for p in parts] == [music.GUITAR, music.MARACAS, music.DRUM]
+    assert all(music.is_accompaniment(p.name) for p in parts)
+    assert {p.bpm for p in parts} == {bpm}
+    for p in parts:
+        bars = [b for b in p.score.split("|") if b.strip()]
+        # 「- - - -」一整小节延长上一个音：单独算不了，按 4 拍记
+        lengths = [4.0 if b.split()[0] == "-" else sum(n.beats for n in parse_score(b)) for b in bars]
+        assert lengths == bar_beats, p.name
     assert song not in SONGS
