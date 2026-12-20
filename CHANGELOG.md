@@ -4,9 +4,12 @@
 
 ## [未发布]
 
+## [0.12.0] - 2026-12-19
+
 ### 修复
 
 - 自动拿出架子鼓（游戏里叫「聆音小军鼓」）时背包里认不出它：换了一张按实际背包截的图标，拿在手上时右上角的绿色小标也不影响。
+- 拿着架子鼓打开演奏界面后认不出 F / J 键，以为演奏界面没出来、停下了：F 键的图换成按实际演奏界面截的。
 
 ### 变更
 
@@ -161,7 +164,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.11.0...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/antece1/betterPP/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/antece1/betterPP/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/antece1/betterPP/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/antece1/betterPP/compare/v0.8.0...v0.9.0
