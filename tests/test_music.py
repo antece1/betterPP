@@ -741,6 +741,9 @@ def test_every_builtin_song_has_a_test() -> None:
         "Time Machine（吉他伴奏）",
         "Time Machine（沙锤伴奏）",
         "Time Machine（架子鼓伴奏）",
+        "哈尔的移动城堡（完全版·吉他伴奏）",
+        "哈尔的移动城堡（完全版·沙锤伴奏）",
+        "哈尔的移动城堡（完全版·架子鼓伴奏）",
     }
 
 
@@ -1094,6 +1097,7 @@ def test_we_will_rock_you_only_accompaniments() -> None:
         ("We Will Rock You（慢速测试完全版）", 96, 188),
         ("千与千寻（永远同在·完全版）", 120, 441),
         ("龙猫（完全版）", 96, 344),
+        ("哈尔的移动城堡（完全版）", 120, 219),
     ],
 )
 def test_copyrighted_full_versions_only_accompaniments(song: str, bpm: int, beats: float) -> None:
