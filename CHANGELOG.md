@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+## [0.14.3] - 2026-12-20
+
+### 新增
+
+- 内置《One Last Kiss》（宇多田光，《新·福音战士剧场版：终》）的三个伴奏：吉他、沙锤、架子鼓（4/4 拍，速度 110、119 小节，约 4 分 20 秒）。原曲还在版权期内，只放伴奏；竖笛谱要自己放进 `user/songs/竖笛`，名字叫「One Last Kiss」。
+
 ## [0.14.2] - 2026-12-20
 
 ### 变更
@@ -203,7 +209,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.14.2...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.14.3...HEAD
+[0.14.3]: https://github.com/antece1/betterPP/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/antece1/betterPP/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/antece1/betterPP/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/antece1/betterPP/compare/v0.13.0...v0.14.0
