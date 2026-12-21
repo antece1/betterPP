@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.14.1] - 2026-12-20
+
 ### 新增
 
 - 内置《哈尔的移动城堡（完全版）》（主题曲《人生的旋转木马》）的三个伴奏：吉他、沙锤、架子鼓（3/4 拍，速度 120、73 小节）。原曲还在版权期内，只放伴奏；竖笛谱要自己放进 `user/songs/竖笛`，名字叫「哈尔的移动城堡（完全版）」。
@@ -192,7 +194,7 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.13.0...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.14.1...HEAD
 [0.13.0]: https://github.com/antece1/betterPP/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/antece1/betterPP/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/antece1/betterPP/compare/v0.11.0...v0.12.0
