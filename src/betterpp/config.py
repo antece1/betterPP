@@ -200,12 +200,22 @@ class MusicConfig:
     band_ping_ms: int = 0
 
 
-# 合并掉的内置曲子：旧名字 → 新名字
+# 合并掉的曲子和伴奏：旧名字 → 新名字
 _MERGED_SONGS = {
     "卡农（和弦）": "卡农（和弦长完全版）",
     "卡农（长版）": "卡农（和弦长完全版）",
     "欢乐颂": "欢乐颂（和弦长完全版）",
     "欢乐颂（和弦）": "欢乐颂（和弦长完全版）",
+    # 竖笛旋律是玩家自己放的文件，名字不改，只改内置的伴奏
+    "We Will Rock You（吉他伴奏）": "We Will Rock You（完全版·吉他伴奏）",
+    "We Will Rock You（测试慢速完全版·吉他伴奏）": "We Will Rock You（慢速测试·吉他伴奏）",
+    "We Will Rock You（慢速测试完全版·吉他伴奏）": "We Will Rock You（慢速测试·吉他伴奏）",
+    "We Will Rock You（沙锤伴奏）": "We Will Rock You（完全版·沙锤伴奏）",
+    "We Will Rock You（测试慢速完全版·沙锤伴奏）": "We Will Rock You（慢速测试·沙锤伴奏）",
+    "We Will Rock You（慢速测试完全版·沙锤伴奏）": "We Will Rock You（慢速测试·沙锤伴奏）",
+    "We Will Rock You（架子鼓伴奏）": "We Will Rock You（完全版·架子鼓伴奏）",
+    "We Will Rock You（测试慢速完全版·架子鼓伴奏）": "We Will Rock You（慢速测试·架子鼓伴奏）",
+    "We Will Rock You（慢速测试完全版·架子鼓伴奏）": "We Will Rock You（慢速测试·架子鼓伴奏）",
 }
 
 
@@ -400,9 +410,10 @@ class AppConfig:
         for name, klass in _SECTIONS.items():
             section_raw = raw.get(name)
             sections[name] = klass(**_known(klass, section_raw if isinstance(section_raw, dict) else {}))
-        # 内置的两首卡农、两首欢乐颂各合成了一首「和弦长完全版」：设置里存着旧名字的改成新的
+        # 内置的两首卡农、两首欢乐颂各合成了一首「和弦长完全版」，We Will Rock You 的伴奏从四套合成了两套：设置里存着旧名字的改成新的
         music_cfg = sections["music"]
         music_cfg.song = _MERGED_SONGS.get(music_cfg.song, music_cfg.song)
+        music_cfg.accompaniment = _MERGED_SONGS.get(music_cfg.accompaniment, music_cfg.accompaniment)
         # 旧版只有一个热键 toggle_hotkey（开关自动对话），搬到新的 hotkeys.toggle_dialogue
         old = raw.get("toggle_hotkey")
         if isinstance(old, str) and not isinstance(raw.get("hotkeys"), dict):

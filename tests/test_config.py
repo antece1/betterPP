@@ -358,6 +358,24 @@ def test_merged_song_names_move_to_full_version(tmp_path: Path, old: str, new: s
     path.write_text(json.dumps({"music": {"song": old}}, ensure_ascii=False), encoding="utf-8")
     assert AppConfig.load(path).music.song == new
 
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("We Will Rock You（吉他伴奏）", "We Will Rock You（完全版·吉他伴奏）"),
+        ("We Will Rock You（测试慢速完全版·沙锤伴奏）", "We Will Rock You（慢速测试·沙锤伴奏）"),
+        ("We Will Rock You（慢速测试完全版·架子鼓伴奏）", "We Will Rock You（慢速测试·架子鼓伴奏）"),
+    ],
+)
+def test_merged_accompaniment_names_move_but_own_song_stays(tmp_path: Path, old: str, new: str) -> None:
+    """合并掉的内置伴奏换成新名字；玩家自己放的竖笛曲子名字不动。"""
+    path = tmp_path / "config.json"
+    raw = {"music": {"song": "We Will Rock You", "accompaniment": old}}
+    path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    music = AppConfig.load(path).music
+    assert (music.song, music.accompaniment) == ("We Will Rock You", new)
+
+
 def test_toggle_log_gets_f11_when_free(tmp_path: Path) -> None:
     """「日志开关」是新加的：设置文件里没有这一项、F11 没被别的热键用就给 F11；被用了就空着；自己设过的照旧。"""
     path = tmp_path / "config.json"

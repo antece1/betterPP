@@ -643,9 +643,6 @@ def test_music_t_icon(name: str, expected: bool) -> None:
         ("铃儿响叮当（完全版·架子鼓伴奏）", 4, 0),
         # 吉他伴奏不在这里：扫弦跨小节线延长（「c - - c | - - c -」），单独一小节算不了；总长度见 test_shape_of_you_only_accompaniments
         ("Shape of You（和弦长音·沙锤伴奏）", 4, 0),
-        ("We Will Rock You（吉他伴奏）", 4, 0),
-        ("We Will Rock You（沙锤伴奏）", 4, 0),
-        ("We Will Rock You（架子鼓伴奏）", 4, 0),
         ("Wonderwall（吉他伴奏）", 4, 0),
         ("Wonderwall（沙锤伴奏）", 4, 0),
         ("Wonderwall（架子鼓伴奏）", 4, 0),
@@ -703,9 +700,6 @@ def test_every_builtin_song_has_a_test() -> None:
         "Wonderwall（吉他伴奏）",
         "Wonderwall（沙锤伴奏）",
         "Wonderwall（架子鼓伴奏）",
-        "We Will Rock You（吉他伴奏）",
-        "We Will Rock You（沙锤伴奏）",
-        "We Will Rock You（架子鼓伴奏）",
         "雨爱（吉他伴奏）",
         "雨爱（沙锤伴奏）",
         "雨爱（架子鼓伴奏）",
@@ -723,12 +717,9 @@ def test_every_builtin_song_has_a_test() -> None:
         "We Will Rock You（完全版·吉他伴奏）",
         "We Will Rock You（完全版·沙锤伴奏）",
         "We Will Rock You（完全版·架子鼓伴奏）",
-        "We Will Rock You（测试慢速完全版·吉他伴奏）",
-        "We Will Rock You（测试慢速完全版·沙锤伴奏）",
-        "We Will Rock You（测试慢速完全版·架子鼓伴奏）",
-        "We Will Rock You（慢速测试完全版·吉他伴奏）",
-        "We Will Rock You（慢速测试完全版·沙锤伴奏）",
-        "We Will Rock You（慢速测试完全版·架子鼓伴奏）",
+        "We Will Rock You（慢速测试·吉他伴奏）",
+        "We Will Rock You（慢速测试·沙锤伴奏）",
+        "We Will Rock You（慢速测试·架子鼓伴奏）",
         "千与千寻（永远同在·完全版·吉他伴奏）",
         "千与千寻（永远同在·完全版·沙锤伴奏）",
         "千与千寻（永远同在·完全版·架子鼓伴奏）",
@@ -1080,21 +1071,11 @@ def test_wonderwall_only_accompaniments() -> None:
     assert not [n for n, s in SONGS.items() if "Wonderwall" in n and s.instrument == music.RECORDER]
 
 
-def test_we_will_rock_you_only_accompaniments() -> None:
-    """We Will Rock You 还在版权期内：只内置三个伴奏（速度 96、29 小节、116 拍），没有竖笛旋律。"""
-    parts = [SONGS[n] for n in ['We Will Rock You（吉他伴奏）', 'We Will Rock You（沙锤伴奏）', 'We Will Rock You（架子鼓伴奏）']]
-    assert [p.instrument for p in parts] == [music.GUITAR, music.MARACAS, music.DRUM]
-    assert {p.bpm for p in parts} == {96}
-    assert {sum(n.beats for n in parse_score(p.score)) for p in parts} == {116}
-    assert not [n for n, s in SONGS.items() if "We Will Rock You" in n and s.instrument == music.RECORDER]
-
-
 @pytest.mark.parametrize(
     ("song", "bpm", "beats"),
     [
-        ("We Will Rock You（完全版）", 96, 172),
-        ("We Will Rock You（测试慢速完全版）", 288, 532),
-        ("We Will Rock You（慢速测试完全版）", 96, 188),
+        ("We Will Rock You（完全版）", 96, 188),
+        ("We Will Rock You（慢速测试）", 288, 580),
         ("千与千寻（永远同在·完全版）", 120, 441),
         ("龙猫（完全版）", 96, 344),
         ("哈尔的移动城堡（完全版）", 120, 219),
