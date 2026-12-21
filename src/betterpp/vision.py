@@ -1042,7 +1042,10 @@ TEA_TEMPLATE_WIDTH = 1883
 # 背包右边的物品格子（2560 宽坐标）。左边大世界、右边分类栏不算
 TEA_GRID_ROI = (1700, 120, 2420, 1330)
 TEA_CUP_SCALES = (0.9, 1.0, 1.1)
-TEA_CUP_THRESHOLD = 0.85  # 截图里 5 杯花果茶 0.94 以上，别的东西（同样杯子的另一种汤）最高 0.70
+# 模板只留杯子上半截（杯口和里面的水果）：「完美」的花果茶左下角有厨师帽角标、右下角有数量，会盖住下半截。
+# 截图里的花果茶（带不带角标）0.94 以上，别的东西（同样杯子的另一种汤）最高 0.66
+TEA_CUP_THRESHOLD = 0.85
+TEA_CUP_DOWN = 10  # 模板中心往下这么多（2560 宽）才是整个杯子的中心
 TEA_CUP_SPACING = 70  # 两个格子中心至少隔这么远（2560 宽）
 # 表情气泡在角色头上：画面中间偏上
 SHARE_BUBBLE_ROI = (560, 0, 2000, 1100)
@@ -1111,9 +1114,10 @@ def find_tea_cups(frame: np.ndarray) -> list[tuple[int, int]]:
 
     大世界右下角 Z 快捷栏里放的是花果茶时也会找到它：要先确认不在大世界（world_ui_visible 为 False）再用。
     """
+    down = round(TEA_CUP_DOWN * scale_of(frame))
     cups = [
-        p
-        for _, p in _scaled_matches(
+        (x, y + down)
+        for _, (x, y) in _scaled_matches(
             frame, "tea_cup.png", TEA_GRID_ROI, TEA_CUP_SCALES, TEA_CUP_THRESHOLD, TEA_CUP_SPACING
         )
     ]

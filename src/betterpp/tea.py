@@ -50,6 +50,7 @@ MAX_E_PRESSES = 2
 TAB_WAIT = 1.0
 SCROLL_WAIT = 0.8
 PICK_WAIT = 0.8  # 点完格子等详情换过来再读名字
+CHECK_SECONDS = 2.0  # 点完格子这么久都没读到「果茶」：点的不是花果茶
 NO_BUTTON_SECONDS = 2.0  # 一直找不到「拿在手上」这么久就停
 HOLD_WAIT = 1.5  # 点完「拿在手上」等背包收起来
 BACK_TIMEOUT = 8.0  # 拿在手上以后这么久没回到大世界：停下
@@ -148,6 +149,11 @@ class ShareTea:
         self._wait_until = now + wait
         self._notes.clear()
 
+    def _wait(self, seconds: float) -> None:
+        """从现在起等一会儿再看画面。读字（OCR）要花零点几秒到一两秒，从这一帧开始时算的话，
+        读完字、刚滚动完就已经「等够了」，会点到还在滑动的格子上。"""
+        self._wait_until = self.clock() + seconds
+
     def _shift(self, extra: float) -> None:
         """游戏切到后台的这段时间不算进各种等待。"""
         self._step_since += extra
@@ -213,7 +219,7 @@ class ShareTea:
             self._e_presses += 1
             again = "背包没打开，再" if self._e_presses > 1 else ""
             self.log(f"{again}按 E 打开背包，等 {OPEN_WAIT:g} 秒")
-            self._wait_until = now + OPEN_WAIT
+            self._wait(OPEN_WAIT)
             return "tea-open"
         on_consumables = self.reader.find(frame, _box(frame, BAG_TITLE_ROI), BAG_TITLE_TEXT) is not None
         if self._e_presses == 0 and not on_consumables:
@@ -222,7 +228,7 @@ class ShareTea:
                 self._finish(False, "不在大世界（也没看到开在「消耗品」的背包），先回到大世界再递茶")
             else:
                 self._note("还不在大世界，等一下")
-                self._wait_until = now + TITLE_CHECK
+                self._wait(TITLE_CHECK)
             return None
         if not on_consumables:
             # 按 E 打开的背包开在别的分类上（或者还在打开）：点一次「消耗品」
@@ -233,7 +239,7 @@ class ShareTea:
                 return None
             self._tab_clicked = True
             self.log(f"背包不在「消耗品」，点一下「消耗品」，等 {TAB_WAIT:g} 秒")
-            self._wait_until = now + TAB_WAIT
+            self._wait(TAB_WAIT)
             return "tea-tab"
         if self._scrolls >= MAX_SCROLLS:
             self._finish(False, f"「消耗品」里往下翻了 {MAX_SCROLLS} 次都没看到和煦花果茶，停下了")
@@ -244,7 +250,7 @@ class ShareTea:
             return None
         self._scrolls += 1
         self.log(f"这一屏没有花果茶，往下翻（{self._scrolls}/{MAX_SCROLLS}）")
-        self._wait_until = now + SCROLL_WAIT
+        self._wait(SCROLL_WAIT)
         return "tea-scroll"
 
     def _on_pick(self, frame: np.ndarray, now: float) -> str | None:
@@ -269,6 +275,8 @@ class ShareTea:
         if self.reader.find(frame, _box(frame, NAME_ROI), NAME_TEXT) is not None:
             self._goto("hold")
             return None
+        if now - self._step_since < CHECK_SECONDS:
+            return None  # 详情可能还没换过来，再读一次
         if self._picked is not None:
             self._tried.append(self._picked)
         self.log("点的不是和煦花果茶，试下一个")
@@ -301,7 +309,7 @@ class ShareTea:
             ):
                 self._esc_pressed = True
                 self.log("背包还开着，按 Esc 关掉")
-                self._wait_until = now + OPEN_WAIT
+                self._wait(OPEN_WAIT)
                 return "tea-close"
             return None
         # 按 T 之前就在的气泡是旁边别的玩家的，后面不算

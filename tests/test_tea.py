@@ -36,6 +36,18 @@ def test_finds_tea_cups(width: int) -> None:
         assert abs(x / s - ex) < 25 and abs(y / s - ey) < 25
 
 
+def test_finds_perfect_tea_with_badge() -> None:
+    """「完美」的花果茶左下角有厨师帽角标、右下角有数量：盖住了杯子下半截也要认得出。"""
+    frame = load("music_bag_consumables")
+    icon = cv2.imdecode(np.fromfile(FIXTURES / "bag_tea_perfect_icon.png", dtype=np.uint8), cv2.IMREAD_COLOR)
+    h, w = icon.shape[:2]
+    x, y = 2119 - w // 2, 1159 - h // 2
+    frame[y : y + h, x : x + w] = icon
+    cups = vision.find_tea_cups(frame)
+    assert len(cups) == 4
+    assert abs(cups[2][0] - 2107) < 15 and abs(cups[2][1] - 1155) < 15
+
+
 @pytest.mark.parametrize(
     "name", ["world_inventory", "world_prompt_npc", "phone_menu", "cook_recipe_tea", "shop_anchor", "dialogue_plain"]
 )
@@ -438,3 +450,38 @@ def test_engine_tea_exclusive_with_other_jobs(monkeypatch: pytest.MonkeyPatch) -
     engine.share_tea()
     engine._check_tea()
     assert engine._tea is None and "正在半自动烹饪，先停下再递茶" in logs[-1]
+
+
+def test_waits_after_slow_ocr_and_scroll(fake_vision: list[FakeGame]) -> None:
+    """读字要一秒多：滚完以后照样等够 SCROLL_WAIT 才点，不点还在滑动的格子。"""
+    job, game, _ = make(fake_vision, count=1, bag_open=True)
+    game.hidden_until_scroll = 1
+    find = game.find
+
+    def slow_find(frame: np.ndarray, box: tuple[int, int, int, int], text: str) -> tuple[int, int] | None:
+        game.clock.t += 1.0
+        return find(frame, box, text)
+
+    game.find = slow_find  # type: ignore[method-assign]
+    run(job, game)
+    assert job.ok
+    scrolled = next(t for t, e in game.events if e.startswith("scroll"))
+    clicked = next(t for t, e in game.events if e.startswith("click"))
+    assert clicked - scrolled >= tea.SCROLL_WAIT
+
+
+def test_name_shown_late_is_read_again(fake_vision: list[FakeGame]) -> None:
+    """点完格子详情出来得慢：多读几次，不马上当成点错了。"""
+    job, game, logs = make(fake_vision, count=1)
+    find = game.find
+
+    def late_find(frame: np.ndarray, box: tuple[int, int, int, int], text: str) -> tuple[int, int] | None:
+        clicked = [t for t, e in game.events if e.startswith("click")]
+        if text == tea.NAME_TEXT and game.clock.t - clicked[0] < 1.5:
+            return None
+        return find(frame, box, text)
+
+    game.find = late_find  # type: ignore[method-assign]
+    run(job, game)
+    assert job.ok and game.selected == 0
+    assert "点的不是和煦花果茶，试下一个" not in logs
