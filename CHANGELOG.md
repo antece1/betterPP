@@ -4,6 +4,15 @@
 
 ## [未发布]
 
+## [0.14.2] - 2026-12-20
+
+### 变更
+
+- 《We Will Rock You》的伴奏从四套合成两套：「We Will Rock You（完全版）」和「We Will Rock You（慢速测试）」，各有吉他、沙锤、架子鼓。设置里选着旧伴奏的会自动换成新的。
+- 《We Will Rock You（完全版）》改成主歌 + 副歌连着走 3 轮，再到吉他独奏段，最后副歌再来一遍（速度 96、47 小节，约 1 分 58 秒）；原来独奏段前面只有 2 轮。
+- 《We Will Rock You（慢速测试）》结构一样，只有第 2 轮副歌放慢到 75%。
+- 竖笛谱要自己放：文件名要和上面两个名字一样，小节才对得上；配旧版的竖笛谱对不上新伴奏。
+
 ## [0.14.1] - 2026-12-20
 
 ### 新增
@@ -194,7 +203,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.14.1...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.14.2...HEAD
+[0.14.2]: https://github.com/antece1/betterPP/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/antece1/betterPP/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/antece1/betterPP/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/antece1/betterPP/compare/v0.12.1...v0.13.0
