@@ -738,6 +738,9 @@ def test_every_builtin_song_has_a_test() -> None:
         "One Last Kiss（吉他伴奏）",
         "One Last Kiss（沙锤伴奏）",
         "One Last Kiss（架子鼓伴奏）",
+        "I Really Want to Stay at Your House（完全版·吉他伴奏）",
+        "I Really Want to Stay at Your House（完全版·沙锤伴奏）",
+        "I Really Want to Stay at Your House（完全版·架子鼓伴奏）",
     }
 
 
@@ -1082,6 +1085,7 @@ def test_wonderwall_only_accompaniments() -> None:
         ("千与千寻（永远同在·完全版）", 120, 441),
         ("龙猫（完全版）", 96, 344),
         ("哈尔的移动城堡（完全版）", 120, 219),
+        ("I Really Want to Stay at Your House（完全版）", 128, 524),
     ],
 )
 def test_copyrighted_full_versions_only_accompaniments(song: str, bpm: int, beats: float) -> None:
