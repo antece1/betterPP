@@ -735,6 +735,9 @@ def test_every_builtin_song_has_a_test() -> None:
         "哈尔的移动城堡（完全版·吉他伴奏）",
         "哈尔的移动城堡（完全版·沙锤伴奏）",
         "哈尔的移动城堡（完全版·架子鼓伴奏）",
+        "One Last Kiss（吉他伴奏）",
+        "One Last Kiss（沙锤伴奏）",
+        "One Last Kiss（架子鼓伴奏）",
     }
 
 
@@ -1098,6 +1101,7 @@ def test_copyrighted_full_versions_only_accompaniments(song: str, bpm: int, beat
         ("圣诞快乐，劳伦斯先生", 96, [6.0] * 16 + [4.0] * 82),
         # 6/8 拍，一拍 = 八分音符，74 小节
         ("Time Machine", 120, [6.0] * 74),
+        ("One Last Kiss", 110, [4.0] * 119),
     ],
 )
 def test_copyrighted_songs_only_accompaniments_line_up(song: str, bpm: int, bar_beats: list[float]) -> None:
