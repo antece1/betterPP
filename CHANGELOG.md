@@ -4,6 +4,14 @@
 
 ## [未发布]
 
+## [0.14.6] - 2026-12-21
+
+### 新增
+
+- 内置《Moon River》（月亮河，Henry Mancini，《蒂凡尼的早餐》主题曲）的三个伴奏：吉他、沙锤、架子鼓（3/4 拍，速度 96、48 小节，约 1 分 30 秒）。原曲还在版权期内，只放伴奏；竖笛谱要自己放进 `user/songs/竖笛`，名字叫「Moon River」。
+- 内置《Perfect（完全版）》（Ed Sheeran）的三个伴奏：吉他、沙锤、架子鼓（6/8 拍，速度 95、153 小节，约 4 分 50 秒）。原曲还在版权期内，只放伴奏；竖笛谱要自己放进 `user/songs/竖笛`，名字叫「Perfect（完全版）」。
+- 内置《不得不爱》（潘玮柏、弦子）的三个伴奏：吉他、沙锤、架子鼓（4/4 拍，速度 80、55 小节，约 2 分 45 秒）。原曲还在版权期内，只放伴奏；竖笛谱要自己放进 `user/songs/竖笛`，名字叫「不得不爱」。
+
 ## [0.14.5] - 2026-12-21
 
 ### 修复
@@ -222,7 +230,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.14.5...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.14.6...HEAD
+[0.14.6]: https://github.com/antece1/betterPP/compare/v0.14.5...v0.14.6
 [0.14.5]: https://github.com/antece1/betterPP/compare/v0.14.4...v0.14.5
 [0.14.4]: https://github.com/antece1/betterPP/compare/v0.14.3...v0.14.4
 [0.14.3]: https://github.com/antece1/betterPP/compare/v0.14.2...v0.14.3
