@@ -4,6 +4,13 @@
 
 ## [未发布]
 
+## [0.14.7] - 2026-12-21
+
+### 新增
+
+- 内置《For River》（Kan Gao，游戏《去月球 To the Moon》）的三个伴奏：吉他、沙锤、架子鼓（4/4 拍，中间有一小节 5/4 和一小节 3/4，速度 120、68 小节，约 2 分 16 秒）。原曲还在版权期内，只放伴奏；竖笛谱要自己放进 `user/songs/竖笛`，名字叫「For River」。
+- 内置《Peaches》（Justin Bieber）的三个伴奏：吉他、沙锤、架子鼓（4/4 拍，速度 90、69 小节，约 3 分 04 秒）。原曲还在版权期内，只放伴奏；竖笛谱要自己放进 `user/songs/竖笛`，名字叫「Peaches」。
+
 ## [0.14.6] - 2026-12-21
 
 ### 新增
@@ -230,7 +237,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.14.6...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.14.7...HEAD
+[0.14.7]: https://github.com/antece1/betterPP/compare/v0.14.6...v0.14.7
 [0.14.6]: https://github.com/antece1/betterPP/compare/v0.14.5...v0.14.6
 [0.14.5]: https://github.com/antece1/betterPP/compare/v0.14.4...v0.14.5
 [0.14.4]: https://github.com/antece1/betterPP/compare/v0.14.3...v0.14.4
