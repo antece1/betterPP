@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.14.5] - 2026-12-21
+
 ### 修复
 
 - 递茶：「完美」的和煦花果茶左下角有厨师帽角标，以前认不出来，会一直往下翻、说没看到花果茶。
@@ -220,7 +222,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.14.4...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.14.5...HEAD
+[0.14.5]: https://github.com/antece1/betterPP/compare/v0.14.4...v0.14.5
 [0.14.4]: https://github.com/antece1/betterPP/compare/v0.14.3...v0.14.4
 [0.14.3]: https://github.com/antece1/betterPP/compare/v0.14.2...v0.14.3
 [0.14.2]: https://github.com/antece1/betterPP/compare/v0.14.1...v0.14.2
