@@ -747,6 +747,12 @@ def test_every_builtin_song_has_a_test() -> None:
         "不得不爱（吉他伴奏）",
         "不得不爱（沙锤伴奏）",
         "不得不爱（架子鼓伴奏）",
+        "For River（吉他伴奏）",
+        "For River（沙锤伴奏）",
+        "For River（架子鼓伴奏）",
+        "Peaches（吉他伴奏）",
+        "Peaches（沙锤伴奏）",
+        "Peaches（架子鼓伴奏）",
         "I Really Want to Stay at Your House（完全版·吉他伴奏）",
         "I Really Want to Stay at Your House（完全版·沙锤伴奏）",
         "I Really Want to Stay at Your House（完全版·架子鼓伴奏）",
@@ -1118,6 +1124,9 @@ def test_copyrighted_full_versions_only_accompaniments(song: str, bpm: int, beat
         ("One Last Kiss", 110, [4.0] * 119),
         ("Moon River", 96, [3.0] * 48),
         ("不得不爱", 80, [4.0] * 55),
+        ("Peaches", 90, [4.0] * 69),
+        # 第 30 小节 5/4，第 37 小节 3/4
+        ("For River", 120, [4.0] * 29 + [5.0] + [4.0] * 6 + [3.0] + [4.0] * 31),
     ],
 )
 def test_copyrighted_songs_only_accompaniments_line_up(song: str, bpm: int, bar_beats: list[float]) -> None:
