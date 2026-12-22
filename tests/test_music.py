@@ -738,6 +738,15 @@ def test_every_builtin_song_has_a_test() -> None:
         "One Last Kiss（吉他伴奏）",
         "One Last Kiss（沙锤伴奏）",
         "One Last Kiss（架子鼓伴奏）",
+        "Moon River（吉他伴奏）",
+        "Moon River（沙锤伴奏）",
+        "Moon River（架子鼓伴奏）",
+        "Perfect（完全版·吉他伴奏）",
+        "Perfect（完全版·沙锤伴奏）",
+        "Perfect（完全版·架子鼓伴奏）",
+        "不得不爱（吉他伴奏）",
+        "不得不爱（沙锤伴奏）",
+        "不得不爱（架子鼓伴奏）",
         "I Really Want to Stay at Your House（完全版·吉他伴奏）",
         "I Really Want to Stay at Your House（完全版·沙锤伴奏）",
         "I Really Want to Stay at Your House（完全版·架子鼓伴奏）",
@@ -1086,6 +1095,7 @@ def test_wonderwall_only_accompaniments() -> None:
         ("龙猫（完全版）", 96, 344),
         ("哈尔的移动城堡（完全版）", 120, 219),
         ("I Really Want to Stay at Your House（完全版）", 128, 524),
+        ("Perfect（完全版）", 95, 459),
     ],
 )
 def test_copyrighted_full_versions_only_accompaniments(song: str, bpm: int, beats: float) -> None:
@@ -1106,6 +1116,8 @@ def test_copyrighted_full_versions_only_accompaniments(song: str, bpm: int, beat
         # 6/8 拍，一拍 = 八分音符，74 小节
         ("Time Machine", 120, [6.0] * 74),
         ("One Last Kiss", 110, [4.0] * 119),
+        ("Moon River", 96, [3.0] * 48),
+        ("不得不爱", 80, [4.0] * 55),
     ],
 )
 def test_copyrighted_songs_only_accompaniments_line_up(song: str, bpm: int, bar_beats: list[float]) -> None:
