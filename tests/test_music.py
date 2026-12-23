@@ -756,6 +756,9 @@ def test_every_builtin_song_has_a_test() -> None:
         "We Are the World（吉他伴奏）",
         "We Are the World（沙锤伴奏）",
         "We Are the World（架子鼓伴奏）",
+        "兰亭序（吉他伴奏）",
+        "兰亭序（沙锤伴奏）",
+        "兰亭序（架子鼓伴奏）",
         "I Really Want to Stay at Your House（完全版·吉他伴奏）",
         "I Really Want to Stay at Your House（完全版·沙锤伴奏）",
         "I Really Want to Stay at Your House（完全版·架子鼓伴奏）",
@@ -1130,6 +1133,8 @@ def test_copyrighted_full_versions_only_accompaniments(song: str, bpm: int, beat
         ("Peaches", 90, [4.0] * 69),
         # 第 43 小节 2/4
         ("We Are the World", 72, [4.0] * 42 + [2.0] + [4.0] * 3),
+        # 反复展开后第 65 小节 2/4
+        ("兰亭序", 76, [4.0] * 64 + [2.0] + [4.0] * 14),
         # 第 30 小节 5/4，第 37 小节 3/4
         ("For River", 120, [4.0] * 29 + [5.0] + [4.0] * 6 + [3.0] + [4.0] * 31),
     ],
