@@ -759,6 +759,9 @@ def test_every_builtin_song_has_a_test() -> None:
         "兰亭序（吉他伴奏）",
         "兰亭序（沙锤伴奏）",
         "兰亭序（架子鼓伴奏）",
+        "月亮代表我的心（吉他伴奏）",
+        "月亮代表我的心（沙锤伴奏）",
+        "月亮代表我的心（架子鼓伴奏）",
         "I Really Want to Stay at Your House（完全版·吉他伴奏）",
         "I Really Want to Stay at Your House（完全版·沙锤伴奏）",
         "I Really Want to Stay at Your House（完全版·架子鼓伴奏）",
@@ -1135,6 +1138,7 @@ def test_copyrighted_full_versions_only_accompaniments(song: str, bpm: int, beat
         ("We Are the World", 72, [4.0] * 42 + [2.0] + [4.0] * 3),
         # 反复展开后第 65 小节 2/4
         ("兰亭序", 76, [4.0] * 64 + [2.0] + [4.0] * 14),
+        ("月亮代表我的心", 72, [4.0] * 66),
         # 第 30 小节 5/4，第 37 小节 3/4
         ("For River", 120, [4.0] * 29 + [5.0] + [4.0] * 6 + [3.0] + [4.0] * 31),
     ],
