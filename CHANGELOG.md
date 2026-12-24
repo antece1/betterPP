@@ -4,6 +4,16 @@
 
 ## [未发布]
 
+## [0.15.0] - 2026-12-24
+
+### 新增
+
+- 内置《月亮代表我的心》（孙仪词，汤尼曲）的三个伴奏：吉他、沙锤、架子鼓（4/4 拍，速度 72、66 小节，约 3 分 40 秒，吉他带长音）。原曲还在版权期内，只放伴奏；竖笛谱要自己放进 `user/songs/竖笛`，名字叫「月亮代表我的心」。
+
+### 变更
+
+- 《For River（吉他伴奏）》改成长音：半秒以上的和弦按住不放，到下一个和弦前才松开。
+
 ## [0.14.9] - 2026-12-22
 
 ### 新增
@@ -249,7 +259,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.14.9...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/antece1/betterPP/compare/v0.14.9...v0.15.0
 [0.14.9]: https://github.com/antece1/betterPP/compare/v0.14.8...v0.14.9
 [0.14.8]: https://github.com/antece1/betterPP/compare/v0.14.7...v0.14.8
 [0.14.7]: https://github.com/antece1/betterPP/compare/v0.14.6...v0.14.7
