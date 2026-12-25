@@ -4,6 +4,18 @@
 
 ## [未发布]
 
+## [0.16.0] - 2026-12-24
+
+### 新增
+
+- 试听：「音乐」页不用开游戏就能把选中的曲子放出来，可以只听一个乐器，也可以竖笛、吉他、沙锤、架子鼓一起听。音高、节奏、长音按不按住跟游戏里一样，音色是合成的。
+- 手动调音：打开选中的曲子，一格一格看到每个音，边听边改——上下拖换音，左右拖挪时间，拖右边缘改长短，双击空格子加音，还能改速度、开关长音；能撤销。改一个音，别的音不会跟着错位。改好的另存在 `user/songs/<乐器>/调音`，盖过原来的；原版不动，点「恢复原版」就换回来。
+- 新手说明：[音乐使用说明](https://github.com/antece1/betterPP/blob/main/docs/音乐使用说明.md)，讲怎么试听、怎么调音、存在哪、谱子怎么写。
+
+### 修复
+
+- 「使用乐器」选了沙锤或架子鼓，重开程序后不再变回竖笛。
+
 ## [0.15.1] - 2026-12-24
 
 ### 新增
@@ -270,7 +282,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.15.1...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/antece1/betterPP/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/antece1/betterPP/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/antece1/betterPP/compare/v0.14.9...v0.15.0
 [0.14.9]: https://github.com/antece1/betterPP/compare/v0.14.8...v0.14.9
