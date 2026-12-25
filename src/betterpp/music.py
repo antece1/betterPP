@@ -66,6 +66,7 @@ HOLD_RELEASE_EARLY = 0.05  # 提前这么久松开，下一个音是同一个键
 HOLD_GRACE = 0.4
 BAND_LOOK_AHEAD = 0.4  # 乐队：到点前多久看最后一眼演奏界面（之后第一个音直接按，不再截图）
 SONGS_DIR = user_dir() / "songs"  # 自己加的曲子（.txt），每种乐器一个子文件夹
+TUNED_DIR = "调音"  # 手动调过音的曲子放在每种乐器文件夹下的这个子文件夹里，盖过同名的（见 tune）
 RECORDER = "竖笛"
 GUITAR = "吉他"
 MARACAS = "沙锤"
@@ -2805,15 +2806,16 @@ def is_accompaniment(name: str) -> bool:
 
 def all_songs(instrument: str = RECORDER, folder: Path | None = None) -> tuple[dict[str, Song], list[str]]:
     """这种乐器的内置曲子 + 它的曲子文件夹里的 .txt（竖笛还读直接放在 songs 里的）。
-    返回 (曲子, 读不了的文件说明)。和内置重名的文件不读。"""
+    返回 (曲子, 读不了的文件说明)。和内置重名的文件不读；「调音」子文件夹里的盖过同名的。"""
     root = SONGS_DIR if folder is None else folder
     songs = {name: song for name, song in SONGS.items() if song.instrument == instrument}
     errors: list[str] = []
     paths = sorted(songs_dir(instrument, root).glob("*.txt"))
     if instrument == RECORDER:
         paths = sorted(root.glob("*.txt")) + paths
-    for path in paths:
-        if path.stem in songs:
+    tuned = sorted((songs_dir(instrument, root) / TUNED_DIR).glob("*.txt"))
+    for path in [*paths, *tuned]:
+        if path.stem in songs and path not in tuned:
             errors.append(f"{path.name}：和已有的曲子重名，没读")
             continue
         try:

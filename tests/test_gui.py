@@ -615,3 +615,56 @@ def test_band_shift_half_ping() -> None:
     assert gui.band_shift(0, 0) == 0
     assert gui.band_shift(120, 0) == pytest.approx(-0.06)  # ping 120：提前 60 毫秒
     assert gui.band_shift(120, 30) == pytest.approx(-0.03)
+
+
+@pytest.fixture
+def quiet(window: gui.App, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> gui.App:
+    """不真的出声、曲子文件夹是空的。"""
+    from betterpp import music
+
+    monkeypatch.setattr(music, "SONGS_DIR", tmp_path)
+    window.preview = gui.preview.PreviewPlayer(lambda _w: True)
+    window._reload_songs()
+    return window
+
+
+def test_music_listen_buttons(quiet: gui.App) -> None:
+    quiet.listen_btn.click()
+    assert quiet.preview.owner == "song" and quiet.listen_btn.text() == "停止试听"
+    quiet.listen_band_btn.click()  # 换成一起听
+    assert quiet.preview.owner == "band" and quiet.listen_btn.text() == "试听"
+    quiet.listen_band_btn.click()
+    assert quiet.preview.owner == "" and quiet.listen_band_btn.text() == "四个乐器一起听"
+
+
+def test_music_tune_window(quiet: gui.App) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from betterpp import music, tune
+
+    quiet._tune()
+    w = quiet.tune_window
+    assert w is not None and not w.dirty and not w.restore_btn.isEnabled()
+    before = w.events
+    # 第一个音 1 拖到 3
+    box = w.roll._block(w.events[0], 1).center().toPoint()
+    left = Qt.MouseButton.LeftButton
+    QTest.mousePress(w.roll, left, pos=box)
+    QTest.mouseMove(w.roll, box - QPoint(0, 2 * 34))
+    QTest.mouseRelease(w.roll, left, pos=box - QPoint(0, 2 * 34))
+    assert w.events[0].keys == (3,) and w.events[1:] == before[1:] and w.dirty
+    w.undo()
+    assert w.events == before and not w.dirty
+    w.redo()
+    w.ask = lambda: "cancel"
+    assert not w.close()  # 没保存，选了「接着改」
+    w._toggle(4.0)
+    assert quiet.preview.owner == "tune" and w.play_btn.text() == "停止" and w.roll.playhead == pytest.approx(4.0, abs=0.3)
+    w._toggle(0.0)
+    assert quiet.preview.owner == "" and w.roll.playhead is None
+    assert w.save() and not w.dirty and w.restore_btn.isEnabled()
+    assert tune.to_events(quiet._chosen_song().score)[0][0].keys == (3,)  # 演奏的就是调过的
+    w._restore()
+    assert w.events == before and quiet._chosen_song() == music.SONGS["小星星"]
+    assert w.close()

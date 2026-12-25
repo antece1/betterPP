@@ -70,7 +70,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     )
     from qfluentwidgets import FluentIcon as FIF
 
-from betterpp import __version__, hotkey, nettime, win32
+from betterpp import __version__, hotkey, nettime, preview, win32
 from betterpp.config import (
     ADVANCE_CLICK,
     ADVANCE_F,
@@ -88,9 +88,11 @@ from betterpp.config import (
 from betterpp.engine import Engine
 from betterpp.game_start import GAME_EXE, find_game_exe
 from betterpp.logfile import LOG_DIR, LogFile, stamp
-from betterpp.music import INSTRUMENTS, all_songs, is_accompaniment, songs_dir, sorted_songs
+from betterpp.music import INSTRUMENTS, Song, all_songs, is_accompaniment, songs_dir, sorted_songs
 from betterpp.ocr import ocr_available
 from betterpp.overlay import LogOverlay
+from betterpp.tune import tuned_path
+from betterpp.tune_gui import TuneWindow
 
 REPO_URL = "https://github.com/antece1/betterPP"
 ACCENT = "#e6a23c"  # 跟游戏里按钮的暖黄色搭
@@ -1000,6 +1002,31 @@ class App(FluentWindow):
             "选了伴奏就弹伴奏、不弹上面的曲子（乐队里配别人的主旋律）；名字里有「伴奏」的曲子都在这里",
             self.music_accomp,
         )
+        self.preview = preview.PreviewPlayer()
+        self.tune_window: TuneWindow | None = None
+        self.listen_btn = PushButton(FIF.HEADPHONE, "试听")
+        self.listen_btn.clicked.connect(lambda: self._listen("song"))
+        self.listen_band_btn = PushButton(FIF.PEOPLE, "四个乐器一起听")
+        self.listen_band_btn.clicked.connect(lambda: self._listen("band"))
+        listen_row = QWidget()
+        listen_layout = QHBoxLayout(listen_row)
+        listen_layout.setContentsMargins(0, 0, 0, 0)
+        listen_layout.addWidget(self.listen_btn)
+        listen_layout.addWidget(self.listen_band_btn)
+        self.music_card.addGroup(
+            FIF.HEADPHONE,
+            "试听",
+            "不用开游戏，直接在电脑里放选中的曲子（选了伴奏就放伴奏）；音高和节奏跟游戏里一样，音色是合成的",
+            listen_row,
+        )
+        self.tune_btn = PushButton(FIF.EDIT, "手动调音")
+        self.tune_btn.clicked.connect(self._tune)
+        self.music_card.addGroup(
+            FIF.EDIT,
+            "调音",
+            "哪个音听着奇怪就自己改：看着每个音边听边拖。改好的另存一份，原版不动，随时能恢复",
+            self.tune_btn,
+        )
         songs_btn = PushButton(FIF.FOLDER, "打开曲子文件夹")
         songs_btn.clicked.connect(self._open_songs)
         reload_btn = PushButton(FIF.SYNC, "重新读取")
@@ -1348,6 +1375,52 @@ class App(FluentWindow):
         self._log(f"{instrument}的曲子：{'、'.join(names) or '还没有，打开曲子文件夹放 .txt'}")
         self._save_music()
 
+    def _chosen_song(self) -> Song | None:
+        """现在选着的：选了伴奏就是伴奏，没选就是曲子（和按「演奏」时弹的一样）。"""
+        music = self.config.music
+        return all_songs(music.instrument)[0].get(music.accompaniment or music.song)
+
+    def _listen(self, what: str) -> None:
+        """试听：what 是 song（只放选中的）或 band（四种乐器一起）；正在放就停下。"""
+        playing = self.preview.owner
+        self.preview.stop()
+        song = self._chosen_song()
+        if playing != what and song is not None:
+            parts = preview.band_parts(song.name) if what == "band" else {}
+            parts[song.instrument] = song
+            if what == "band" and len(parts) < len(INSTRUMENTS):
+                absent = "、".join(i for i in INSTRUMENTS if i not in parts)
+                self._log(f"试听《{preview.base_name(song.name)}》：没有{absent}的谱子，只放{'、'.join(parts)}")
+            speed = self.config.music.speed_percent / 100
+            if not self.preview.start(preview.mix([preview.render_part(s, speed) for s in parts.values()]), what):
+                self._log("试听放不出声音：看看电脑有没有接耳机 / 音箱")
+        self._update_listen()
+
+    def _update_listen(self) -> None:
+        self.preview.position()  # 放完了会自己收尾
+        owner = self.preview.owner
+        for button, what, text in (
+            (self.listen_btn, "song", "试听"),
+            (self.listen_band_btn, "band", "四个乐器一起听"),
+        ):
+            label = "停止试听" if owner == what else text
+            if button.text() != label:
+                button.setText(label)
+
+    def _tune(self) -> None:
+        """打开选中曲子的调音窗口；已经开着一个就先关掉它（没保存会问）。"""
+        song = self._chosen_song()
+        if song is None:
+            return
+        if self.tune_window is not None and not self.tune_window.close():
+            return
+        self.preview.stop()
+        tuned = tuned_path(song.instrument, song.name).exists()
+        self.tune_window = TuneWindow(song, self.preview, lambda: self.config.music.speed_percent / 100, tuned)
+        self.tune_window.setWindowIcon(self.windowIcon())
+        self.tune_window.saved.connect(self._reload_songs)
+        self.tune_window.show()
+
     def _play_music(self) -> None:
         # 和烹饪一样按按钮上显示的状态来
         if self.music_btn.property("playing"):
@@ -1685,6 +1758,7 @@ class App(FluentWindow):
             self.music_btn.setProperty("playing", playing)
             self.music_btn.setText("停止演奏" if playing else "演奏")
             self.music_btn.setIcon(FIF.PAUSE if playing else FIF.PLAY)
+        self._update_listen()
         self._update_band()
         sharing = st.sharing_tea
         if self.tea_btn.property("sharing") != sharing:
@@ -1726,6 +1800,10 @@ class App(FluentWindow):
         win32.force_foreground(hwnd)
 
     def closeEvent(self, e: QCloseEvent) -> None:
+        if self.tune_window is not None and not self.tune_window.close():
+            e.ignore()  # 调音没保存，选了「接着改」
+            return
+        self.preview.stop()
         self._closing = True
         self._timer.stop()
         self.overlay.close()
