@@ -476,7 +476,7 @@ _CHOICES = {
     "option_mode": {OPTION_FIRST, OPTION_LAST, OPTION_RANDOM, OPTION_NONE},
     "ui_theme": {THEME_DARK, THEME_LIGHT, THEME_AUTO},
     "target_quality": {"all", "gold_priority", "gold_only"},
-    "instrument": {"竖笛", "吉他"},
+    "instrument": {"竖笛", "吉他", "沙锤", "架子鼓"},
 }
 # 数值字段的范围
 _RANGES = {

@@ -387,3 +387,14 @@ def test_toggle_log_gets_f11_when_free(tmp_path: Path) -> None:
         json.dumps({"hotkey_version": 2, "hotkeys": {"toggle_all": "", "toggle_log": ""}}), encoding="utf-8"
     )
     assert AppConfig.load(path).hotkeys.toggle_log == ""
+
+
+def test_every_instrument_is_remembered(tmp_path) -> None:
+    from betterpp.config import AppConfig
+    from betterpp.music import INSTRUMENTS
+
+    for name in INSTRUMENTS:
+        config = AppConfig()
+        config.music.instrument = name
+        config.save(tmp_path / "config.json")
+        assert AppConfig.load(tmp_path / "config.json").music.instrument == name
