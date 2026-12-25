@@ -4,6 +4,12 @@
 
 ## [未发布]
 
+## [0.16.1] - 2026-12-24
+
+### 变更
+
+- 《明月几时有（吉他伴奏）》整首移高四度：竖笛只有一组 do 到 ti，原来的调里高低音折到一起，旋律走向是反的；移高以后基本都吹得到。竖笛谱要换成同样移高四度的，沙锤和架子鼓不变。
+
 ## [0.16.0] - 2026-12-24
 
 ### 新增
@@ -282,7 +288,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.16.0...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/antece1/betterPP/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/antece1/betterPP/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/antece1/betterPP/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/antece1/betterPP/compare/v0.14.9...v0.15.0
