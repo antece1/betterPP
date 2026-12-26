@@ -39,6 +39,10 @@ BUTTON_STABLE_CHECKS = 2
 RETRY_SECONDS = 5.0
 # 连续几帧都在游戏里才算进去了
 IN_GAME_STABLE_CHECKS = 3
+# 点了「进入游戏」以后过这么久，再按一次推进对话的键（引擎里按，见 Engine._press_after_enter）
+AFTER_ENTER_SECONDS = 10.0
+# 到点时游戏不在前台就等切回来；超过这么久还没按成就不按了
+AFTER_ENTER_GIVE_UP = 20.0
 # 认不出黄字按钮时，多久用文字识别看一次画面（文字识别要一两百毫秒）
 OCR_INTERVAL = 1.0
 # 文字识别的区域，1280x720 下的 (x, y, 宽, 高)
@@ -49,7 +53,8 @@ PROGRESS_ROI = (0, 480, 1280, 240)  # 下半屏：下载 / 加载进度
 # 含「取消」「退出」「稍后」的一律不点
 DIALOG_BUTTONS = ("开始下载", "立即更新", "立即下载", "确认下载", "下载", "更新", "确认", "确定", "重启")
 DIALOG_NEVER = ("取消", "退出", "稍后", "关闭")
-ENTER_BUTTONS = ("进入游戏", "点击进入", "开始游戏")
+FINAL_BUTTONS = ("进入游戏", "点击进入")  # 点了才真正进游戏的那个
+ENTER_BUTTONS = (*FINAL_BUTTONS, "开始游戏")
 PROGRESS_WORDS = ("下载", "更新", "加载", "解压", "校验", "资源", "%", "MB", "GB")
 # 进度日志最多多久记一次
 PROGRESS_LOG_SECONDS = 60.0
@@ -145,6 +150,7 @@ class AutoEnter:
         self._last_progress_log = -1e9
         self.done = False
         self.clicks = 0
+        self.entered_at: float | None = None  # 最近一次点「进入游戏」的时间；还没点过是 None
         self._button_seen = 0
         self._in_game_seen = 0
         self._last_click = -1e9
@@ -185,8 +191,14 @@ class AutoEnter:
         self._last_text = button.text
         self.clicks += 1
         self.progress_at = now
+        self._note_final(button.text, now)
         self.log(f"点「{button.text}」")
         return "enter-click"
+
+    def _note_final(self, text: str, now: float) -> None:
+        """点的是「进入游戏」就记下时间；「开始游戏」只是开始加载，不算。"""
+        if any(word in text for word in FINAL_BUTTONS):
+            self.entered_at = now
 
     # ------------------------------------------------------------ 文字识别兜底
 
@@ -216,6 +228,7 @@ class AutoEnter:
         self._last_text = text
         self.clicks += 1
         self.progress_at = now
+        self._note_final(text, now)
         self.log(f"点{where}的「{text}」（认字找到的） {point}")
         return "enter-click"
 

@@ -14,16 +14,16 @@ from betterpp import vision, win32
 from betterpp.auto_broadcast import AutoBroadcast
 from betterpp.auto_bug import AutoBug
 from betterpp.auto_catch import AutoCatch
-from betterpp.auto_dialogue import AutoDialogue
+from betterpp.auto_dialogue import VK_F, VK_SPACE, AutoDialogue
 from betterpp.auto_eat import AutoEat
 from betterpp.auto_fish import AutoFish
 from betterpp.auto_pick import AutoPick
 from betterpp.collect import CollectAll
-from betterpp.config import AppConfig
+from betterpp.config import ADVANCE_CLICK, ADVANCE_F, AppConfig
 from betterpp.cook import AutoCook
 from betterpp.daily_runner import DailyOneDragon, GameIO, JobThread
 from betterpp.footprint import FootprintClaim
-from betterpp.game_start import GAME_EXE, AutoEnter, find_game_exe
+from betterpp.game_start import AFTER_ENTER_GIVE_UP, AFTER_ENTER_SECONDS, GAME_EXE, AutoEnter, find_game_exe
 from betterpp.music import INSTRUMENT_TEMPLATES, MusicPlayer, all_songs
 from betterpp.ocr import RapidOcrReader, ocr_available
 from betterpp.shop import BuyAnchor
@@ -207,6 +207,12 @@ class Engine(threading.Thread):
         self._enter_saw_window = False
         self._enter_focused = False
         self._enter_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(self._enter is not None))
+        # 点了「进入游戏」以后到这个时间按一次推进对话的键；None = 没有要按的。
+        # 单独记：不到 10 秒就认出进了游戏的话 _enter 已经是 None 了，这一下照样要按
+        self._after_enter_due: float | None = None
+        self._after_enter_sink = win32.SendInputSink(
+            self._geometry, lambda: self._can_send(self._after_enter_due is not None)
+        )
         # 领取络米足迹：同样只在截图线程里跑，界面 / 热键只发请求
         self._claim_request = threading.Event()
         self._claim_cancel = threading.Event()
@@ -309,15 +315,12 @@ class Engine(threading.Thread):
 
     def toggle_all(self) -> None:
         """自动对话、自动拾取、跳过新捕获、自动吃饭、跳过每日广播：有任何一个开着就全关，都关着就全开。
+        只剩跳过每日广播开着时算「都关着」：它每次启动都会自己打开，不然第一下按的总是全关。
         半自动捕虫不算在里面：一打开就会按住 Tab 换捕虫网。"""
         with self._toggle_lock:
             cfg = self.config
             on = not (
-                cfg.auto_dialogue.enabled
-                or cfg.auto_pick.enabled
-                or cfg.auto_catch.enabled
-                or cfg.auto_eat.enabled
-                or cfg.auto_broadcast.enabled
+                cfg.auto_dialogue.enabled or cfg.auto_pick.enabled or cfg.auto_catch.enabled or cfg.auto_eat.enabled
             )
             self._set(dialogue=on, pick=on, catch=on, eat=on, broadcast=on)
 
@@ -504,6 +507,7 @@ class Engine(threading.Thread):
         """处理开始 / 取消请求，检查超时、窗口有没有被关掉。"""
         if self._cancel_request.is_set():
             self._cancel_request.clear()
+            self._after_enter_due = None
             if self._enter is not None:
                 self._end_start("已停止自动进入游戏")
         if self._start_request.is_set():
@@ -531,6 +535,43 @@ class Engine(threading.Thread):
                 win32.bring_to_front(self._hwnd)
         elif self._enter_saw_window:
             self._end_start("游戏窗口关了，停止自动进入游戏（更新完要重启的话，再点一次「启动游戏」）")
+
+    def _press_after_enter(self, width: int) -> None:
+        """点了「进入游戏」10 秒后按一次推进对话的键（跟「推进对话」的设置一样，自动对话关着也按）。只按一次。"""
+        due = self._after_enter_due
+        if due is None:
+            return
+        now = time.monotonic()
+        busy = (
+            self._daily,
+            self._patrol,
+            self._music,
+            self._cook,
+            self._fish,
+            self._buy,
+            self._tea,
+            self._collect,
+            self._claim,
+        )
+        if any(job is not None for job in busy) or now > due + AFTER_ENTER_GIVE_UP:
+            # 已经在游戏里做别的事了，或者一直切在别的窗口：这时候再按只会打乱
+            self._after_enter_due = None
+            return
+        if now < due:
+            return
+        mode = self.config.auto_dialogue.advance
+        if mode == ADVANCE_CLICK:
+            s = width / vision.BASE_W
+            x, y = vision.BOX_CENTER
+            name, sent = "左键", self._after_enter_sink.click(round(x * s), round(y * s))
+        elif mode == ADVANCE_F:
+            name, sent = "F", self._after_enter_sink.press_key(VK_F)
+        else:
+            name, sent = "空格", self._after_enter_sink.press_key(VK_SPACE)
+        if sent:  # 游戏不在前台发不出去：下一轮再试
+            self._after_enter_due = None
+            self.status.last_action = "after-enter"
+            self.log(f"点「进入游戏」{AFTER_ENTER_SECONDS:.0f} 秒了，按一次{name}")
 
     # ------------------------------------------------------------ 领取络米足迹
 
@@ -1485,6 +1526,7 @@ class Engine(threading.Thread):
         if not self._warned_ratio and abs(win.width / win.height - 16 / 9) > 0.02:
             self._warned_ratio = True
             self.log(f"游戏窗口是 {win.width}x{win.height}，不是 16:9，识别可能不准")
+        self._press_after_enter(win.width)
         if self._daily is not None or self._patrol is not None or self._music is not None:
             return  # 每日一条龙 / 巡逻钓鱼 / 自动演奏自己截图、自己按键；别的功能先停下，免得空格 / F 打乱它
         entering = self._enter is not None
@@ -1591,9 +1633,12 @@ class Engine(threading.Thread):
             elif not self._claim.waiting:
                 return
         if self._enter is not None:
+            clicked_at = self._enter.entered_at
             action = self._enter.on_frame(frame)
             if action:
                 st.last_action = action
+            if self._enter.entered_at is not None and self._enter.entered_at != clicked_at:
+                self._after_enter_due = self._enter.entered_at + AFTER_ENTER_SECONDS  # 没点上又点了一次的话重新算
             if self._enter.done:
                 # 设置里的「进游戏后自动领」只在真的点过开始界面按钮时才领：
                 # 点「启动游戏」时游戏本来就在大世界里的话，不要突然打开手机

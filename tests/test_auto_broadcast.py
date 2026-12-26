@@ -169,5 +169,23 @@ def test_engine_toggle_broadcast() -> None:
     assert cfg.auto_broadcast.enabled and cfg.auto_dialogue.enabled
     for name in ("dialogue", "pick", "catch", "eat"):
         engine.set_enabled(**{name: False})
-    engine.toggle_all()  # 只剩跳过每日广播开着 → 也算「有开着的」，全关
-    assert not cfg.auto_broadcast.enabled
+    engine.toggle_all()  # 只剩跳过每日广播开着（刚启动时就是这样）→ 算「都关着」，全开
+    assert cfg.auto_broadcast.enabled and cfg.auto_dialogue.enabled
+
+
+@pytest.mark.parametrize("nogui", [False, True])
+def test_turned_on_at_every_start(monkeypatch: pytest.MonkeyPatch, nogui: bool) -> None:
+    """上次关着存下来的，重新启动也是开的。"""
+    from betterpp import __main__ as app
+    from betterpp import gui
+
+    cfg = AppConfig()
+    cfg.auto_broadcast.enabled = False
+    started: list[bool] = []
+    monkeypatch.setattr(AppConfig, "load_checked", classmethod(lambda _cls: (cfg, False)))
+    monkeypatch.setattr(app, "_log_errors_to_file", lambda: None)
+    monkeypatch.setattr(app, "_nogui", lambda c, _start: started.append(c.auto_broadcast.enabled))
+    monkeypatch.setattr(gui, "main", lambda c, _start: started.append(c.auto_broadcast.enabled))
+    monkeypatch.setattr(app.sys, "argv", ["betterpp", *(["--nogui"] if nogui else [])])
+    app.main()
+    assert started == [True]

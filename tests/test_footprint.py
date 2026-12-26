@@ -511,6 +511,7 @@ class FakeEnter:
         self.done = False
         self.clicks = clicks
         self.progress_at = 0.0  # 引擎拿它算超时
+        self.entered_at: float | None = None  # 没点过「进入游戏」
 
     def on_frame(self, _frame: np.ndarray) -> str | None:
         self.done = True

@@ -233,6 +233,8 @@ def main() -> None:
     from betterpp.config import AppConfig
 
     config, can_save = AppConfig.load_checked()
+    # 跳过每日广播每次启动都打开：「全部开关」会顺带把它关掉并存进设置，下次进游戏碰到广播就不跳了
+    config.auto_broadcast.enabled = True
     if can_save:
         try:
             config.save()  # 把缺的字段补上，方便手动改
