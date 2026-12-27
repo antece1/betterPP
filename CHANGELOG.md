@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.17.0] - 2026-12-26
+
 ### 新增
 
 - 内置《恋爱的条件 Love Options》（BESTie）的三个伴奏：吉他、沙锤、架子鼓（4/4 拍，速度 122、97 小节，约 3 分 11 秒）。原曲还在版权期内，只放伴奏；竖笛谱要自己放进 `user/songs/竖笛`，名字写「恋爱的条件」，按移低五度的写法才和吉他合得上。
@@ -297,7 +299,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.16.1...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/antece1/betterPP/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/antece1/betterPP/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/antece1/betterPP/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/antece1/betterPP/compare/v0.15.0...v0.15.1
