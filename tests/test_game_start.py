@@ -10,14 +10,7 @@ import pytest
 from betterpp import game_start, vision
 from betterpp.config import AppConfig
 from betterpp.engine import Engine
-from betterpp.game_start import (
-    AFTER_ENTER_GIVE_UP,
-    AFTER_ENTER_SECONDS,
-    GAME_EXE,
-    RETRY_SECONDS,
-    AutoEnter,
-    find_game_exe,
-)
+from betterpp.game_start import GAME_EXE, RETRY_SECONDS, AutoEnter, find_game_exe
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -469,51 +462,57 @@ def test_quick_start_stops_after_six_timeouts_even_if_progress_flickers(monkeypa
     assert not engine.status.starting and "下载 / 加载还没完" in logs[-1]
 
 
-# ------------------------------------------------------------ 点「进入游戏」10 秒后按一次推进键
+# ------------------------------------------------------------ 刚进游戏的每日广播
 
 
-def test_records_only_the_final_click() -> None:
-    """「开始游戏」不算，「进入游戏」才算；没点上又点一次就重新算。"""
-    enter, _, clock = make()
-    enter.on_frame(START)
-    enter.on_frame(START)
-    assert enter.clicks == 1 and enter.entered_at is None
-    enter.on_frame(ENTER)
-    enter.on_frame(ENTER)
-    assert enter.entered_at == clock.t
-    clock.t += RETRY_SECONDS + 0.1
-    enter.on_frame(ENTER)
-    assert enter.entered_at == clock.t
-    by_text, _, clock, reader, _ = make_reading()
-    reader.enter = [("点击进入", (120, 30, 80, 30))]
-    by_text.on_frame(DARK)
-    assert by_text.entered_at == clock.t
+class SlowReader(FakeReader):
+    """认一次字要一秒多（2560 画面实测 1.3 秒）。"""
+
+    def __init__(self, clock: Clock) -> None:
+        super().__init__()
+        self.clock = clock
+        self.calls = 0
+
+    def lines(self, crop: np.ndarray) -> list[tuple[str, tuple[int, int, int, int]]]:
+        self.calls += 1
+        self.clock.t += 0.65
+        return []
 
 
-class KeySink:
-    def __init__(self) -> None:
-        self.sent: list[object] = []
-        self.allow = True
+def test_slow_ocr_does_not_run_on_every_frame() -> None:
+    """认字比间隔还慢时，也要认完再歇一秒：不然每一帧都在认字，别的功能一直轮不到。"""
+    clock = Clock()
+    reader = SlowReader(clock)
+    enter = AutoEnter(FakeSink(), clock=clock, reader=reader, ocr_dialogs=False)
+    enter.on_frame(DARK)
+    calls = reader.calls
+    assert calls == 2
+    clock.t += 0.9
+    enter.on_frame(DARK)
+    assert reader.calls == calls
+    clock.t += 0.2
+    enter.on_frame(DARK)
+    assert reader.calls > calls
 
-    def press_key(self, vk: int) -> bool:
-        if self.allow:
-            self.sent.append(vk)
-        return self.allow
 
-    def click(self, x: int, y: int) -> bool:
-        if self.allow:
-            self.sent.append((x, y))
-        return self.allow
-
-
-def make_ticking(monkeypatch: pytest.MonkeyPatch) -> tuple[Engine, AppConfig, KeySink, Clock, list[np.ndarray]]:
-    """能一轮轮跑 _tick 的引擎：窗口、截图、时间都是假的，别的功能全关。"""
+def test_broadcast_after_entering_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """还在「自动进入游戏」、认字又慢的时候碰到每日广播：照样翻；不算已经进到大世界，翻完也不再认字。"""
     from betterpp import engine as engine_mod
 
     engine, cfg, _, _ = make_engine(monkeypatch, running=True)
-    for section in (cfg.auto_dialogue, cfg.auto_pick, cfg.auto_catch, cfg.auto_eat, cfg.auto_broadcast):
+    for section in (cfg.auto_dialogue, cfg.auto_pick, cfg.auto_catch, cfg.auto_eat):
         section.enabled = False
-    clock, sink, screen = Clock(), KeySink(), [ENTER]
+    clock, screen, sent = Clock(), [load("broadcast")], []
+
+    class Sink:
+        def click(self, x: int, y: int) -> bool:
+            sent.append((x, y))
+            return True
+
+        def press_key(self, vk: int) -> bool:
+            sent.append(vk)
+            return True
+
     monkeypatch.setattr(engine_mod.time, "monotonic", clock)
     monkeypatch.setattr(engine_mod.win32, "is_foreground", lambda _h: True)
     monkeypatch.setattr(engine_mod.win32, "is_minimized", lambda _h: False)
@@ -522,61 +521,23 @@ def make_ticking(monkeypatch: pytest.MonkeyPatch) -> tuple[Engine, AppConfig, Ke
     monkeypatch.setattr(engine, "_geometry", lambda: engine_mod.win32.GameWindow(1, 0, 0, 1280, 720))
     monkeypatch.setattr(engine._capture, "grab", lambda _win: screen[0])
     engine._hwnd = 1
-    engine._enter_sink = FakeSink()  # type: ignore[assignment]
-    engine._after_enter_sink = sink  # type: ignore[assignment]
-    engine._reader = None
+    engine.broadcast.sink = Sink()
+    engine.broadcast.clock = clock
+    reader = SlowReader(clock)
+    engine._reader = reader
     engine.quick_start()
     engine._check_start()
     assert engine._enter is not None
     engine._enter.clock = clock
-    engine._tick()
-    engine._tick()
-    assert engine._after_enter_due == clock.t + AFTER_ENTER_SECONDS
-    return engine, cfg, sink, clock, screen
-
-
-@pytest.mark.parametrize(("mode", "sent"), [("space", 0x20), ("f", 0x46), ("click", (640, 610))])
-def test_presses_advance_key_once_after_ten_seconds(monkeypatch: pytest.MonkeyPatch, mode: str, sent: object) -> None:
-    engine, cfg, sink, clock, screen = make_ticking(monkeypatch)
-    cfg.auto_dialogue.advance = mode
-    screen[0] = BLACK
-    clock.t += AFTER_ENTER_SECONDS - 0.1
-    engine._tick()
-    assert sink.sent == []
-    clock.t += 0.2
-    for _ in range(3):
+    for _ in range(20):
         engine._tick()
-    assert sink.sent == [sent]
-
-
-def test_press_still_happens_when_game_loads_quickly(monkeypatch: pytest.MonkeyPatch) -> None:
-    """不到 10 秒就进了游戏、别的功能全关着：到点照样按；到点时发不出去就等能发了再按。"""
-    engine, _, sink, clock, screen = make_ticking(monkeypatch)
+        clock.t += 0.05
+    assert sent[:2] == [(640, 610), 0x20] and len(sent) >= 3
+    assert engine._enter is not None and reader.calls == 0
+    screen[0] = BLACK
+    engine._tick()
+    assert reader.calls == 0
     screen[0] = WORLD
     for _ in range(3):
         engine._tick()
     assert engine._enter is None
-    sink.allow = False
-    clock.t += AFTER_ENTER_SECONDS + 1
-    engine._tick()
-    sink.allow = True
-    engine._tick()
-    engine._tick()
-    assert sink.sent == [0x20]
-
-
-@pytest.mark.parametrize("why", ["cancel", "busy", "late"])
-def test_press_is_dropped(monkeypatch: pytest.MonkeyPatch, why: str) -> None:
-    """按了停止、已经开始做别的事、切走太久：不按了。"""
-    engine, _, sink, clock, screen = make_ticking(monkeypatch)
-    screen[0] = BLACK
-    clock.t += AFTER_ENTER_SECONDS + 1
-    if why == "cancel":
-        engine.cancel_start()
-    elif why == "busy":
-        engine._daily = object()  # type: ignore[assignment]
-        monkeypatch.setattr(engine, "_check_daily", lambda: None)
-    else:
-        clock.t += AFTER_ENTER_GIVE_UP
-    engine._tick()
-    assert engine._after_enter_due is None and sink.sent == []

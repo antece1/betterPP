@@ -136,7 +136,7 @@ FEATURES = [
     ("catch", FIF.MESSAGE, "跳过新捕获", "「抓到了！」「上钩了！」「网到了！」气泡自动关掉", "toggle_catch"),
     ("bug", FIF.PIN, "半自动捕虫", "换上捕虫网；自己走到虫子旁边，出现黄色标记就挥网", "toggle_bug"),
     ("eat", FIF.CAFE, "自动吃饭", "弹出「没有力气时无法使用工具」就按一下 Z 吃快捷栏里的食物", "toggle_eat"),
-    ("broadcast", FIF.MEGAPHONE, "跳过每日广播", "每日广播的对话框出来就一直按空格翻完", "toggle_broadcast"),
+    ("broadcast", FIF.MEGAPHONE, "跳过每日广播", "每日广播的对话框出来就自动点击翻完", "toggle_broadcast"),
 ]
 WARN_COLOR = "#e5484d"
 
@@ -434,6 +434,15 @@ class App(FluentWindow):
         self.on_launch.checkedChanged.connect(self._save_quick_start)
         self.start_card.addGroup(
             FIF.POWER_BUTTON, "打开 BetterPP 时启动游戏", "也可以用 betterpp --start", self.on_launch
+        )
+        # 和「功能」页、下面的「跳过每日广播」是同一个开关，放这里是因为一进游戏就会碰到
+        self.start_broadcast = _switch(self.config.auto_broadcast.enabled)
+        self.start_broadcast.checkedChanged.connect(lambda on: self._set_feature("broadcast", on))
+        self.start_card.addGroup(
+            FIF.MEGAPHONE,
+            "自动跳过每日播报",
+            "进游戏碰到每日播报就自动点击翻完；每次打开都是开的",
+            self.start_broadcast,
         )
         game.addSettingCard(self.start_card)
 
@@ -859,7 +868,7 @@ class App(FluentWindow):
         card = SwitchCard(
             FIF.MEGAPHONE,
             "跳过每日广播",
-            "每日广播（星空背景、下面深色对话框）出来就一直按空格往下翻，翻完自己停",
+            "每日广播（星空背景、下面深色对话框）出来就一直点击 / 按空格往下翻，翻完自己停",
             self.config.auto_broadcast.enabled,
         )
         card.switch.checkedChanged.connect(lambda on: self._set_feature("broadcast", on))
@@ -1691,6 +1700,7 @@ class App(FluentWindow):
         _set_switch(self.bug_card.switch, self._feature_on("bug"))
         _set_switch(self.eat_card.switch, self._feature_on("eat"))
         _set_switch(self.broadcast_card.switch, self._feature_on("broadcast"))
+        _set_switch(self.start_broadcast, self._feature_on("broadcast"))
 
     def _poll(self) -> None:
         while not self.logs.empty():

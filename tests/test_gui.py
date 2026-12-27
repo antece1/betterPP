@@ -383,7 +383,13 @@ def test_collect_all_button(window: gui.App) -> None:
 
 def test_broadcast_feature_card(window: gui.App) -> None:
     assert window.broadcast_card.switch.isChecked() and window.home_switches["broadcast"].switch.isChecked()
+    assert window.start_broadcast.isChecked()  # 「快速启动」里的是同一个开关
+    window.start_broadcast.setChecked(False)
+    assert not window.config.auto_broadcast.enabled and not window.broadcast_card.switch.isChecked()
+    window.start_broadcast.setChecked(True)
+    assert window.broadcast_card.switch.isChecked()
     window.broadcast_card.switch.setChecked(False)
+    assert not window.start_broadcast.isChecked()
     assert not window.config.auto_broadcast.enabled and not window.home_switches["broadcast"].switch.isChecked()
     assert "toggle_broadcast" in window._bindings()
     window.engine.toggle_broadcast()  # 热键线程里切回来：界面跟着变

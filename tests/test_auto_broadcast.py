@@ -1,4 +1,4 @@
-"""跳过每日广播：认每日广播的深橄榄色对话框，在就一直按空格。用假的时钟和假的键盘。
+"""跳过每日广播：认每日广播的深橄榄色对话框，在就轮着点击、按空格。用假的时钟和假的键盘。
 
 broadcast 是每日广播的截图（星空背景、桌子前面两个人，下面对话框里一句「嗒啦~」）。
 """
@@ -69,12 +69,17 @@ def test_half_drawn_bubble_is_not_bubble() -> None:
 
 class FakeSink:
     def __init__(self) -> None:
-        self.keys: list[int] = []
+        self.sent: list[object] = []
         self.allow = True
 
     def press_key(self, vk: int) -> bool:
         if self.allow:
-            self.keys.append(vk)
+            self.sent.append(vk)
+        return self.allow
+
+    def click(self, x: int, y: int) -> bool:
+        if self.allow:
+            self.sent.append((x, y))
         return self.allow
 
 
@@ -103,25 +108,26 @@ def feed(bc: AutoBroadcast, clock: Clock, frame: np.ndarray, seconds: float, ste
     return actions
 
 
-def test_presses_space_while_bubble_is_up() -> None:
+def test_clicks_then_presses_space_while_bubble_is_up() -> None:
     bc, sink, clock, logs = make()
     assert feed(bc, clock, BROADCAST, 0.05) == []  # 要连续两帧都看到
     actions = feed(bc, clock, BROADCAST, 3.0)
     # 至少隔 0.3 秒按一次：每 50ms 一帧时是第 6 或第 7 帧按，3 秒按 9~10 次
     assert 9 <= len(actions) <= 10 and set(actions) == {"broadcast"}
-    assert set(sink.keys) == {VK_SPACE}
-    assert logs == ["看到每日广播：一直按空格往下翻"]
+    click = (640, 610)  # 对话框里面；第一下是点击，后面和空格轮着来
+    assert sink.sent[:4] == [click, VK_SPACE, click, VK_SPACE] and set(sink.sent) == {click, VK_SPACE}
+    assert logs == ["看到每日广播：点一下，再一直往下翻"]
 
 
 def test_stops_and_logs_when_bubble_is_gone() -> None:
     bc, sink, clock, logs = make()
     feed(bc, clock, BROADCAST, 1.0)
-    pressed = len(sink.keys)
+    pressed = len(sink.sent)
     assert feed(bc, clock, WORLD, 1.0) == []  # 不在了就不按
     assert len(logs) == 1  # 还没满 1.5 秒：可能只是换镜头闪一下
     feed(bc, clock, WORLD, 1.0)
-    assert logs[-1] == f"每日广播放完了（按了 {pressed} 次空格）"
-    assert len(sink.keys) == pressed
+    assert logs[-1] == f"每日广播放完了（点击和空格一共 {pressed} 次）"
+    assert len(sink.sent) == pressed
 
 
 def test_short_flicker_is_same_broadcast() -> None:
@@ -129,7 +135,7 @@ def test_short_flicker_is_same_broadcast() -> None:
     feed(bc, clock, BROADCAST, 0.5)
     feed(bc, clock, WORLD, 0.3)  # 换镜头闪了一下
     assert feed(bc, clock, BROADCAST, 0.5)  # 接着按
-    assert logs == ["看到每日广播：一直按空格往下翻"]  # 还是同一段广播：没有再说一次「看到」，也没说「放完了」
+    assert logs == ["看到每日广播：点一下，再一直往下翻"]  # 还是同一段广播：没有再说一次「看到」，也没说「放完了」
 
 
 def test_single_frame_is_not_enough() -> None:
@@ -139,7 +145,7 @@ def test_single_frame_is_not_enough() -> None:
         clock.t += 0.05
         bc.on_frame(WORLD)
         clock.t += 0.05
-    assert sink.keys == []
+    assert sink.sent == []
 
 
 def test_interval_setting() -> None:

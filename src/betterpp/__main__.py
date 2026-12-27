@@ -90,7 +90,7 @@ def _check(paths: list[str], ocr: bool = False) -> None:
         if gifts:
             print(f"  礼物角标（一键领取会点，大世界里不点）：{gifts}")
         if vision.broadcast_bubble(frame):
-            print("  看到每日广播的对话框（跳过每日广播会一直按空格）")
+            print("  看到每日广播的对话框（跳过每日广播会一直点击 / 按空格）")
         cups = [] if vision.world_ui_visible(frame) else vision.find_tea_cups(frame)
         if cups:
             print(f"  背包里的和煦花果茶（递茶会点）：{cups}")

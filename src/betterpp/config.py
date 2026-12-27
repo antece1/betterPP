@@ -137,12 +137,12 @@ class AutoEatConfig:
 
 @dataclass
 class AutoBroadcastConfig:
-    """跳过每日广播：看到每日广播的深橄榄色对话框就一直按空格往下翻。"""
+    """跳过每日广播：看到每日广播的深橄榄色对话框就一直点击 / 按空格往下翻。"""
 
     enabled: bool = True
     # 对话框要连续几帧都在才开始按
     stable_checks: int = 2
-    # 两次按空格至少隔多久（打字中按一下补完这句，再按一下下一句）
+    # 两次点击 / 按空格至少隔多久（打字中按一下补完这句，再按一下下一句）
     interval_ms: int = 300
 
 
