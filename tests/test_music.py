@@ -768,6 +768,9 @@ def test_every_builtin_song_has_a_test() -> None:
         "明月几时有（吉他伴奏）",
         "明月几时有（沙锤伴奏）",
         "明月几时有（架子鼓伴奏）",
+        "恋爱的条件（吉他伴奏）",
+        "恋爱的条件（沙锤伴奏）",
+        "恋爱的条件（架子鼓伴奏）",
         "I Really Want to Stay at Your House（完全版·吉他伴奏）",
         "I Really Want to Stay at Your House（完全版·沙锤伴奏）",
         "I Really Want to Stay at Your House（完全版·架子鼓伴奏）",
@@ -1148,6 +1151,7 @@ def test_copyrighted_full_versions_only_accompaniments(song: str, bpm: int, beat
         # 反复展开后第 67 小节 2/4
         ("雪落下的声音", 88, [4.0] * 66 + [2.0] + [4.0] * 12),
         ("明月几时有", 60, [4.0] * 24),
+        ("恋爱的条件", 122, [4.0] * 97),
         # 第 30 小节 5/4，第 37 小节 3/4
         ("For River", 120, [4.0] * 29 + [5.0] + [4.0] * 6 + [3.0] + [4.0] * 31),
     ],
