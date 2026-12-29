@@ -495,11 +495,12 @@ def test_slow_ocr_does_not_run_on_every_frame() -> None:
     assert reader.calls > calls
 
 
-def test_broadcast_after_entering_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
-    """还在「自动进入游戏」、认字又慢的时候碰到每日广播：照样翻；不算已经进到大世界，翻完也不再认字。"""
+def start_with_fake_screen(monkeypatch: pytest.MonkeyPatch, card: bool, reader_of):
+    """自动对话等都关着，从「自动进入游戏」开始跑引擎；返回 (引擎, 日志, 时钟, 当前画面, 发出去的操作, 认字器)。"""
     from betterpp import engine as engine_mod
 
-    engine, cfg, _, _ = make_engine(monkeypatch, running=True)
+    engine, cfg, logs, _ = make_engine(monkeypatch, running=True)
+    cfg.quick_start.monthly_card = card
     for section in (cfg.auto_dialogue, cfg.auto_pick, cfg.auto_catch, cfg.auto_eat):
         section.enabled = False
     clock, screen, sent = Clock(), [load("broadcast")], []
@@ -523,12 +524,28 @@ def test_broadcast_after_entering_is_skipped(monkeypatch: pytest.MonkeyPatch) ->
     engine._hwnd = 1
     engine.broadcast.sink = Sink()
     engine.broadcast.clock = clock
-    reader = SlowReader(clock)
+    engine._card_sink = Sink()
+    reader = reader_of(clock)
     engine._reader = reader
     engine.quick_start()
     engine._check_start()
     assert engine._enter is not None
     engine._enter.clock = clock
+    if engine._card is not None:
+        engine._card.clock = clock
+    return engine, logs, clock, screen, sent, reader
+
+
+def run(engine: Engine, clock: Clock, seconds: float) -> None:
+    end = clock.t + seconds
+    while clock.t < end:
+        engine._tick()
+        clock.t += 0.05
+
+
+def test_broadcast_after_entering_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """还在「自动进入游戏」、认字又慢的时候碰到每日广播：照样翻；不算已经进到大世界，翻完也不再认字。"""
+    engine, _, clock, screen, sent, reader = start_with_fake_screen(monkeypatch, False, SlowReader)
     for _ in range(20):
         engine._tick()
         clock.t += 0.05
@@ -541,3 +558,52 @@ def test_broadcast_after_entering_is_skipped(monkeypatch: pytest.MonkeyPatch) ->
     for _ in range(3):
         engine._tick()
     assert engine._enter is None
+
+
+def test_first_login_of_the_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """今天第一次进：广播深色框 → 白色框（自动对话关着也接着翻，不算进到游戏）→ 大世界 → 月卡 → 才算进到游戏。"""
+
+    class CardReader(FakeReader):
+        def __init__(self, _clock: Clock) -> None:
+            super().__init__()
+            self.card: list[tuple[str, tuple[int, int, int, int]]] = []
+
+        def lines(self, crop: np.ndarray) -> list[tuple[str, tuple[int, int, int, int]]]:
+            return self.card if crop.shape[:2] == (650, 800) else super().lines(crop)
+
+    engine, logs, clock, screen, sent, reader = start_with_fake_screen(monkeypatch, True, CardReader)
+    engine._enter.clicks = 2
+    run(engine, clock, 1)
+    screen[0] = DIALOGUE
+    sent.clear()
+    run(engine, clock, 3)
+    assert sent[:4] == [(640, 610), 0x46, 0x20, (640, 610)] and len(sent) >= 8
+    assert engine._enter is not None
+
+    screen[0] = WORLD
+    sent.clear()
+    run(engine, clock, 3)
+    assert engine._enter is not None and sent == []  # 等月卡弹出来
+    reader.card = [("种星月卡每日福利", (270, 82, 260, 40)), ("点击任意位置继续", (320, 570, 160, 26))]
+    run(engine, clock, 1.2)
+    assert sent == [(240 + 400, 60 + 583)]
+    reader.card = []
+    run(engine, clock, 6)
+    assert engine._enter is None and engine._card is None
+    assert "月卡奖励领完了" in logs and "已进入游戏" in logs
+
+
+def test_no_monthly_card_still_enters(monkeypatch: pytest.MonkeyPatch) -> None:
+    """没有月卡：看到大世界后多等一阵就算进到游戏；之后再留意一会儿就不看了。"""
+    engine, _, clock, screen, sent, _ = start_with_fake_screen(monkeypatch, True, lambda _c: FakeReader())
+    engine._enter.clicks = 2
+    run(engine, clock, 1)
+    screen[0] = WORLD
+    sent.clear()
+    run(engine, clock, 8)
+    assert engine._enter is not None
+    run(engine, clock, 3)
+    assert engine._enter is None and engine._card is not None
+    clock.t += 130
+    run(engine, clock, 1)
+    assert engine._card is None and sent == []

@@ -132,9 +132,13 @@ class AutoEnter:
         log: Callable[[str], None] = lambda _: None,
         reader: TextReader | None = None,
         ocr_dialogs: bool = True,
+        after_broadcast_wait: float = 0.0,
     ) -> None:
         """ocr_dialogs=False：先不认字点弹窗里的「确认」「确定」「更新」之类（游戏本来就在运行时，
-        画面上的弹窗多半是游戏里的确认框），等看到开始界面的按钮再开始点。"""
+        画面上的弹窗多半是游戏里的确认框），等看到开始界面的按钮再开始点。
+
+        after_broadcast_wait：看过每日广播（今天第一次进）的话，看到大世界后再等这么多秒才算进到游戏，
+        给月卡奖励留时间弹出来；领完了可以提前设成 0。"""
         self.sink = sink
         self.clock = clock
         self.log = log
@@ -147,6 +151,8 @@ class AutoEnter:
         self.clicks = 0
         self._button_seen = 0
         self._in_game_seen = 0
+        self.after_broadcast_wait = after_broadcast_wait
+        self._in_game_since = 0.0
         self._last_click = -1e9
         self._last_text = ""
         self._ocr_dialogs = ocr_dialogs
@@ -154,15 +160,30 @@ class AutoEnter:
         self._past_title = False  # 进过游戏画面（大世界 / 对话）了：之后的弹窗都是游戏里的，不再点
         self._last_progress: tuple[str, ...] = ()  # 上次认到的下载 / 加载进度字
 
+    @property
+    def title_passed(self) -> bool:
+        """点过「进入游戏」，或者已经看到广播 / 游戏画面：开始界面过去了。"""
+        return self._past_title or self._broadcast_seen or "进入" in self._last_text
+
     def on_frame(self, frame: np.ndarray) -> str | None:
         """处理一帧。返回做了什么："enter-click"（点了按钮）、"entered"（进到游戏了），没做事返回 None。"""
         if self.done:
             return None
+        if self._broadcast_seen and vision.is_dialogue_box(frame)[0]:
+            # 广播第一句之后是普通的白色对话框：还在广播里，要等看到大世界才算进到游戏
+            self._in_game_seen = 0
+            self._button_seen = 0
+            self.progress_at = self.clock()
+            return None
         if vision.in_game(frame):
             self._past_title = True
             self._button_seen = 0
+            now = self.clock()
+            if self._in_game_seen == 0:
+                self._in_game_since = now
             self._in_game_seen += 1
-            if self._in_game_seen >= IN_GAME_STABLE_CHECKS:
+            wait = self.after_broadcast_wait if self._broadcast_seen else 0.0
+            if self._in_game_seen >= IN_GAME_STABLE_CHECKS and now - self._in_game_since >= wait:
                 self.done = True
                 return "entered"
             return None

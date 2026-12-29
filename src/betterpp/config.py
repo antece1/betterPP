@@ -137,13 +137,22 @@ class AutoEatConfig:
 
 @dataclass
 class AutoBroadcastConfig:
-    """跳过每日广播：看到每日广播的深橄榄色对话框就一直点击 / 按空格往下翻。"""
+    """跳过每日广播：看到每日广播的深橄榄色对话框就开始，一直翻到广播放完（后面的白色对话框也翻）。"""
 
     enabled: bool = True
     # 对话框要连续几帧都在才开始按
     stable_checks: int = 2
     # 两次点击 / 按空格至少隔多久（打字中按一下补完这句，再按一下下一句）
     interval_ms: int = 300
+
+
+@dataclass
+class RadiantConfig:
+    """焕彩提醒：抓到 / 钓到 / 网到焕彩个体时，游戏上方弹出彩虹横幅。要装了文字识别的版本才能用。"""
+
+    enabled: bool = False
+    # 横幅弹出时放一声提示音（拜访星空码的横幅也用这个）
+    sound: bool = True
 
 
 @dataclass
@@ -158,6 +167,8 @@ class QuickStartConfig:
     timeout_s: int = 600
     # 打开 BetterPP 时顺便启动游戏
     on_launch: bool = False
+    # 进游戏后弹出月卡奖励（「点击任意位置继续」）就自动点掉
+    monthly_card: bool = True
 
 
 @dataclass
@@ -217,6 +228,14 @@ _MERGED_SONGS = {
     "We Will Rock You（测试慢速完全版·架子鼓伴奏）": "We Will Rock You（慢速测试·架子鼓伴奏）",
     "We Will Rock You（慢速测试完全版·架子鼓伴奏）": "We Will Rock You（慢速测试·架子鼓伴奏）",
 }
+
+
+@dataclass
+class VisitConfig:
+    """拜访星空码：复制好星空码以后自动去那个星球。"""
+
+    # 剪贴板里一出现星空码就自动去（关着时要点按钮）
+    auto: bool = False
 
 
 @dataclass
@@ -358,12 +377,14 @@ class AppConfig:
     auto_bug: AutoBugConfig = field(default_factory=AutoBugConfig)
     auto_eat: AutoEatConfig = field(default_factory=AutoEatConfig)
     auto_broadcast: AutoBroadcastConfig = field(default_factory=AutoBroadcastConfig)
+    radiant: RadiantConfig = field(default_factory=RadiantConfig)
     quick_start: QuickStartConfig = field(default_factory=QuickStartConfig)
     footprint: FootprintConfig = field(default_factory=FootprintConfig)
     cook: CookConfig = field(default_factory=CookConfig)
     fish: FishConfig = field(default_factory=FishConfig)
     daily: DailyConfig = field(default_factory=DailyConfig)
     shop: ShopConfig = field(default_factory=ShopConfig)
+    visit: VisitConfig = field(default_factory=VisitConfig)
     tea: TeaConfig = field(default_factory=TeaConfig)
     music: MusicConfig = field(default_factory=MusicConfig)
     log: LogConfig = field(default_factory=LogConfig)
@@ -459,12 +480,14 @@ _SECTIONS: dict[str, type] = {
     "auto_bug": AutoBugConfig,
     "auto_eat": AutoEatConfig,
     "auto_broadcast": AutoBroadcastConfig,
+    "radiant": RadiantConfig,
     "quick_start": QuickStartConfig,
     "footprint": FootprintConfig,
     "cook": CookConfig,
     "fish": FishConfig,
     "daily": DailyConfig,
     "shop": ShopConfig,
+    "visit": VisitConfig,
     "tea": TeaConfig,
     "music": MusicConfig,
     "log": LogConfig,

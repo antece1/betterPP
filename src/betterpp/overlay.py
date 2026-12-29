@@ -9,8 +9,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPaintEvent
+import time
+
+from PySide6.QtCore import QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QWidget
 
 from betterpp import win32
@@ -70,19 +72,21 @@ class LogOverlay(QWidget):
         if self.isVisible():
             self.update()
 
+    def place(self, window: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+        """浮窗在屏幕上的位置：游戏画面的左下角。"""
+        left, top, width, height = window
+        w = round(width * WIDTH)
+        h = round(height * HEIGHT)
+        return left + round(width * MARGIN_X), top + height - h - round(height * MARGIN_Y), w, h
+
     def follow(self, window: tuple[int, int, int, int] | None) -> None:
-        """跟着游戏窗口（客户区的屏幕坐标 left, top, 宽, 高，物理像素）放到左下角；None = 藏起来。"""
+        """跟着游戏窗口（客户区的屏幕坐标 left, top, 宽, 高，物理像素）放好；None = 藏起来。"""
         if window is None or not self.available:
             if self.isVisible():
                 self.hide()
             self._rect = None
             return
-        left, top, width, height = window
-        w = round(width * WIDTH)
-        h = round(height * HEIGHT)
-        x = left + round(width * MARGIN_X)
-        y = top + height - h - round(height * MARGIN_Y)
-        rect = (x, y, w, h)
+        rect = self.place(window)
         hwnd = int(self.winId())
         if not self.isVisible():
             win32.place_topmost(hwnd, *rect)
@@ -137,3 +141,75 @@ class LogOverlay(QWidget):
                 painter.drawText(rect.translated(dx, dy), flags, text)
         painter.setPen(color)
         painter.drawText(rect, flags, text)
+
+
+BANNER_SECONDS = 8.0
+# 横幅占游戏画面的比例：上方正中
+BANNER_WIDTH = 0.46
+BANNER_HEIGHT = 0.11
+BANNER_TOP = 0.08
+
+
+class RadiantBanner(LogOverlay):
+    """彩虹横幅（焕彩提醒、拜访星空码）：放在游戏画面上方正中，颜色一直流动，几秒后自己收起来。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("BetterPP 提醒")
+        self.title = ""
+        self.text = ""
+        self._until = float("-inf")
+        self._timer = QTimer(self)
+        self._timer.setInterval(40)
+        self._timer.timeout.connect(self.update)
+
+    def alert(self, title: str, text: str) -> None:
+        self.title = title
+        self.text = text
+        self._until = time.monotonic() + BANNER_SECONDS
+
+    def place(self, window: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+        left, top, width, height = window
+        w = round(width * BANNER_WIDTH)
+        return left + (width - w) // 2, top + round(height * BANNER_TOP), w, round(height * BANNER_HEIGHT)
+
+    def follow(self, window: tuple[int, int, int, int] | None) -> None:
+        super().follow(window if time.monotonic() < self._until else None)
+        if self.isVisible() != self._timer.isActive():
+            if self.isVisible():
+                self._timer.start()
+            else:
+                self._timer.stop()
+
+    def paintEvent(self, _e: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        rainbow = QLinearGradient(0, 0, self.width(), 0)
+        shift = time.monotonic() * 0.35
+        for i in range(9):
+            rainbow.setColorAt(i / 8, QColor.fromHsvF((i / 8 - shift) % 1.0, 0.75, 1.0))
+        edge = max(2.0, self.height() * 0.05)
+        box = QRectF(self.rect()).adjusted(edge, edge, -edge, -edge)
+        painter.setPen(QPen(QBrush(rainbow), edge))
+        painter.setBrush(QColor(16, 16, 20, 215))
+        painter.drawRoundedRect(box, box.height() / 3, box.height() / 3)
+
+        painter.setPen(QPen(QBrush(rainbow), 1))
+        font = QFont("Microsoft YaHei UI")
+        font.setBold(True)
+        font.setPixelSize(max(12, round(self.height() * 0.34)))
+        while font.pixelSize() > 9 and QFontMetrics(font).horizontalAdvance(self.title) > box.width() * 0.94:
+            font.setPixelSize(font.pixelSize() - 1)
+        painter.setFont(font)
+        top = QRectF(box.x(), box.y() + box.height() * 0.06, box.width(), box.height() * 0.5)
+        painter.drawText(top, Qt.AlignmentFlag.AlignCenter, self.title)
+        font.setBold(False)
+        font.setPixelSize(max(9, round(self.height() * 0.19)))
+        painter.setFont(font)
+        painter.setPen(TEXT_COLOR)
+        line = QRectF(box.x() + box.height() / 3, box.y() + box.height() * 0.56, box.width() - box.height() / 1.5, 0)
+        line.setHeight(box.height() * 0.34)
+        shown = QFontMetrics(font).elidedText(self.text, Qt.TextElideMode.ElideRight, int(line.width()))
+        painter.drawText(line, Qt.AlignmentFlag.AlignCenter, shown)
+        painter.end()

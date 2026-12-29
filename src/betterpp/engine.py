@@ -24,15 +24,22 @@ from betterpp.cook import AutoCook
 from betterpp.daily_runner import DailyOneDragon, GameIO, JobThread
 from betterpp.footprint import FootprintClaim
 from betterpp.game_start import GAME_EXE, AutoEnter, find_game_exe
+from betterpp.monthly_card import MonthlyCard
 from betterpp.music import INSTRUMENT_TEMPLATES, MusicPlayer, all_songs
 from betterpp.ocr import RapidOcrReader, ocr_available
+from betterpp.radiant import RadiantAlert, play_chime
 from betterpp.shop import BuyAnchor
 from betterpp.tea import ShareTea
+from betterpp.visit import VisitPlanet, find_code
 
 # 游戏窗口没找到时，多久重新找一次
 FIND_WINDOW_INTERVAL = 2.0
 # 一帧截图处理到一半，前面的功能已经占了这么久（长按 F 等），剩下的功能不再用这张旧截图
 STALE_FRAME = 0.3
+# 看过每日广播（今天第一次进）时，看到大世界后先等这么多秒再算进到游戏：给月卡奖励留时间弹出来，免得马上按 Esc 领足迹
+CARD_AFTER_BROADCAST = 10.0
+# 进到游戏以后，再留意月卡奖励这么多秒（要自己走出家门才弹的话）
+CARD_WATCH_SECONDS = 120.0
 
 
 @dataclass
@@ -62,6 +69,8 @@ class EngineStatus:
     daily: bool = False  # 正在跑每日一条龙（或者等进了游戏再跑）
     patrol: str = ""  # 正在跑的海岸巡逻 coastal / 星空街市绕桥 bazaar 钓鱼，没跑是空的
     last_action: str = ""
+    visiting: bool = False  # 正在拜访星空码
+    banner: tuple[int, str, str] = (0, "", "")  # 彩虹横幅：(第几次, 大字, 小字)，次数变了界面就弹出来
 
 
 PATROL_LABELS = {"coastal": "海岸巡逻钓鱼", "bazaar": "星空街市绕桥钓鱼"}
@@ -186,7 +195,10 @@ class Engine(threading.Thread):
         self.catch = AutoCatch(config.auto_catch, catch_sink, lambda: config.auto_dialogue.advance, log=log)
         self.bug = AutoBug(config.auto_bug, bug_sink, log=log)
         self.eat = AutoEat(config.auto_eat, eat_sink, log=log)
-        self.broadcast = AutoBroadcast(config.auto_broadcast, broadcast_sink, log=log)
+        # 广播里万一有选项，按自动对话的规则选；用广播自己的 sink，自动对话关着也能选
+        chooser = AutoDialogue(config.auto_dialogue, broadcast_sink, reader=reader, log=log)
+        self.broadcast = AutoBroadcast(config.auto_broadcast, broadcast_sink, log=log, chooser=chooser)
+        self.radiant = RadiantAlert(config.radiant, reader, self.alert_radiant)
         # 开关可能在热键线程里按下，状态清空交给截图线程自己做，避免和正在跑的 on_frame 抢。
         # 两个功能分开记：开关自动拾取不能顺带把自动对话的「防绕圈」记录清掉
         self._reset_dialogue = threading.Event()
@@ -207,6 +219,11 @@ class Engine(threading.Thread):
         self._enter_saw_window = False
         self._enter_focused = False
         self._enter_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(self._enter is not None))
+        # 月卡奖励：从快速启动开始等，进到大世界以后再等 CARD_WATCH_SECONDS
+        self._card: MonthlyCard | None = None
+        self._card_sink = win32.SendInputSink(
+            self._geometry, lambda: self._can_send(self._card is not None and config.quick_start.monthly_card)
+        )
         # 领取络米足迹：同样只在截图线程里跑，界面 / 热键只发请求
         self._claim_request = threading.Event()
         self._claim_cancel = threading.Event()
@@ -256,6 +273,13 @@ class Engine(threading.Thread):
             self._geometry, lambda: self._can_send(self._buy is not None and not self._buy_cancel.is_set())
         )
         # 递茶：也是只在截图线程里跑，跑的时候别的功能都停下
+        # 拜访星空码：界面线程放进要去的码，截图线程里做
+        self._visit_code: str | None = None
+        self._visit_cancel = threading.Event()
+        self._visit: VisitPlanet | None = None
+        self._visit_sink = win32.SendInputSink(
+            self._geometry, lambda: self._can_send(self._visit is not None and not self._visit_cancel.is_set())
+        )
         self._tea_request = threading.Event()
         self._tea_cancel = threading.Event()
         self._tea: ShareTea | None = None
@@ -393,6 +417,7 @@ class Engine(threading.Thread):
         sinks = [
             *self._feature_sinks,
             self._enter_sink,
+            self._card_sink,
             self._claim_sink,
             self._cook_sink,
             self._fish_sink,
@@ -400,11 +425,30 @@ class Engine(threading.Thread):
             self._patrol_sink,
             self._buy_sink,
             self._tea_sink,
+            self._visit_sink,
             self._music_sink,
             self._collect_sink,
         ]
         for sink in sinks:
             sink.release_all()
+
+    def alert_radiant(self, text: str) -> None:
+        """提醒抓到焕彩了。"""
+        self.log(f"焕彩！{text}")
+        self._show_banner("✦ 焕彩！✦", text)
+
+    def _show_banner(self, title: str, text: str) -> None:
+        """弹彩虹横幅（由界面画）、放提示音。"""
+        self.status.banner = (self.status.banner[0] + 1, title, text)
+        if self.config.radiant.sound:
+            play_chime()
+
+    def _patrol_capture(self) -> np.ndarray | None:
+        """巡逻钓鱼自己截图；顺便看一眼有没有钓到焕彩（它不走 _tick 里的那些功能）。"""
+        frame = self._daily_capture()
+        if frame is not None:
+            self.radiant.on_frame(frame)
+        return frame
 
     def focus_game(self) -> bool:
         """把游戏窗口放到前台（收起 BetterPP 窗口时用）。没找到游戏返回 False。"""
@@ -446,6 +490,9 @@ class Engine(threading.Thread):
         if self._tea is not None:
             self.log("正在递茶，递完再启动游戏")
             return
+        if self._visit is not None:
+            self.log("正在拜访星球，到了再启动游戏")
+            return
         if self._music is not None:
             self.log("正在自动演奏，停下再启动游戏")
             return
@@ -478,7 +525,15 @@ class Engine(threading.Thread):
             return
         # 游戏本来就在运行：玩家可能正开着游戏里的确认框（退出游戏、删邮件、花钱），认字点「确认」「确定」的兜底不能用，
         # 等看到了开始界面的按钮再用（见 AutoEnter）
-        self._enter = AutoEnter(self._enter_sink, log=self.log, reader=self._reader, ocr_dialogs=launched)
+        watch_card = qs.monthly_card and self._reader is not None
+        self._card = MonthlyCard(self._card_sink, self._reader, log=self.log) if watch_card else None
+        self._enter = AutoEnter(
+            self._enter_sink,
+            log=self.log,
+            reader=self._reader,
+            ocr_dialogs=launched,
+            after_broadcast_wait=CARD_AFTER_BROADCAST if watch_card else 0.0,
+        )
         self._enter_deadline = time.monotonic() + qs.timeout_s
         # 认字有时一帧认错一个数字，会被当成进度在变：最多也只等设置时间的 6 倍
         self._enter_hard_deadline = time.monotonic() + 6 * qs.timeout_s
@@ -489,6 +544,7 @@ class Engine(threading.Thread):
 
     def _end_start(self, message: str) -> None:
         self._enter = None
+        self._card = None  # 进成了的话由调用方接着等
         self._claim_after_enter = False  # 没进成游戏，等着进游戏后领的那次也不领了
         self._daily_after_enter = False  # 每日一条龙也一样（进成了的话由调用方接着开始）
         self._claim_after_daily = False  # 等每日一条龙跑完再领的也一样（进成了的话由调用方重新算）
@@ -528,6 +584,21 @@ class Engine(threading.Thread):
                 win32.bring_to_front(self._hwnd)
         elif self._enter_saw_window:
             self._end_start("游戏窗口关了，停止自动进入游戏（更新完要重启的话，再点一次「启动游戏」）")
+
+    def _watch_card(self, frame: np.ndarray) -> str | None:
+        """等月卡奖励弹出来，看到就点。点了返回 "monthly-card"。"""
+        card = self._card
+        if card is None or (self._enter is not None and not self._enter.title_passed):
+            return None
+        if not self.config.quick_start.monthly_card or (self._claim is not None and self._claim.step != "open"):
+            self._card = None  # 半路关了开关，或者已经在领络米足迹了（那里的弹窗它自己关）
+            return None
+        action = card.on_frame(frame)
+        if card.done:
+            self._card = None
+            if self._enter is not None:
+                self._enter.after_broadcast_wait = 0.0
+        return action
 
     # ------------------------------------------------------------ 领取络米足迹
 
@@ -576,6 +647,9 @@ class Engine(threading.Thread):
             return
         if self._tea is not None:
             self.log("正在递茶，递完再领络米足迹")
+            return
+        if self._visit is not None:
+            self.log("正在拜访星球，到了再领络米足迹")
             return
         if self._music is not None:
             self.log("正在自动演奏，停下再领络米足迹")
@@ -665,6 +739,9 @@ class Engine(threading.Thread):
             return
         if self._tea is not None:
             self.log("正在递茶，递完再烹饪")
+            return
+        if self._visit is not None:
+            self.log("正在拜访星球，到了再烹饪")
             return
         if self._music is not None:
             self.log("正在自动演奏，停下再烹饪")
@@ -756,6 +833,9 @@ class Engine(threading.Thread):
         if self._tea is not None:
             self.log("正在递茶，递完再钓鱼")
             return
+        if self._visit is not None:
+            self.log("正在拜访星球，到了再钓鱼")
+            return
         if self._music is not None:
             self.log("正在自动演奏，停下再钓鱼")
             return
@@ -835,6 +915,7 @@ class Engine(threading.Thread):
             (self._fish, "定点钓鱼"),
             (self._buy, "快速购买星锚"),
             (self._tea, "递茶"),
+            (self._visit, "拜访星球"),
             (self._music, "自动演奏"),
             (self._collect, "一键领取"),
             (self._daily, "每日一条龙"),
@@ -857,7 +938,7 @@ class Engine(threading.Thread):
             job = _make_patrol(
                 mode,
                 self.config,
-                _PatrolIO(self._patrol_sink, self._daily_capture),
+                _PatrolIO(self._patrol_sink, self._patrol_capture),
                 self._patrol_should_stop,
                 self.log,
                 self._reader,
@@ -955,6 +1036,7 @@ class Engine(threading.Thread):
             (self._fish, "自动钓鱼"),
             (self._buy, "快速购买星锚"),
             (self._tea, "递茶"),
+            (self._visit, "拜访星球"),
             (self._music, "自动演奏"),
             (self._collect, "一键领取"),
             (self._patrol, "巡逻钓鱼"),
@@ -1087,6 +1169,9 @@ class Engine(threading.Thread):
         if self._tea is not None:
             self.log("正在递茶，递完再买星锚")
             return
+        if self._visit is not None:
+            self.log("正在拜访星球，到了再买星锚")
+            return
         if self._music is not None:
             self.log("正在自动演奏，停下再买星锚")
             return
@@ -1188,6 +1273,69 @@ class Engine(threading.Thread):
         if self._tea is not None and self._hwnd is None:
             self._end_tea("游戏窗口关了，停止递茶")
 
+    # ------------------------------------------------------------ 拜访星空码
+
+    def visit(self, text: str | None) -> bool:
+        """去拜访这个星空码；不是星空码返回 False。"""
+        code = find_code(text)
+        if code is None:
+            self.log("剪贴板里不是星空码（像 USA-ABCD1234），先复制一个")
+            return False
+        self._visit_cancel.clear()
+        self._visit_code = code
+        return True
+
+    def cancel_visit(self) -> None:
+        self._visit_code = None
+        self._visit_cancel.set()
+
+    def _begin_visit(self, code: str) -> None:
+        if self._visit is not None:
+            self.log("已经在拜访了，这个星空码先不去")
+            return
+        for job, name in (
+            (self._daily, "每日一条龙"),
+            (self._patrol, "巡逻钓鱼"),
+            (self._cook, "半自动烹饪"),
+            (self._claim, "领取络米足迹"),
+            (self._collect, "一键领取"),
+            (self._fish, "自动钓鱼"),
+            (self._buy, "快速购买星锚"),
+            (self._tea, "递茶"),
+            (self._music, "自动演奏"),
+            (self._enter, "自动进入游戏"),
+        ):
+            if job is not None:
+                self.log(f"正在{name}，先停下再拜访")
+                return
+        if self._hwnd is None:
+            self.log("没找到游戏窗口，没法拜访")
+            return
+        self._visit = VisitPlanet(code, self._visit_sink, win32.set_clipboard, self._reader, log=self.log)
+        self.status.visiting = True
+        self.log(f"开始拜访 {code}")
+        self._show_banner("警报！检测到炫彩出售中，正在前往", code)
+        if not win32.is_foreground(self._hwnd):
+            win32.bring_to_front(self._hwnd)  # 多半刚在浏览器里复制完
+
+    def _end_visit(self, message: str | None = None) -> None:
+        self._visit = None
+        self._visit_sink.release_all()  # Alt 不能一直按着
+        self.status.visiting = False
+        if message:
+            self.log(message)
+
+    def _check_visit(self) -> None:
+        if self._visit_cancel.is_set():
+            self._visit_cancel.clear()
+            if self._visit is not None:
+                self._end_visit("已停止拜访")
+        code, self._visit_code = self._visit_code, None
+        if code is not None:
+            self._begin_visit(code)
+        if self._visit is not None and self._hwnd is None:
+            self._end_visit("游戏窗口关了，停止拜访")
+
     # ------------------------------------------------------------ 自动演奏
 
     def play_music(self, start_at: float | None = None) -> None:
@@ -1220,6 +1368,7 @@ class Engine(threading.Thread):
             (self._fish, "自动钓鱼"),
             (self._buy, "快速购买星锚"),
             (self._tea, "递茶"),
+            (self._visit, "拜访星球"),
             (self._enter, "自动进入游戏"),
         ):
             if job is not None:
@@ -1335,6 +1484,9 @@ class Engine(threading.Thread):
             return
         if self._tea is not None:
             self.log("正在递茶，递完再一键领取")
+            return
+        if self._visit is not None:
+            self.log("正在拜访星球，到了再一键领取")
             return
         if self._music is not None:
             self.log("正在自动演奏，停下再一键领取")
@@ -1453,6 +1605,7 @@ class Engine(threading.Thread):
         self._check_fish()
         self._check_buy()
         self._check_tea()
+        self._check_visit()
         self._check_music()
         self._check_collect()
         self._check_daily()
@@ -1490,6 +1643,7 @@ class Engine(threading.Thread):
         fishing = self._fish is not None
         buying = self._buy is not None
         sharing_tea = self._tea is not None
+        visiting = self._visit is not None
         collecting = self._collect is not None
         if (
             not (
@@ -1499,11 +1653,14 @@ class Engine(threading.Thread):
                 or bug_on
                 or eat_on
                 or broadcast_on
+                or self.config.radiant.enabled
                 or entering
+                or self._card is not None
                 or claiming
                 or cooking
                 or buying
                 or sharing_tea
+                or visiting
                 or collecting
                 or fishing
             )
@@ -1512,6 +1669,9 @@ class Engine(threading.Thread):
         ):
             return
         frame = self._capture.grab(win)
+        # 看有没有抓到焕彩：只看画面不按键，钓鱼、捕虫时都看。放最前面，免得气泡先被跳过了
+        if self.radiant.on_frame(frame):
+            st.last_action = "radiant"
         grabbed = time.monotonic()
         if self._cook is not None:
             # 烹饪的时候别的功能都停下：F、空格、左键都会打乱点菜谱
@@ -1561,6 +1721,18 @@ class Engine(threading.Thread):
             if self._tea.done:
                 self._end_tea()
             return
+        if self._visit is not None:
+            # 拜访的时候别的功能都停下，免得打乱点菜单
+            try:
+                action = self._visit.on_frame(frame)
+            except Exception as e:  # noqa: BLE001 - 出错就停下，别一直挡着别的功能
+                self._end_visit(f"拜访出错，停下了：{e!r}")
+                return
+            if action:
+                st.last_action = action
+            if self._visit.done:
+                self._end_visit()
+            return
         if self._collect is not None:
             # 一键领取的时候别的功能都停下：对话的空格、拾取的 F 会打乱点礼物和 Esc
             try:
@@ -1572,6 +1744,10 @@ class Engine(threading.Thread):
                 st.last_action = action
             if self._collect.done:
                 self._collect_done()
+            return
+        action = self._watch_card(frame)
+        if action:
+            st.last_action = action
             return
         if self._claim is not None:
             # 领足迹的时候别的功能都停一下：它们按的空格 / F 会打乱打开手机、点卡片。
@@ -1600,7 +1776,12 @@ class Engine(threading.Thread):
                     or (self.config.footprint.after_enter and self._enter.clicks > 0)
                 )
                 daily = self._daily_after_enter and not self._daily_cancel.is_set()
+                # 月卡可能要走出家门才弹，进到大世界后再等一阵；没点过开始界面（游戏本来就开着）就不等
+                card = self._card if self._enter.clicks > 0 else None
                 self._end_start("已进入游戏")
+                if card is not None:
+                    card.deadline = time.monotonic() + CARD_WATCH_SECONDS
+                    self._card = card
                 if daily:
                     # 每日一条龙优先。两个一起排上的话领络米足迹先开始，每日一条龙看到它在跑就不跑了，
                     # 也没人再把它排上。每日一条龙里勾了领络米足迹就不另外领；没勾就等它跑完再领
@@ -1621,7 +1802,8 @@ class Engine(threading.Thread):
             (self.pick, pick_on),
             (self.catch, catch_on),
             (self.bug, bug_on),
-            (self.dialogue, dialogue_on),
+            # 正在翻每日广播时白色对话框归它翻，两个一起按会乱
+            (self.dialogue, dialogue_on and not (broadcast_on and self.broadcast.active)),
             (self.broadcast, broadcast_on),
         )
         for feature, on in features:

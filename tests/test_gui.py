@@ -397,6 +397,30 @@ def test_broadcast_feature_card(window: gui.App) -> None:
     assert window.broadcast_card.switch.isChecked() and window.home_switches["broadcast"].switch.isChecked()
 
 
+def test_monthly_card_switch(window: gui.App) -> None:
+    assert window.monthly_card.isChecked() and window.config.quick_start.monthly_card
+    window.monthly_card.setChecked(False)
+    assert not window.config.quick_start.monthly_card
+
+
+def test_radiant_card_and_banner(window: gui.App) -> None:
+    assert not window.radiant_card.switch.isChecked() and window.radiant_sound.isChecked()
+    window.radiant_card.switch.setChecked(True)
+    window.radiant_sound.setChecked(False)
+    assert not window.config.radiant.sound and window.config.radiant.enabled
+    window.engine.status.window = (0, 0, 2560, 1440)
+    window._poll()
+    assert not window.banner.isVisible()
+    window.radiant_test.click()
+    window._poll()
+    assert window.banner.isVisible() and "测试" in window.banner.text
+    window.banner._until = 0.0  # 时间到了
+    window._poll()
+    assert not window.banner.isVisible() and not window.banner._timer.isActive()
+    window.radiant_card.switch.setChecked(False)
+    assert not window.config.radiant.enabled
+
+
 def test_eat_feature_card(window: gui.App) -> None:
     assert window.eat_card.switch.isChecked() and window.home_switches["eat"].switch.isChecked()
     window.eat_card.switch.setChecked(False)
@@ -490,6 +514,35 @@ def test_share_tea_button_and_settings(window: gui.App) -> None:
     window.tea_count.setValue(4)
     assert window.config.tea.count == 4
     assert "share_tea" in window._bindings()
+
+
+def test_visit_button_and_clipboard(window: gui.App, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str | None] = []
+    clip = {"version": 1, "text": "USA-ABCD1234"}
+    monkeypatch.setattr(gui.win32, "clipboard_version", lambda: clip["version"])
+    monkeypatch.setattr(gui.win32, "get_clipboard", lambda: clip["text"])
+    window.engine.visit = lambda text: bool(calls.append(text))  # type: ignore[method-assign]
+    window.engine.cancel_visit = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    window._poll()
+    assert calls == []  # 默认不自动去
+    window.visit_btn.click()
+    assert calls == ["USA-ABCD1234"]
+    window.visit_auto.setChecked(True)
+    assert window.config.visit.auto
+    window._poll()
+    assert len(calls) == 1  # 打开开关之前复制的不算
+    clip["version"] = 2
+    window._poll()
+    window._poll()
+    assert calls == ["USA-ABCD1234"] * 2
+    clip.update(version=3, text="别的文字")
+    window._poll()
+    window.engine.status.visiting = True
+    clip.update(version=4, text="USA-ABCD1234")  # 拜访途中自己放进去的
+    window._poll()
+    assert window.visit_btn.text() == "停止拜访"
+    window.visit_btn.click()
+    assert calls == ["USA-ABCD1234"] * 2 + ["cancel"]
 
 
 def test_music_button_and_settings(window: gui.App) -> None:

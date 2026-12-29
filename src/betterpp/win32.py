@@ -659,6 +659,11 @@ def get_clipboard() -> str | None:
         user32.CloseClipboard()
 
 
+def clipboard_version() -> int:
+    """剪贴板每变一次就换一个的编号。不用打开剪贴板，也不看内容。"""
+    return int(user32.GetClipboardSequenceNumber())
+
+
 def clipboard_has_data() -> bool:
     """剪贴板里有没有东西（文字、图片、文件都算）。不用打开剪贴板。"""
     return user32.CountClipboardFormats() > 0

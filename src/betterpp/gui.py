@@ -90,9 +90,10 @@ from betterpp.game_start import GAME_EXE, find_game_exe
 from betterpp.logfile import LOG_DIR, LogFile, stamp
 from betterpp.music import INSTRUMENTS, Song, all_songs, is_accompaniment, songs_dir, sorted_songs
 from betterpp.ocr import ocr_available
-from betterpp.overlay import LogOverlay
+from betterpp.overlay import LogOverlay, RadiantBanner
 from betterpp.tune import tuned_path
 from betterpp.tune_gui import TuneWindow
+from betterpp.visit import find_code
 
 REPO_URL = "https://github.com/antece1/betterPP"
 ACCENT = "#e6a23c"  # 跟游戏里按钮的暖黄色搭
@@ -357,6 +358,9 @@ class App(FluentWindow):
         self.log_file = LogFile(lambda: self.config.log.file, config.log.keep_days, LOG_DIR)
         self.log_file.cleanup()
         self.overlay = LogOverlay()
+        self.banner = RadiantBanner()
+        self._banner_count = 0
+        self._clipboard_version = win32.clipboard_version()  # 打开之前复制的不算
         self.engine = Engine(config, self._log)
         self.hotkey: win32.HotkeyThread | None = None
         # 正在录哪个热键（HotkeyConfig 字段名），没在录是 None
@@ -443,6 +447,14 @@ class App(FluentWindow):
             "自动跳过每日播报",
             "进游戏碰到每日播报就自动点击翻完；每次打开都是开的",
             self.start_broadcast,
+        )
+        self.monthly_card = _switch(qs.monthly_card)
+        self.monthly_card.checkedChanged.connect(self._save_quick_start)
+        self.start_card.addGroup(
+            FIF.CALENDAR,
+            "自动领月卡奖励",
+            "走出家门后弹出月卡奖励（「点击任意位置继续」）就自动点掉；没有月卡不影响",
+            self.monthly_card,
         )
         game.addSettingCard(self.start_card)
 
@@ -531,6 +543,22 @@ class App(FluentWindow):
         self.tea_count.valueChanged.connect(self._save_tea)
         self.tea_card.addGroup(FIF.CAFE, "递几杯", "每杯都等别人接走了再递下一杯", self.tea_count)
         game.addSettingCard(self.tea_card)
+
+        self.visit_card = ExpandGroupSettingCard(
+            FIF.SEND,
+            "拜访星空码（测试）",
+            "先复制星空码（像 USA-ABCD1234），再点按钮：自动打开星空码界面、粘贴、前往拜访",
+        )
+        self.visit_btn = PushButton(FIF.SEND, "前往拜访")
+        self.visit_btn.setMinimumWidth(150)
+        self.visit_btn.clicked.connect(self._visit)
+        self.visit_card.addWidget(self.visit_btn)
+        self.visit_auto = _switch(self.config.visit.auto)
+        self.visit_auto.checkedChanged.connect(self._save_visit)
+        self.visit_card.addGroup(
+            FIF.ROBOT, "复制了就去", "一复制星空码就弹警报、自动去拜访。复制自己的星空码前先关掉", self.visit_auto
+        )
+        game.addSettingCard(self.visit_card)
 
         self.collect_card = SettingCard(
             FIF.HEART,
@@ -873,6 +901,23 @@ class App(FluentWindow):
         )
         card.switch.checkedChanged.connect(lambda on: self._set_feature("broadcast", on))
         self.broadcast_card = page.add(card)
+
+        hint = "抓到 / 钓到 / 网到焕彩个体时，游戏上方弹出彩虹横幅；自动钓鱼、捕虫时也提醒"
+        card = FeatureCard(
+            FIF.PALETTE,
+            "抓到焕彩时提醒",
+            hint if has_ocr else "要装了文字识别的版本才能用",
+            self.config.radiant.enabled,
+        )
+        card.switch.setEnabled(has_ocr)
+        card.switch.checkedChanged.connect(self._save_radiant)
+        self.radiant_sound = _switch(self.config.radiant.sound)
+        self.radiant_sound.checkedChanged.connect(self._save_radiant)
+        card.addGroup(FIF.VOLUME, "提示音", "弹横幅时响一声铃（拜访星空码的警报也用这个）", self.radiant_sound)
+        self.radiant_test = PushButton(FIF.PLAY, "试一下")
+        self.radiant_test.clicked.connect(lambda: self.engine.alert_radiant("这是测试，抓到焕彩时就是这样"))
+        card.addGroup(FIF.VIEW, "看看效果", "点完切回游戏看横幅（显示 8 秒）；游戏没开时只有声音", self.radiant_test)
+        self.radiant_card = page.add(card)
         return page
 
     # ------------------------------------------------------------ 热键页
@@ -1197,12 +1242,18 @@ class App(FluentWindow):
         self.hold_ms.setEnabled(self.config.auto_pick.long_press)
         self._save()
 
+    def _save_radiant(self, *_args: object) -> None:
+        self.config.radiant.enabled = bool(self.radiant_card.switch.isChecked())
+        self.config.radiant.sound = bool(self.radiant_sound.isChecked())
+        self._save()
+
     def _save_quick_start(self, *_args: object) -> None:
         qs = self.config.quick_start
         path = self.game_path.text().strip().strip('"')
         qs.game_path = "" if path == self._detected_game else path
         qs.auto_enter = bool(self.auto_enter.isChecked())
         qs.on_launch = bool(self.on_launch.isChecked())
+        qs.monthly_card = bool(self.monthly_card.isChecked())
         self._save()
 
     def _wait_box(self, seconds: int) -> _SpinBox:
@@ -1525,6 +1576,28 @@ class App(FluentWindow):
                 btn.setText("取消" if busy else idle)
                 btn.setIcon(FIF.CLOSE if busy else FIF.PLAY)
 
+    def _visit(self) -> None:
+        if self.visit_btn.property("visiting"):
+            self.engine.cancel_visit()
+        else:
+            self.engine.visit(win32.get_clipboard())
+
+    def _save_visit(self, *_args: object) -> None:
+        self.config.visit.auto = bool(self.visit_auto.isChecked())
+        self._save()
+
+    def _watch_clipboard(self) -> None:
+        """「复制了就去」开着时，剪贴板一变就看是不是星空码。拜访途中自己放进去的不算。"""
+        version = win32.clipboard_version()
+        if version == self._clipboard_version:
+            return
+        self._clipboard_version = version
+        if not self.config.visit.auto or self.engine.status.visiting:
+            return
+        code = find_code(win32.get_clipboard())
+        if code is not None:
+            self.engine.visit(code)
+
     def _share_tea(self) -> None:
         # 和烹饪一样按按钮上显示的状态来
         if self.tea_btn.property("sharing"):
@@ -1726,6 +1799,17 @@ class App(FluentWindow):
             self._toggle_log()
         self.overlay.set_style(self.config.log.overlay_background, self.config.log.overlay_font_px)
         self.overlay.follow(st.window if self.config.log.overlay and not self._closing else None)
+        self._watch_clipboard()
+        visiting = st.visiting
+        if self.visit_btn.property("visiting") != visiting:
+            self.visit_btn.setProperty("visiting", visiting)
+            self.visit_btn.setText("停止拜访" if visiting else "前往拜访")
+            self.visit_btn.setIcon(FIF.PAUSE if visiting else FIF.SEND)
+        count, title, text = st.banner
+        if count != self._banner_count:
+            self._banner_count = count
+            self.banner.alert(title, text)
+        self.banner.follow(None if self._closing else st.window)
         starting = st.starting
         if self.start_btn.property("starting") != starting:
             self.start_btn.setProperty("starting", starting)
@@ -1817,6 +1901,7 @@ class App(FluentWindow):
         self._closing = True
         self._timer.stop()
         self.overlay.close()
+        self.banner.close()
         # 不只是叫停：等后台线程停下，把按着的键 / 左键松开，再退出
         self.engine.shutdown()
         if self.recording is not None:

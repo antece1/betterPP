@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from betterpp import vision
-from betterpp.auto_broadcast import VK_SPACE, AutoBroadcast
+from betterpp.auto_broadcast import LOST_SECONDS, VK_F, VK_SPACE, AutoBroadcast
 from betterpp.config import AppConfig, AutoBroadcastConfig
 from betterpp.engine import Engine
 
@@ -25,6 +25,8 @@ def load(name: str) -> np.ndarray:
 
 BROADCAST = load("broadcast")
 WORLD = load("world_after_pick")
+DIALOGUE = load("dialogue_plain")
+BLACK = load("black_screen")
 
 
 @pytest.mark.parametrize("width", [1280, 1920, 2560])
@@ -126,7 +128,7 @@ def test_stops_and_logs_when_bubble_is_gone() -> None:
     assert feed(bc, clock, WORLD, 1.0) == []  # 不在了就不按
     assert len(logs) == 1  # 还没满 1.5 秒：可能只是换镜头闪一下
     feed(bc, clock, WORLD, 1.0)
-    assert logs[-1] == f"每日广播放完了（点击和空格一共 {pressed} 次）"
+    assert logs[-1] == f"每日广播放完了（一共点 / 按了 {pressed} 次）"
     assert len(sink.sent) == pressed
 
 
@@ -136,6 +138,48 @@ def test_short_flicker_is_same_broadcast() -> None:
     feed(bc, clock, WORLD, 0.3)  # 换镜头闪了一下
     assert feed(bc, clock, BROADCAST, 0.5)  # 接着按
     assert logs == ["看到每日广播：点一下，再一直往下翻"]  # 还是同一段广播：没有再说一次「看到」，也没说「放完了」
+
+
+def test_white_box_after_dark_one_is_part_of_broadcast() -> None:
+    """点过「嗒啦~」后变成普通的白色对话框：点击、F、空格轮着来；中间换镜头没了几秒也接着翻。"""
+    bc, sink, clock, logs = make()
+    feed(bc, clock, DIALOGUE, 2.0)
+    assert sink.sent == [] and not bc.active  # 没看到深色那句：是普通对话，不归这里管
+    feed(bc, clock, BROADCAST, 0.5)
+    sink.sent.clear()
+    feed(bc, clock, DIALOGUE, 2.0)
+    click = (640, 610)
+    assert sink.sent[:4] == [click, VK_F, VK_SPACE, click]
+    feed(bc, clock, BLACK, 5.0)
+    assert bc.active and feed(bc, clock, DIALOGUE, 1.0)
+    feed(bc, clock, WORLD, 2.0)
+    assert not bc.active and len(logs) == 2
+    sink.sent.clear()
+    feed(bc, clock, DIALOGUE, 1.0)
+    assert sink.sent == []
+
+
+def test_broadcast_ends_even_if_world_is_never_recognised() -> None:
+    bc, _, clock, _ = make()
+    feed(bc, clock, BROADCAST, 0.5)
+    feed(bc, clock, BLACK, LOST_SECONDS + 1)
+    assert not bc.active
+
+
+def test_options_go_to_chooser() -> None:
+    bc, sink, clock, _ = make()
+    chosen: list[int] = []
+
+    class Chooser:
+        def on_frame(self, _frame: np.ndarray) -> str | None:
+            chosen.append(1)
+            return "option 0"
+
+    bc.chooser = Chooser()
+    feed(bc, clock, BROADCAST, 0.5)
+    sink.sent.clear()
+    feed(bc, clock, load("dialogue_two_options"), 1.0)
+    assert chosen and sink.sent == []
 
 
 def test_single_frame_is_not_enough() -> None:
