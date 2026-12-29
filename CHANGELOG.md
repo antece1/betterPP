@@ -1,8 +1,10 @@
 # 更新记录
 
-格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号按 [语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.修订号`，加新功能升次版本，只修 bug 升修订号。
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号按 [语义化版本](https://semver.org/lang/zh-CN/)：`主版本.次版本.修订号`，从 0.17.1 起每次发布只升修订号（0.17.1、0.17.2 …… 0.17.100），加新功能也一样。
 
 ## [未发布]
+
+## [0.17.1] - 2026-12-28
 
 ### 新增
 
@@ -316,7 +318,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.17.0...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/antece1/betterPP/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/antece1/betterPP/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/antece1/betterPP/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/antece1/betterPP/compare/v0.15.1...v0.16.0
