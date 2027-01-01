@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.17.2] - 2026-12-31
+
 把巡逻钓鱼更新到 [MaaPetit](https://github.com/architect9331/MaaPetit) v0.2.6。只在假画面和模拟地图上测过，还没在游戏里实测。
 
 ### 新增
@@ -334,7 +336,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.17.1...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.17.2...HEAD
+[0.17.2]: https://github.com/antece1/betterPP/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/antece1/betterPP/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/antece1/betterPP/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/antece1/betterPP/compare/v0.16.0...v0.16.1
