@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.17.3] - 2026-12-31
+
 ### 新增
 
 - 自动跳跃：跑图时右边弹出黄色跳跃提示就按一下空格，翻过台阶、木栏、草丛。默认关，按 F9 开 / 关（F9 已经给了别的热键就先空着）。移植自 [MaaPetit](https://github.com/architect9331/MaaPetit) v0.3.0-beta.6，还没在游戏里实测。
@@ -340,7 +342,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.17.2...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.17.3...HEAD
+[0.17.3]: https://github.com/antece1/betterPP/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/antece1/betterPP/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/antece1/betterPP/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/antece1/betterPP/compare/v0.16.1...v0.17.0
