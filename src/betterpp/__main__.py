@@ -14,6 +14,7 @@ def _check(paths: list[str], ocr: bool = False) -> None:
     import numpy as np
 
     from betterpp import fishing_vision, vision
+    from betterpp.auto_jump import find_jump_prompt
     from betterpp.ocr import RapidOcrReader, ocr_available
 
     fish_eyes = fishing_vision.FishingVision()
@@ -66,6 +67,9 @@ def _check(paths: list[str], ocr: bool = False) -> None:
             print(f"  虫子头上的黄色标记：{bug}")
         if vision.find_hungry_toast(frame) is not None:
             print("  看到「没有力气时无法使用工具」提示（自动吃饭会按 Z）")
+        jump_prompt = find_jump_prompt(frame)
+        if jump_prompt is not None:
+            print(f"  看到黄色跳跃提示：{jump_prompt}（自动跳跃会按空格）")
         base = fishing_vision.to_base(frame)
         bite = fish_eyes.detect_bite(base)
         red = fish_eyes.detect_red_line(base)
@@ -134,6 +138,7 @@ def _nogui(config, start_game: bool) -> None:
         "toggle_catch": "跳过新捕获开关",
         "toggle_bug": "半自动捕虫开关",
         "toggle_eat": "自动吃饭开关",
+        "toggle_jump": "自动跳跃开关",
         "toggle_broadcast": "跳过每日广播开关",
         "toggle_all": "全部开关",
         "claim_footprint": "领取络米足迹",
@@ -155,6 +160,7 @@ def _nogui(config, start_game: bool) -> None:
             "toggle_catch": (hk.toggle_catch, engine.toggle_catch),
             "toggle_bug": (hk.toggle_bug, engine.toggle_bug),
             "toggle_eat": (hk.toggle_eat, engine.toggle_eat),
+            "toggle_jump": (hk.toggle_jump, engine.toggle_jump),
             "toggle_broadcast": (hk.toggle_broadcast, engine.toggle_broadcast),
             "toggle_all": (hk.toggle_all, engine.toggle_all),
             "claim_footprint": (hk.claim_footprint, engine.toggle_claim),

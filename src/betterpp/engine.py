@@ -1,4 +1,4 @@
-"""截图循环：找游戏窗口 → 截图 → 交给自动进入游戏 / 领取络米足迹 / 半自动烹饪 / 自动钓鱼 / 自动吃饭 / 自动拾取 / 跳过每日广播 / 跳过新捕获 / 自动对话。"""
+"""截图循环：找游戏窗口 → 截图 → 交给自动进入游戏 / 领取络米足迹 / 半自动烹饪 / 自动钓鱼 / 自动吃饭 / 自动跳跃 / 自动拾取 / 跳过每日广播 / 跳过新捕获 / 自动对话。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from betterpp.auto_catch import AutoCatch
 from betterpp.auto_dialogue import AutoDialogue
 from betterpp.auto_eat import AutoEat
 from betterpp.auto_fish import AutoFish
+from betterpp.auto_jump import AutoJump
 from betterpp.auto_pick import AutoPick
 from betterpp.collect import CollectAll
 from betterpp.config import AppConfig
@@ -57,6 +58,7 @@ class EngineStatus:
     catch_enabled: bool = False
     bug_enabled: bool = False
     eat_enabled: bool = False
+    jump_enabled: bool = False
     broadcast_enabled: bool = False
     starting: bool = False  # 正在自动点开始界面的按钮
     claiming: bool = False  # 正在领取络米足迹
@@ -189,6 +191,7 @@ class Engine(threading.Thread):
             catch_enabled=config.auto_catch.enabled,
             bug_enabled=config.auto_bug.enabled,
             eat_enabled=config.auto_eat.enabled,
+            jump_enabled=config.auto_jump.enabled,
             broadcast_enabled=config.auto_broadcast.enabled,
         )
         self._stop = threading.Event()
@@ -206,15 +209,17 @@ class Engine(threading.Thread):
         catch_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_catch.enabled))
         bug_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_bug.enabled))
         eat_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_eat.enabled))
+        jump_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_jump.enabled))
         broadcast_sink = win32.SendInputSink(self._geometry, lambda: self._can_send(config.auto_broadcast.enabled))
         # 退出程序时要把这些 sink 按着的键都松开（见 shutdown）
-        self._feature_sinks = [dialogue_sink, pick_sink, catch_sink, bug_sink, eat_sink, broadcast_sink]
+        self._feature_sinks = [dialogue_sink, pick_sink, catch_sink, bug_sink, eat_sink, jump_sink, broadcast_sink]
         self.dialogue = AutoDialogue(config.auto_dialogue, dialogue_sink, reader=reader, log=log)
         self.pick = AutoPick(config.auto_pick, pick_sink, reader=reader, log=log)
         # 跳过气泡用的键跟「推进对话」的设置一样
         self.catch = AutoCatch(config.auto_catch, catch_sink, lambda: config.auto_dialogue.advance, log=log)
         self.bug = AutoBug(config.auto_bug, bug_sink, log=log)
         self.eat = AutoEat(config.auto_eat, eat_sink, log=log)
+        self.jump = AutoJump(config.auto_jump, jump_sink, log=log)
         # 广播里万一有选项，按自动对话的规则选；用广播自己的 sink，自动对话关着也能选
         chooser = AutoDialogue(config.auto_dialogue, broadcast_sink, reader=reader, log=log)
         self.broadcast = AutoBroadcast(config.auto_broadcast, broadcast_sink, log=log, chooser=chooser)
@@ -226,6 +231,7 @@ class Engine(threading.Thread):
         self._reset_catch = threading.Event()
         self._reset_bug = threading.Event()
         self._reset_eat = threading.Event()
+        self._reset_jump = threading.Event()
         self._reset_broadcast = threading.Event()
         # 几个开关可能同时从界面线程和热键线程来
         self._toggle_lock = threading.Lock()
@@ -347,6 +353,10 @@ class Engine(threading.Thread):
         with self._toggle_lock:
             self._set(eat=not self.config.auto_eat.enabled)
 
+    def toggle_jump(self) -> None:
+        with self._toggle_lock:
+            self._set(jump=not self.config.auto_jump.enabled)
+
     def toggle_broadcast(self) -> None:
         with self._toggle_lock:
             self._set(broadcast=not self.config.auto_broadcast.enabled)
@@ -354,7 +364,7 @@ class Engine(threading.Thread):
     def toggle_all(self) -> None:
         """自动对话、自动拾取、跳过新捕获、自动吃饭、跳过每日广播：有任何一个开着就全关，都关着就全开。
         只剩跳过每日广播开着时算「都关着」：它每次启动都会自己打开，不然第一下按的总是全关。
-        半自动捕虫不算在里面：一打开就会按住 Tab 换捕虫网。"""
+        半自动捕虫、自动跳跃不算在里面：一打开就会按住 Tab 换捕虫网 / 跑到台阶边上就会跳。"""
         with self._toggle_lock:
             cfg = self.config
             on = not (
@@ -370,10 +380,11 @@ class Engine(threading.Thread):
         bug: bool | None = None,
         eat: bool | None = None,
         broadcast: bool | None = None,
+        jump: bool | None = None,
     ) -> None:
         """直接设成开 / 关（界面上的开关用）。"""
         with self._toggle_lock:
-            self._set(dialogue=dialogue, pick=pick, catch=catch, bug=bug, eat=eat, broadcast=broadcast)
+            self._set(dialogue=dialogue, pick=pick, catch=catch, bug=bug, eat=eat, broadcast=broadcast, jump=jump)
 
     def _set(
         self,
@@ -383,6 +394,7 @@ class Engine(threading.Thread):
         bug: bool | None = None,
         eat: bool | None = None,
         broadcast: bool | None = None,
+        jump: bool | None = None,
     ) -> None:
         if dialogue is not None and dialogue != self.config.auto_dialogue.enabled:
             self.config.auto_dialogue.enabled = dialogue
@@ -409,6 +421,11 @@ class Engine(threading.Thread):
             self.status.eat_enabled = eat
             self._reset_eat.set()
             self.log(f"自动吃饭：{'开' if eat else '关'}")
+        if jump is not None and jump != self.config.auto_jump.enabled:
+            self.config.auto_jump.enabled = jump
+            self.status.jump_enabled = jump
+            self._reset_jump.set()
+            self.log(f"自动跳跃：{'开' if jump else '关'}")
         if broadcast is not None and broadcast != self.config.auto_broadcast.enabled:
             self.config.auto_broadcast.enabled = broadcast
             self.status.broadcast_enabled = broadcast
@@ -1615,6 +1632,9 @@ class Engine(threading.Thread):
         if self._reset_eat.is_set():
             self._reset_eat.clear()
             self.eat.reset()
+        if self._reset_jump.is_set():
+            self._reset_jump.clear()
+            self.jump.reset()
         if self._reset_broadcast.is_set():
             self._reset_broadcast.clear()
             self.broadcast.reset()
@@ -1638,6 +1658,7 @@ class Engine(threading.Thread):
         catch_on = st.catch_enabled = self.config.auto_catch.enabled
         bug_on = st.bug_enabled = self.config.auto_bug.enabled
         eat_on = st.eat_enabled = self.config.auto_eat.enabled
+        jump_on = st.jump_enabled = self.config.auto_jump.enabled
         broadcast_on = st.broadcast_enabled = self.config.auto_broadcast.enabled
         if hwnd is None:
             st.foreground = False
@@ -1672,6 +1693,7 @@ class Engine(threading.Thread):
                 or catch_on
                 or bug_on
                 or eat_on
+                or jump_on
                 or broadcast_on
                 or self.config.radiant.enabled
                 or entering
@@ -1816,9 +1838,11 @@ class Engine(threading.Thread):
         # 拾取提示只在大世界出现，对话框要有名字牌，新捕获气泡没有名字牌：三个看的画面不重叠，都跑，互不影响
         # 捕虫只在大世界里、看到虫子头上的黄色标记才点左键，和上面几个看的画面也不重叠
         # 吃饭排最前面：只看画面上方那条「没有力气」提示，按一下 Z 很快；没力气时捕虫挥网也没用，先吃上
+        # 跳跃紧跟着吃饭：跑着时提示一闪就过，不能等长按 F；它自己看有没有对话框
         # 每日广播的对话框是深橄榄色、没有名字牌，和普通对话框（米色、有名字牌）、大世界画面都不重叠
         features = (
             (self.eat, eat_on),
+            (self.jump, jump_on),
             (self.pick, pick_on),
             (self.catch, catch_on),
             (self.bug, bug_on),

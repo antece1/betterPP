@@ -111,6 +111,7 @@ HOTKEY_ACTIONS = [
     ("toggle_catch", "跳过新捕获开关", "开 / 关跳过新捕获提示"),
     ("toggle_bug", "半自动捕虫开关", "开 / 关半自动捕虫"),
     ("toggle_eat", "自动吃饭开关", "开 / 关自动吃饭"),
+    ("toggle_jump", "自动跳跃开关", "开 / 关自动跳跃"),
     ("toggle_broadcast", "跳过每日广播开关", "开 / 关跳过每日广播"),
     (
         "toggle_all",
@@ -139,6 +140,7 @@ FEATURES = [
     ("catch", FIF.MESSAGE, "跳过新捕获", "「抓到了！」「上钩了！」「网到了！」气泡自动关掉", "toggle_catch"),
     ("bug", FIF.PIN, "半自动捕虫", "换上捕虫网；自己走到虫子旁边，出现黄色标记就挥网", "toggle_bug"),
     ("eat", FIF.CAFE, "自动吃饭", "弹出「没有力气时无法使用工具」就按一下 Z 吃快捷栏里的食物", "toggle_eat"),
+    ("jump", FIF.UP, "自动跳跃", "跑图时右边弹出黄色跳跃提示就按空格，翻过台阶、木栏、草丛", "toggle_jump"),
     ("broadcast", FIF.MEGAPHONE, "跳过每日广播", "每日广播的对话框出来就自动点击翻完", "toggle_broadcast"),
 ]
 WARN_COLOR = "#e5484d"
@@ -944,6 +946,15 @@ class App(FluentWindow):
         self.eat_card = page.add(card)
 
         card = SwitchCard(
+            FIF.UP,
+            "自动跳跃",
+            "跑图遇到台阶、木栏、草丛，右边弹出黄色跳跃提示时按一下空格翻过去（一个提示只按一次，对话时不按）",
+            self.config.auto_jump.enabled,
+        )
+        card.switch.checkedChanged.connect(lambda on: self._set_feature("jump", on))
+        self.jump_card = page.add(card)
+
+        card = SwitchCard(
             FIF.MEGAPHONE,
             "跳过每日广播",
             "每日广播（星空背景、下面深色对话框）出来就一直点击 / 按空格往下翻，翻完自己停",
@@ -1253,6 +1264,7 @@ class App(FluentWindow):
             "catch": self.config.auto_catch.enabled,
             "bug": self.config.auto_bug.enabled,
             "eat": self.config.auto_eat.enabled,
+            "jump": self.config.auto_jump.enabled,
             "broadcast": self.config.auto_broadcast.enabled,
         }[key]
 
@@ -1687,6 +1699,7 @@ class App(FluentWindow):
             "toggle_catch": (hk.toggle_catch, lambda: self._toggle(self.engine.toggle_catch)),
             "toggle_bug": (hk.toggle_bug, lambda: self._toggle(self.engine.toggle_bug)),
             "toggle_eat": (hk.toggle_eat, lambda: self._toggle(self.engine.toggle_eat)),
+            "toggle_jump": (hk.toggle_jump, lambda: self._toggle(self.engine.toggle_jump)),
             "toggle_broadcast": (hk.toggle_broadcast, lambda: self._toggle(self.engine.toggle_broadcast)),
             "toggle_all": (hk.toggle_all, lambda: self._toggle(self.engine.toggle_all)),
             "claim_footprint": (hk.claim_footprint, self.engine.toggle_claim),
@@ -1827,6 +1840,7 @@ class App(FluentWindow):
         _set_switch(self.catch_card.switch, self._feature_on("catch"))
         _set_switch(self.bug_card.switch, self._feature_on("bug"))
         _set_switch(self.eat_card.switch, self._feature_on("eat"))
+        _set_switch(self.jump_card.switch, self._feature_on("jump"))
         _set_switch(self.broadcast_card.switch, self._feature_on("broadcast"))
         _set_switch(self.start_broadcast, self._feature_on("broadcast"))
 

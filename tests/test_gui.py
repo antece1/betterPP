@@ -100,10 +100,10 @@ def test_record_hotkey(window: gui.App) -> None:
     FakeHotkeyThread.started.clear()
     window.start_record("toggle_catch")
     assert window.recording == "toggle_catch"
-    window.on_record_key("toggle_catch", 0x78)  # F9
-    assert window.config.hotkeys.toggle_catch == "F9"
+    window.on_record_key("toggle_catch", 0x76)  # F7
+    assert window.config.hotkeys.toggle_catch == "F7"
     assert window.recording is None
-    assert FakeHotkeyThread.started[-1]["toggle_catch"] == "F9"  # 录完重新注册了
+    assert FakeHotkeyThread.started[-1]["toggle_catch"] == "F7"  # 录完重新注册了
 
 
 def test_record_hotkey_rejects_duplicate(window: gui.App) -> None:
@@ -438,6 +438,16 @@ def test_eat_feature_card(window: gui.App) -> None:
     window.eat_card.switch.setChecked(False)
     assert not window.config.auto_eat.enabled and not window.home_switches["eat"].switch.isChecked()
     assert "toggle_eat" in window._bindings()
+
+
+def test_jump_feature_card(window: gui.App) -> None:
+    assert not window.jump_card.switch.isChecked() and not window.home_switches["jump"].switch.isChecked()
+    window._bindings()["toggle_jump"][1]()  # 热键按一下
+    window._poll()
+    assert window.config.auto_jump.enabled
+    assert window.jump_card.switch.isChecked() and window.home_switches["jump"].switch.isChecked()
+    window.home_switches["jump"].switch.setChecked(False)
+    assert not window.config.auto_jump.enabled and not window.jump_card.switch.isChecked()
 
 
 def test_show_window_hotkey_toggles_window(window: gui.App, monkeypatch: pytest.MonkeyPatch) -> None:

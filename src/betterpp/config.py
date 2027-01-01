@@ -136,6 +136,13 @@ class AutoEatConfig:
 
 
 @dataclass
+class AutoJumpConfig:
+    """自动跳跃：画面右边弹出黄色跳跃提示时按一下空格，翻过台阶 / 木栏 / 草丛。"""
+
+    enabled: bool = False
+
+
+@dataclass
 class AutoBroadcastConfig:
     """跳过每日广播：看到每日广播的深橄榄色对话框就开始，一直翻到广播放完（后面的白色对话框也翻）。"""
 
@@ -344,6 +351,8 @@ class HotkeyConfig:
     toggle_bug: str = ""
     # 自动吃饭开关（「全部开关」也管它）
     toggle_eat: str = ""
+    # 自动跳跃开关（不算在「全部开关」里）
+    toggle_jump: str = "F9"
     # 跳过每日广播开关（「全部开关」也管它）
     toggle_broadcast: str = ""
     # 领取络米足迹（正在领的时候再按一次 = 停下）
@@ -384,6 +393,7 @@ class AppConfig:
     auto_catch: AutoCatchConfig = field(default_factory=AutoCatchConfig)
     auto_bug: AutoBugConfig = field(default_factory=AutoBugConfig)
     auto_eat: AutoEatConfig = field(default_factory=AutoEatConfig)
+    auto_jump: AutoJumpConfig = field(default_factory=AutoJumpConfig)
     auto_broadcast: AutoBroadcastConfig = field(default_factory=AutoBroadcastConfig)
     radiant: RadiantConfig = field(default_factory=RadiantConfig)
     quick_start: QuickStartConfig = field(default_factory=QuickStartConfig)
@@ -471,6 +481,9 @@ class AppConfig:
         # 「显示 / 收起窗口」是新加的：设置文件里没有这一项、别的热键又已经用了 F12 时先空着，免得两个撞在一起
         if not isinstance(raw_hk.get("show_window"), str) and "F12" in others("show_window"):
             hk.show_window = ""
+        # 「自动跳跃开关」是新加的：设置文件里没有这一项、F9 已经给了别的热键时先空着
+        if not isinstance(raw_hk.get("toggle_jump"), str) and "F9" in others("toggle_jump"):
+            hk.toggle_jump = ""
         # 「日志浮窗开关」是新加的：设置文件里没有这一项、F11 又没被别的热键用时给它 F11
         if not isinstance(raw_hk.get("toggle_log"), str) and "F11" not in others("toggle_log"):
             hk.toggle_log = "F11"
@@ -487,6 +500,7 @@ _SECTIONS: dict[str, type] = {
     "auto_catch": AutoCatchConfig,
     "auto_bug": AutoBugConfig,
     "auto_eat": AutoEatConfig,
+    "auto_jump": AutoJumpConfig,
     "auto_broadcast": AutoBroadcastConfig,
     "radiant": RadiantConfig,
     "quick_start": QuickStartConfig,

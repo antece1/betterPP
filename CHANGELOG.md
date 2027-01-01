@@ -4,6 +4,10 @@
 
 ## [未发布]
 
+### 新增
+
+- 自动跳跃：跑图时右边弹出黄色跳跃提示就按一下空格，翻过台阶、木栏、草丛。默认关，按 F9 开 / 关（F9 已经给了别的热键就先空着）。移植自 [MaaPetit](https://github.com/architect9331/MaaPetit) v0.3.0-beta.6，还没在游戏里实测。
+
 ## [0.17.2] - 2026-12-31
 
 把巡逻钓鱼更新到 [MaaPetit](https://github.com/architect9331/MaaPetit) v0.2.6。只在假画面和模拟地图上测过，还没在游戏里实测。
