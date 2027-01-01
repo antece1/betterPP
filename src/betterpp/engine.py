@@ -67,13 +67,13 @@ class EngineStatus:
     playing: bool = False  # 正在自动演奏
     collecting: bool = False  # 正在一键领取
     daily: bool = False  # 正在跑每日一条龙（或者等进了游戏再跑）
-    patrol: str = ""  # 正在跑的海岸巡逻 coastal / 星空街市绕桥 bazaar 钓鱼，没跑是空的
+    patrol: str = ""  # 正在跑的海岸巡逻 coastal / 星空街市绕桥 bazaar / 鱼塘巡逻 pond 钓鱼，没跑是空的
     last_action: str = ""
     visiting: bool = False  # 正在拜访星空码
     banner: tuple[int, str, str] = (0, "", "")  # 彩虹横幅：(第几次, 大字, 小字)，次数变了界面就弹出来
 
 
-PATROL_LABELS = {"coastal": "海岸巡逻钓鱼", "bazaar": "星空街市绕桥钓鱼"}
+PATROL_LABELS = {"coastal": "海岸巡逻钓鱼", "bazaar": "星空街市绕桥钓鱼", "pond": "鱼塘巡逻钓鱼"}
 
 
 class _PatrolJob(Protocol):
@@ -143,8 +143,26 @@ def _make_patrol(
             reel_timeout_s=fish.reel_timeout_s,
             auto_eat=fish.auto_eat,
             coast_offset_px=fish.coast_offset_px,
+            cast_strategy=fish.cast_strategy,
+            no_catch_stop_min=fish.no_catch_stop_min,
+            max_minutes=fish.patrol_max_minutes,
         )
         return CoastalFishing(options, io, should_stop, log, find_text=find_text)
+    if mode == "pond":
+        from betterpp.pond_fishing import PondFishing, PondOptions
+
+        pond = PondOptions(
+            max_catches=fish.patrol_max_catches,
+            target_quality=fish.target_quality,
+            bite_timeout_s=fish.bite_timeout_s,
+            reel_timeout_s=fish.reel_timeout_s,
+            auto_eat=fish.auto_eat,
+            cast_strategy=fish.cast_strategy,
+            no_catch_stop_min=fish.no_catch_stop_min,
+            max_minutes=fish.patrol_max_minutes,
+            turn_at_end=fish.pond_turn_at_end,
+        )
+        return PondFishing(pond, io, should_stop, log, find_text=find_text)
     from betterpp.bazaar_fishing import BazaarBridgeFishing, BazaarOptions
 
     options = BazaarOptions(
@@ -153,6 +171,8 @@ def _make_patrol(
         bite_timeout_s=fish.bite_timeout_s,
         reel_timeout_s=fish.reel_timeout_s,
         auto_eat=fish.auto_eat,
+        no_catch_stop_min=fish.no_catch_stop_min,
+        max_minutes=fish.patrol_max_minutes,
     )
     return BazaarBridgeFishing(options, io, should_stop, log, find_text=find_text)
 
@@ -891,7 +911,7 @@ class Engine(threading.Thread):
     # ------------------------------------------------------------ 海岸巡逻 / 星空街市绕桥钓鱼
 
     def patrol(self, mode: str) -> None:
-        """开始海岸巡逻（coastal）或星空街市绕桥（bazaar）钓鱼。可以从任何线程调用。"""
+        """开始海岸巡逻（coastal）、星空街市绕桥（bazaar）或鱼塘巡逻（pond）钓鱼。可以从任何线程调用。"""
         self._patrol_mode = mode
         self._patrol_cancel.clear()
         self._patrol_request.set()

@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # 移植自 MaaPetit（https://github.com/architect9331/MaaPetit）agent/coastal_ai.py（原作者 architect9331 及贡献者，
-# AGPL-3.0-only），模型文件 resource/model/fish/fish_det.onnx、resource/model/coastal/{coastal_seg,reticle_cls}.onnx
-# 原样拷贝。改动：MaaPetit 用 ctypes 调 MaaFramework 自带的 onnxruntime_maa.dll（失败再退回 cv2.dnn），
+# AGPL-3.0-only），模型文件 resource/model/fish/fish_det.onnx、resource/model/coastal/{coastal_seg,reticle_cls}.onnx、
+# resource/model/inland/inland_seg.onnx 原样拷贝（v0.2.6）。
+# 改动：MaaPetit 用 ctypes 调 MaaFramework 自带的 onnxruntime_maa.dll（失败再退回 cv2.dnn），
 # 这里直接用 onnxruntime.InferenceSession（intra_op_num_threads=0、inter_op_num_threads=1，和原来一样），
 # 没有 cv2.dnn 退路；模型第一次用到才加载。
-"""钓鱼用的三个 ONNX 模型（画面都按 1280x720 算）：
+"""钓鱼用的四个 ONNX 模型（画面都按 1280x720 算）：
 
 1. 鱼影检测 FishDetector（fish_det.onnx，YOLOv8n，输入 640x384）：
    类别 0 = 普通鱼影 / 鱼群，类别 1 = 金边鱼（高品质）。海边各种天气、夜里、星空街市的运河都能认。
@@ -13,9 +14,11 @@
 3. 准星分类 ReticleClassifier（reticle_cls.onnx，输入 96x96）：
    按住左键瞄准时，落点圈附近截一块，分成 none（没有圈）/ miss（虚线圈，落在水上没鱼）/
    solid（实线发光圈，正对着鱼）/ red（红圈，落在陆地上，松手不会抛出去）。
+4. 鱼塘分割 RouteSegmenter（inland_seg.onnx，MobileNetV2-FPN，输入 480x288）：
+   每个像素分成 0 = 其他、1 = 白线（印花「绿茵场」）、2 = 鱼塘 / 湖水、3 = 耕种土路。
 
 onnxruntime 是可选依赖（BetterPP 的 ocr 那组）；没装或者模型文件不在时，models_ready() 返回出错原因，
-两个巡逻钓鱼模式据此拒绝启动。
+几个巡逻钓鱼模式据此拒绝启动。
 """
 
 from __future__ import annotations
@@ -33,11 +36,14 @@ MODELS_DIR = Path(__file__).parent / "assets" / "fishing" / "models"
 FISH_MODEL_PATH = MODELS_DIR / "fish_det.onnx"
 COASTAL_SEG_MODEL_PATH = MODELS_DIR / "coastal_seg.onnx"
 RETICLE_CLS_MODEL_PATH = MODELS_DIR / "reticle_cls.onnx"
+ROUTE_SEG_MODEL_PATH = MODELS_DIR / "inland_seg.onnx"
 
 FISH_INPUT_W = 640
 FISH_INPUT_H = 384
 SEG_INPUT_W = 320
 SEG_INPUT_H = 192
+ROUTE_INPUT_W = 480
+ROUTE_INPUT_H = 288
 RETICLE_CROP_W = 192
 RETICLE_CROP_H = 144
 RETICLE_INPUT_SIZE = 96
@@ -354,6 +360,23 @@ class CoastalSegmenter(_Model):
         )
 
 
+class RouteSegmenter(_Model):
+    """鱼塘白线 / 水面 / 土路分割。"""
+
+    def __init__(self, model_path: Path = ROUTE_SEG_MODEL_PATH) -> None:
+        super().__init__(model_path)
+
+    def probs(self, bgr: np.ndarray) -> np.ndarray | None:
+        """每一类的概率 (4, 288, 480)。"""
+        small = cv2.resize(bgr, (ROUTE_INPUT_W, ROUTE_INPUT_H), interpolation=cv2.INTER_AREA)
+        out = self.infer(_blob_rgb(small))
+        if out is None:
+            return None
+        logits = out[0] if out.ndim == 4 else out
+        ex = np.exp(logits - np.max(logits, axis=0, keepdims=True))
+        return ex / np.sum(ex, axis=0, keepdims=True)
+
+
 def reticle_crop(bgr: np.ndarray, cx: int, cy: int, vertical_scale: float = 1.0) -> np.ndarray | None:
     """以 (cx, cy) 为中心截 192 x (144 * 纵向比例) 的一块（出界的部分复制边缘像素补齐），缩成 96x96。"""
     h, w = bgr.shape[:2]
@@ -460,6 +483,7 @@ _SINGLETON_LOCK = threading.Lock()
 _FISH: FishDetector | None = None
 _SEG: CoastalSegmenter | None = None
 _RETICLE: ReticleClassifier | None = None
+_ROUTE: RouteSegmenter | None = None
 
 
 def get_fish_detector() -> FishDetector:
@@ -486,6 +510,14 @@ def get_reticle_classifier() -> ReticleClassifier:
         return _RETICLE
 
 
+def get_route_segmenter() -> RouteSegmenter:
+    global _ROUTE
+    with _SINGLETON_LOCK:
+        if _ROUTE is None:
+            _ROUTE = RouteSegmenter()
+        return _ROUTE
+
+
 def models_ready(need: tuple[str, ...] = ("fish", "seg", "reticle")) -> str:
     """检查要用的模型能不能加载。都能用返回空字符串，不然返回给人看的原因。"""
     if not onnxruntime_available():
@@ -494,6 +526,7 @@ def models_ready(need: tuple[str, ...] = ("fish", "seg", "reticle")) -> str:
         "fish": (get_fish_detector, FISH_MODEL_PATH),
         "seg": (get_coastal_segmenter, COASTAL_SEG_MODEL_PATH),
         "reticle": (get_reticle_classifier, RETICLE_CLS_MODEL_PATH),
+        "route": (get_route_segmenter, ROUTE_SEG_MODEL_PATH),
     }
     for key in need:
         getter, path = getters[key]

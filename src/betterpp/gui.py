@@ -122,6 +122,7 @@ HOTKEY_ACTIONS = [
     ("fish", "自动钓鱼", "站在水边拿着鱼竿：自动抛竿、等咬钩、拉线；正在钓时再按一次停下"),
     ("fish_coastal", "海岸巡逻钓鱼", "站在海边沙滩上：沿海岸线走着找鱼影钓；正在跑时再按一次停下"),
     ("fish_bazaar", "星空街市绕桥钓鱼", "站在星空街市拱桥附近：在四个桥角之间来回钓；正在跑时再按一次停下"),
+    ("fish_pond", "鱼塘巡逻钓鱼", "站在鱼塘边的白线上：沿白线走着找鱼影钓；正在跑时再按一次停下"),
     ("daily", "每日一条龙", "按顺序领飞件箱、活动中心、络米足迹、万象收藏等；正在跑时再按一次停下"),
     ("buy_anchor", "快速购买星锚", "在售货柜旁边打开「洛米电视购」买星锚；正在买时再按一次停下"),
     ("collect_all", "一键领取（测试）", "一直点看得到的礼物角标，点完按 Esc 退回手机菜单；正在领时再按一次停下"),
@@ -130,6 +131,7 @@ HOTKEY_ACTIONS = [
 ]
 HOTKEY_LABELS = {name: label for name, label, _ in HOTKEY_ACTIONS}
 QUALITY_LABELS = {"all": "全部鱼影", "gold_priority": "金边优先", "gold_only": "只钓金边"}
+CAST_STRATEGY_LABELS = {"center_recheck": "落点复核微调", "flick_cast": "甩狙"}
 # 几个自动功能：(engine.set_enabled 的参数名, 图标, 名字, 启动页上的说明, 对应热键)
 FEATURES = [
     ("dialogue", FIF.CHAT, "自动对话", "自动推进对话、选第一个选项", "toggle_dialogue"),
@@ -740,9 +742,6 @@ class App(FluentWindow):
         self.coastal_btn.setMinimumWidth(150)
         self.coastal_btn.clicked.connect(lambda: self._patrol("coastal"))
         self.coastal_card.addWidget(self.coastal_btn)
-        self.fish_quality = _combo(QUALITY_LABELS, fish.target_quality)
-        self.fish_quality.currentIndexChanged.connect(self._save_fish)
-        self.coastal_card.addGroup(FIF.FILTER, "钓哪些鱼影", "金边 = 高品质鱼影", self.fish_quality)
         self.coast_offset = _SpinBox()
         self.coast_offset.setRange(-40, 260)
         self.coast_offset.setSingleStep(5)
@@ -772,15 +771,66 @@ class App(FluentWindow):
         )
         patrol.addSettingCard(self.bazaar_card)
 
+        self.pond_card = ExpandGroupSettingCard(
+            FIF.LEAF,
+            "鱼塘巡逻",
+            "先沿自己星球的鱼塘边铺一格宽的「耕种土路」，路中间印上「绿茵场」（就是那条白线），中间别断、别分叉；"
+            "站在白线上、让线朝画面上方再点：沿白线走，看到鱼影停下来钓",
+        )
+        self.pond_btn = PushButton(FIF.PLAY, "鱼塘巡逻")
+        self.pond_btn.setMinimumWidth(150)
+        self.pond_btn.clicked.connect(lambda: self._patrol("pond"))
+        self.pond_card.addWidget(self.pond_btn)
+        self.pond_turn = _switch(fish.pond_turn_at_end)
+        self.pond_turn.checkedChanged.connect(self._save_fish)
+        self.pond_card.addGroup(
+            FIF.ROTATE, "到头掉头", "白线走到头就掉头往回走；关掉 = 到头就停。白线围成一圈的话用不到", self.pond_turn
+        )
+        patrol.addSettingCard(self.pond_card)
+        page.add(patrol)
+
+        common = SettingCardGroup("边走边钓的共用设置")
+        self.fish_quality = _combo(QUALITY_LABELS, fish.target_quality)
+        self.fish_quality.currentIndexChanged.connect(self._save_fish)
+        quality_card = SettingCard(FIF.FILTER, "钓哪些鱼影", "海岸巡逻和鱼塘巡逻用；金边 = 高品质鱼影")
+        _add_right(quality_card, self.fish_quality)
+        common.addSettingCard(quality_card)
+        self.cast_strategy = _combo(CAST_STRATEGY_LABELS, fish.cast_strategy)
+        self.cast_strategy.currentIndexChanged.connect(self._save_fish)
+        strategy_card = SettingCard(
+            FIF.SEND,
+            "怎么瞄准",
+            "海岸巡逻和鱼塘巡逻用；甩狙 = 第一下直接把准星甩过去，远处的鱼更快，头几竿要先量一量镜头",
+        )
+        _add_right(strategy_card, self.cast_strategy)
+        common.addSettingCard(strategy_card)
         self.patrol_catches = _SpinBox()
         self.patrol_catches.setRange(0, 999)
         self.patrol_catches.setSpecialValueText("一直钓")
         self.patrol_catches.setValue(fish.patrol_max_catches)
         self.patrol_catches.valueChanged.connect(self._save_fish)
-        catches_card = SettingCard(FIF.SYNC, "最多钓几条", "海岸巡逻和绕桥都用；背包满了、没吃的了也会停")
+        catches_card = SettingCard(FIF.SYNC, "最多钓几条", "三种都用；背包满了、没吃的了也会停")
         _add_right(catches_card, self.patrol_catches)
-        patrol.addSettingCard(catches_card)
-        page.add(patrol)
+        common.addSettingCard(catches_card)
+        self.no_catch_stop = _SpinBox()
+        self.no_catch_stop.setRange(0, 240)
+        self.no_catch_stop.setSuffix(" 分钟")
+        self.no_catch_stop.setSpecialValueText("不限")
+        self.no_catch_stop.setValue(fish.no_catch_stop_min)
+        self.no_catch_stop.valueChanged.connect(self._save_fish)
+        no_catch_card = SettingCard(FIF.STOP_WATCH, "多久没钓到就停", "三种都用；连续这么多分钟一条都没钓到就停下")
+        _add_right(no_catch_card, self.no_catch_stop)
+        common.addSettingCard(no_catch_card)
+        self.patrol_minutes = _SpinBox()
+        self.patrol_minutes.setRange(0, 1440)
+        self.patrol_minutes.setSuffix(" 分钟")
+        self.patrol_minutes.setSpecialValueText("不限")
+        self.patrol_minutes.setValue(fish.patrol_max_minutes)
+        self.patrol_minutes.valueChanged.connect(self._save_fish)
+        minutes_card = SettingCard(FIF.DATE_TIME, "最多钓多久", "三种都用；到时间钓完手上这一竿就停")
+        _add_right(minutes_card, self.patrol_minutes)
+        common.addSettingCard(minutes_card)
+        page.add(common)
         return page
 
     # ------------------------------------------------------------ 自动功能页
@@ -1288,6 +1338,10 @@ class App(FluentWindow):
         fish.coast_offset_px = int(self.coast_offset.value())
         fish.avoid_competition = bool(self.fish_avoid.isChecked())
         fish.patrol_max_catches = int(self.patrol_catches.value())
+        fish.cast_strategy = self.cast_strategy.currentData()
+        fish.no_catch_stop_min = int(self.no_catch_stop.value())
+        fish.patrol_max_minutes = int(self.patrol_minutes.value())
+        fish.pond_turn_at_end = bool(self.pond_turn.isChecked())
         self._save()
 
     def _save_shop(self, *_args: object) -> None:
@@ -1643,6 +1697,7 @@ class App(FluentWindow):
             "daily": (hk.daily, self.engine.toggle_daily),
             "fish_coastal": (hk.fish_coastal, lambda: self.engine.toggle_patrol("coastal")),
             "fish_bazaar": (hk.fish_bazaar, lambda: self.engine.toggle_patrol("bazaar")),
+            "fish_pond": (hk.fish_pond, lambda: self.engine.toggle_patrol("pond")),
             "buy_anchor": (hk.buy_anchor, self.engine.toggle_buy),
             "collect_all": (hk.collect_all, self.engine.toggle_collect),
             "share_tea": (hk.share_tea, self.engine.toggle_tea),
@@ -1826,7 +1881,11 @@ class App(FluentWindow):
             self.cook_btn.setText("停止烹饪" if cooking else "半自动烹饪")
             self.cook_btn.setIcon(FIF.PAUSE if cooking else FIF.CAFE)
         patrol = st.patrol
-        for mode, btn, idle in (("coastal", self.coastal_btn, "海岸巡逻"), ("bazaar", self.bazaar_btn, "绕桥钓鱼")):
+        for mode, btn, idle in (
+            ("coastal", self.coastal_btn, "海岸巡逻"),
+            ("bazaar", self.bazaar_btn, "绕桥钓鱼"),
+            ("pond", self.pond_btn, "鱼塘巡逻"),
+        ):
             running = patrol == mode
             if btn.property("running") != running:
                 btn.setProperty("running", running)

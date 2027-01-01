@@ -294,14 +294,21 @@ class FishConfig:
     auto_eat: bool = True
     # 开了 Windows HDR 画面发白、红线认不出来时打开：拉线时每 0.48 秒松开一下，不会一直按着把线拉断（会拉得慢一点）
     hdr_safe: bool = False
-    # 海岸巡逻 / 星空街市绕桥：最多钓几条，0 = 一直钓
+    # 海岸巡逻 / 星空街市绕桥 / 鱼塘巡逻：最多钓几条，0 = 一直钓
     patrol_max_catches: int = 0
-    # 海岸巡逻钓哪些鱼影：all 全部 / gold_priority 金边优先 / gold_only 只钓金边
+    # 巡逻钓鱼连续几分钟没钓到就停、最多钓几分钟，0 = 不限
+    no_catch_stop_min: int = 0
+    patrol_max_minutes: int = 0
+    # 海岸巡逻 / 鱼塘巡逻怎么瞄准：center_recheck 落点复核微调 / flick_cast 甩狙（第一下直接甩过去，远处的鱼更快）
+    cast_strategy: str = "center_recheck"
+    # 海岸巡逻 / 鱼塘巡逻钓哪些鱼影：all 全部 / gold_priority 金边优先 / gold_only 只钓金边
     target_quality: str = "all"
     # 海岸巡逻：沿着离海岸线多远的地方走（1280x720 下的像素，越大离水越远）
     coast_offset_px: int = 45
     # 星空街市绕桥：同一个桥角有别的玩家在钓就去下一个
     avoid_competition: bool = True
+    # 鱼塘巡逻：白线到头掉头往回走；关掉 = 到头就停
+    pond_turn_at_end: bool = True
 
 
 @dataclass
@@ -348,6 +355,7 @@ class HotkeyConfig:
     daily: str = ""
     fish_coastal: str = ""
     fish_bazaar: str = ""
+    fish_pond: str = ""
     # 快速购买星锚（正在买的时候再按一次 = 停下）
     buy_anchor: str = ""
     # 一键领取（测试中；正在领的时候再按一次 = 停下）

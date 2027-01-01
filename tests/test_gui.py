@@ -345,7 +345,19 @@ def test_patrol_fishing_cards(window: gui.App) -> None:
     window.patrol_catches.setValue(20)
     fish = window.config.fish
     assert fish.target_quality == "gold_only" and not fish.avoid_competition and fish.patrol_max_catches == 20
-    assert {"fish_coastal", "fish_bazaar"} <= set(window._bindings())
+    window.cast_strategy.setCurrentIndex(1)
+    window.no_catch_stop.setValue(15)
+    window.patrol_minutes.setValue(90)
+    window.pond_turn.setChecked(False)
+    assert (fish.cast_strategy, fish.no_catch_stop_min, fish.patrol_max_minutes) == ("flick_cast", 15, 90)
+    assert not fish.pond_turn_at_end
+    window.engine.status.patrol = ""
+    window._poll()
+    window.pond_btn.click()
+    window.engine.status.patrol = "pond"
+    window._poll()
+    assert calls[-1] == "pond" and window.pond_btn.text() == "停止" and window.coastal_btn.text() == "海岸巡逻"
+    assert {"fish_coastal", "fish_bazaar", "fish_pond"} <= set(window._bindings())
 
 
 def test_buy_anchor_button_and_settings(window: gui.App) -> None:
@@ -719,7 +731,9 @@ def test_music_tune_window(quiet: gui.App) -> None:
     w.ask = lambda: "cancel"
     assert not w.close()  # 没保存，选了「接着改」
     w._toggle(4.0)
-    assert quiet.preview.owner == "tune" and w.play_btn.text() == "停止" and w.roll.playhead == pytest.approx(4.0, abs=0.3)
+    assert (
+        quiet.preview.owner == "tune" and w.play_btn.text() == "停止" and w.roll.playhead == pytest.approx(4.0, abs=0.3)
+    )
     w._toggle(0.0)
     assert quiet.preview.owner == "" and w.roll.playhead is None
     assert w.save() and not w.dirty and w.restore_btn.isEnabled()

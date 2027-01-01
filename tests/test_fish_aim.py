@@ -18,69 +18,6 @@ def fish(cx: float, cy: float, *, gold: bool = False) -> FishShadow:
 # ------------------------------------------------------------ 准星增益
 
 
-def test_update_gain_mixes_old_and_observed() -> None:
-    # 发 200、挪了 100 像素 → 观测 2.0，和旧值 3.0 按 55/45 混合
-    assert fa.update_gain(3.0, 200, 100.0) == pytest.approx(0.55 * 3.0 + 0.45 * 2.0)
-    # 往负方向也一样
-    assert fa.update_gain(3.0, -200, -100.0) == pytest.approx(0.55 * 3.0 + 0.45 * 2.0)
-
-
-@pytest.mark.parametrize(
-    ("sent", "moved"),
-    [
-        (39, 20.0),  # 发得太少
-        (200, 5.9),  # 挪得太少
-        (40, 200.0),  # 比例 0.2 < 0.35，识别跳了
-        (1300, 100.0),  # 比例 13 > 12
-    ],
-)
-def test_update_gain_rejects_unusable_steps(sent: int, moved: float) -> None:
-    assert fa.update_gain(3.0, sent, moved) is None
-
-
-def test_update_gain_accepts_edges() -> None:
-    assert fa.update_gain(3.0, 40, 6.0) is not None  # 6.67 在范围内
-    assert fa.update_gain(1.0, 35 * 4, 400.0) is not None  # 正好 0.35
-
-
-# ------------------------------------------------------------ 每步挪多少
-
-
-def test_servo_step_caps_far_red_and_white() -> None:
-    assert fa.servo_step(5000, 5000, 400, "red", 3.0, 3.0, True) == (460, 250)
-    assert fa.servo_step(-5000, -5000, 400, "white", 3.0, 3.0, True) == (-320, -210)
-
-
-def test_servo_step_caps_mid_and_near() -> None:
-    assert fa.servo_step(5000, 5000, 100, "white", 3.0, 3.0, True) == (260, 180)
-    assert fa.servo_step(5000, -5000, 50, "white", 3.0, 3.0, True) == (160, -125)
-
-
-def test_servo_step_uncalibrated_is_gentler() -> None:
-    dx, _ = fa.servo_step(5000, 0, 400, "red", 3.0, 3.0, False)
-    assert dx == 360
-    dx_cal, _ = fa.servo_step(50, 0, 400, "red", 3.0, 3.0, True)
-    dx_raw, _ = fa.servo_step(50, 0, 400, "red", 3.0, 3.0, False)
-    assert dx_raw < dx_cal
-
-
-def test_servo_step_minimum_nudge() -> None:
-    # 误差 ≥ 5 像素但算出来是 0（增益很小）：至少挪 24
-    assert fa.servo_step(6, -6, 8, "white", 0.01, 0.01, True) == (24, -24)
-    # 误差 < 5 就不动
-    assert fa.servo_step(4, 4, 5, "white", 0.01, 0.01, True) == (0, 0)
-
-
-# ------------------------------------------------------------ 取消方向
-
-
-def test_cancel_land_target_goes_away_from_sea() -> None:
-    assert fa.cancel_land_target("left", 0) == (880, 570)  # 海在左 → 拖到右下
-    assert fa.cancel_land_target("right", 0) == (400, 570)  # 海在右 → 拖到左下
-    assert fa.cancel_land_target("left", 4) == (880, 630)  # 第 5 次起往更下面拖
-    assert fa.cancel_land_target(None, 1) == (400, 570)
-
-
 def test_split_reticle_move() -> None:
     assert fa.split_reticle_move(0, 0) == []
     assert fa.split_reticle_move(100, 260) == [(100, 260)]
@@ -225,23 +162,6 @@ def test_capture_with_frame_keeps_input() -> None:
     io.keys.clear()
     ctx.capture()
     assert io.keys == [] and ctx.left_held
-
-
-def test_aim_skipped_when_left_button_cannot_press() -> None:
-    """按不下左键（按着 Alt 之类）：不瞄准，也不去转镜头（没按着左键时转的是真的镜头）。"""
-    frame = np.zeros((720, 1280, 3), np.uint8)
-    io = _FocusIO([frame], left_ok=False)
-    ctx, _ = _ctx(io)
-    fish = fa.FishShadow(600.0, 320.0, 400, 60.0, (580, 300, 40, 40), 110.0, False)
-    res = fa.aim_and_cast_reticle(
-        ctx,
-        None,  # type: ignore[arg-type]
-        initial_target=fish,
-        fish_detector=lambda img, ex: [],
-        ocean_side="left",
-    )
-    assert res.status == "cancelled" and res.cancel_reason == "input_busy"
-    assert io.moves == []
 
 
 def test_capture_raises_stopped_when_user_stops() -> None:

@@ -234,3 +234,19 @@ def test_patrol_unknown_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     engine._hwnd = 42
     engine._begin_patrol("lake")
     assert engine._patrol is None and logs[-1] == "不认识的钓鱼方式：lake"
+
+
+@pytest.mark.parametrize("mode", ["coastal", "bazaar", "pond"])
+def test_patrol_options_come_from_config(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    """界面上的设置都传到了对应的巡逻钓鱼里。"""
+    engine, _, _ = make_engine(monkeypatch)
+    fish = engine.config.fish
+    fish.patrol_max_catches, fish.no_catch_stop_min, fish.patrol_max_minutes = 7, 15, 90
+    fish.cast_strategy, fish.target_quality, fish.pond_turn_at_end = "flick_cast", "gold_only", False
+    job = engine_mod._make_patrol(mode, engine.config, object(), lambda: True, lambda _m: None, None)  # type: ignore[arg-type]
+    o = job.options  # type: ignore[attr-defined]
+    assert (o.max_catches, o.no_catch_stop_min, o.max_minutes) == (7, 15, 90)
+    if mode != "bazaar":
+        assert job.strategy.key == "flick_cast" and o.target_quality == "gold_only"  # type: ignore[attr-defined]
+    if mode == "pond":
+        assert not o.turn_at_end

@@ -45,11 +45,14 @@ class Clock:
 
 class FakeEyes:
     ready = True
+    red_roi = fv.RED_LINE_ROI
 
     def look(self, frame: FishView, bite: bool = False) -> FishView:
         return frame if bite else replace(frame, bite=None)
 
-    def red_line(self, view: FishView, region: fv.Region | None, ignore: list[fv.Segment]) -> fv.Segment | None:
+    def red_line(
+        self, view: FishView, region: fv.Region | None, ignore: list[fv.Segment], background: object = None
+    ) -> fv.Segment | None:
         seg = view.base
         if seg is None or seg in ignore:
             return None

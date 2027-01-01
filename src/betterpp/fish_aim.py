@@ -1,25 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # 移植自 MaaPetit（https://github.com/architect9331/MaaPetit）（原作者 architect9331 及贡献者，AGPL-3.0-only）：
 # - agent/coastal_vision.py：FishShadow / select_fish_shadows / match_fish_shadow / reacquire_nearby_fish、
-#   CoastalVision 的抛竿落点识别（模板 + 椭圆环 + _refine_white_reticle + 红圈）、aim_and_cast_reticle（只留 strict 模式）
+#   CoastalVision 的抛竿落点识别（模板 + 椭圆环 + _refine_white_reticle + 红圈）；瞄准抛竿在 cast_aim.py
 # - agent/fishing_vision.py：set_left_hold、is_idle_hud、retract_cast_and_wait、retract_if_line_still_active、
 #   ensure_fishing_rod_equipped
 # - agent/navigation/controller.py：relative_camera 的限幅；agent/navigation/beacon_nav.py：_is_sprinting
 # - agent/game_keys.py：默认键位
-# 改动：MaaFramework 的 runtime / adapter 换成 BetterPP 的 FishIO；拉线直接用 BetterPP auto_fish.AutoFish.reel；
-# 识鱼灵敏度在线自适应（CoastalAdaptiveTracker 的分支系数）没搬，只留了「鼠标移动量 → 准星像素」增益的自学习。
-"""两种巡逻钓鱼共用的部分：操作游戏的上下文 FishCtx、鱼影数据、抛竿落点（准星）识别、按住左键瞄准抛竿。
+# 改动：MaaFramework 的 runtime / adapter 换成 BetterPP 的 FishIO；拉线直接用 BetterPP auto_fish.AutoFish.reel。
+"""几种巡逻钓鱼共用的部分：操作游戏的上下文 FishCtx、鱼影数据、抛竿落点（准星）识别、抛出去以后等咬钩拉线、到时间停下。
 
 坐标都按 1280x720 算（FishCtx.capture 先把截图缩到 1280x720）。
 
-瞄准抛竿（aim_and_cast_reticle）：
-按住左键后镜头锁住，鼠标相对移动改成挪抛竿落点（准星）。准星三种样子：
+准星三种样子：
 - 虚线圈（miss）：落在水上，但下面没有鱼；
 - 实线发光圈（hit）：正对着鱼，这时松手就抛过去；
 - 红圈（red）：落在陆地上，这时松手不会抛竿（用来取消）。
-流程：每帧找准星 → 用前后两帧的移动量自学「每像素要发多少鼠标移动量」→ 准星变实线就松手；
-否则跟着鱼影（模型每帧重新找）一步步挪过去，离得远步子大、近了步子小；到了鱼中心还是虚线就围着它
-6 个方向各探一下；挪了很大一步准星却不动 = 到了最远抛竿距离；都不行就把准星拖到陆地（红圈）再松手取消。
 """
 
 from __future__ import annotations
@@ -36,7 +31,7 @@ import numpy as np
 
 from betterpp import fish_models, vision
 from betterpp import fishing_vision as fv
-from betterpp.auto_fish import AutoFish, Eyes, FishView
+from betterpp.auto_fish import AutoFish, Eyes
 from betterpp.config import FishConfig
 
 # 游戏默认键位（MaaPetit game_keys.py 的默认值）
@@ -62,7 +57,7 @@ MAX_CAMERA_DY = 300  # 一次最多纵向挪这么多（多了游戏会丢）
 CENTER_TOAST_ROI = (260, 110, 760, 250)
 NO_STAMINA_TEXTS = ("力气", "体力不足", "饱食度不足")
 REJECT_CAST_TEXTS = ("离水面", "无法钓鱼", "不可钓鱼", "不能钓鱼", "太远")
-BAG_FULL_TEXTS = ("背包", "鱼竿损坏", "工具耐久", "鱼饵")
+BAG_FULL_TEXTS = ("背包", "鱼竿损坏", "工具耐久", "鱼饵", "联机生机值已耗尽", "生机值已耗尽")
 LINE_SNAP_TEXTS = ("断", "鱼跑了", "逃走", "脱钩")
 MAX_EAT_ATTEMPTS = 2
 
@@ -148,8 +143,29 @@ class _RoiEyes(Eyes):
         self.fish = fish
         self.red_roi = red_roi
 
-    def red_line(self, view: FishView, region: fv.Region | None, ignore: list[fv.Segment]) -> fv.Segment | None:
-        return self.fish.detect_red_line(view.base, region or self.red_roi, ignore)
+
+class PatrolLimits:
+    """巡逻钓鱼的两个时间上限（分钟，0 = 不限）：连续没钓到鱼、总时长。只在一竿结束以后才看，不会中途丢下鱼。"""
+
+    def __init__(self, no_catch_min: int = 0, max_minutes: int = 0) -> None:
+        self.no_catch_min = max(0, int(no_catch_min))
+        self.max_minutes = max(0, int(max_minutes))
+        self.started_at = 0.0
+        self.last_catch_at = 0.0
+
+    def start(self, now: float) -> None:
+        self.started_at = self.last_catch_at = now
+
+    def note_catch(self, now: float) -> None:
+        self.last_catch_at = now
+
+    def reached(self, now: float) -> str:
+        """到上限了返回停下的原因，没到返回空字符串。"""
+        if self.max_minutes and now - self.started_at >= self.max_minutes * 60:
+            return f"已经钓了 {self.max_minutes} 分钟，到了设定的时间，停下"
+        if self.no_catch_min and now - self.last_catch_at >= self.no_catch_min * 60:
+            return f"连续 {self.no_catch_min} 分钟没钓到鱼，停下"
+        return ""
 
 
 @dataclass
@@ -593,8 +609,6 @@ def is_sprinting(frame: np.ndarray | None) -> bool:
 
 FISH_TARGET_QUALITIES = ("all", "gold_priority", "gold_only")
 RECAST_SEARCH_RADIUS_PX = 260.0
-CAST_TARGET_SNAP_RADIUS = 150.0
-CAST_TARGET_HIT_RADIUS = 95.0
 
 
 @dataclass(frozen=True)
@@ -724,15 +738,18 @@ def whiteness_highpass(bgr: np.ndarray, *, hsv: np.ndarray | None = None) -> np.
     return np.clip(wmap - bg, 0.0, 255.0).astype(np.uint8)
 
 
-def split_reticle_move(dx: int, dy: int, *, max_dy_chunk: int = 260) -> list[tuple[int, int]]:
-    """纵向超过 ±260 的挪动拆成两步（relative_camera 纵向最多 ±300）。"""
+def split_reticle_move(
+    dx: int, dy: int, *, max_dy_chunk: int = 260, max_dx_chunk: int | None = None
+) -> list[tuple[int, int]]:
+    """太大的挪动平均拆成几步（relative_camera 纵向最多 ±300）；max_dx_chunk 给了横向也限。"""
     if dx == 0 and dy == 0:
         return []
-    if abs(dy) <= max_dy_chunk:
-        return [(dx, dy)]
-    dx1 = round(dx * 0.5)
-    dy1 = round(dy * 0.5)
-    return [(dx1, dy1), (dx - dx1, dy - dy1)]
+    count = max(1, math.ceil(abs(dy) / max_dy_chunk))
+    if max_dx_chunk is not None:
+        count = max(count, math.ceil(abs(dx) / max_dx_chunk))
+    xs = [round(dx * i / count) for i in range(count + 1)]
+    ys = [round(dy * i / count) for i in range(count + 1)]
+    return [(xs[i + 1] - xs[i], ys[i + 1] - ys[i]) for i in range(count)]
 
 
 class ReticleVision:
@@ -1119,14 +1136,6 @@ class ReticleVision:
 FishDetectFn = Callable[[np.ndarray, "tuple[float, float] | None"], list[FishShadow]]
 
 
-@dataclass
-class AimGain:
-    """学到的「鼠标移动量 / 准星像素」比例，整次巡逻里一直沿用（MaaPetit 存在 CoastalAdaptiveTracker 里）。"""
-
-    x: float | None = None
-    y: float | None = None
-
-
 @dataclass(frozen=True)
 class AimResult:
     status: str  # "hit_cast" | "cancelled" | "stamina"
@@ -1138,602 +1147,6 @@ class AimResult:
     target_source: str | None = None
     rejected_sources: tuple[str, ...] = ()
     target_is_gold: bool = False
-
-
-def update_gain(gain: float, sent: int, moved: float) -> float | None:
-    """准星这一步实际挪了 moved 像素（发了 sent 的鼠标移动量）→ 更新后的增益；这一步不能用来算返回 None。
-
-    发的量 ≥ 40、挪了 ≥ 6 像素才算；算出来的比例要在 0.35~12 之间（不然是识别跳了），再和旧值 55/45 混合。
-    """
-    if abs(sent) < 40 or abs(moved) < 6:
-        return None
-    obs = float(sent) / float(moved)
-    if not 0.35 <= obs <= 12.0:
-        return None
-    return 0.55 * gain + 0.45 * obs
-
-
-def servo_step(
-    ex: float, ey: float, dist: float, state: str, gain_x: float, gain_y: float, calibrated: bool
-) -> tuple[int, int]:
-    """准星往鱼挪一步的鼠标移动量：离得远（>150）大步，75~150 中步，近了小步；增益还没学到时步子再小一点。"""
-    if dist > 150.0:
-        scale_boost = 0.92 if state == "red" else 0.85
-        max_dx = 460 if state == "red" else 320
-        max_dy = 250 if state == "red" else 210
-    elif dist > 75.0:
-        scale_boost, max_dx, max_dy = 0.68, 260, 180
-    else:
-        scale_boost, max_dx, max_dy = 0.55, 160, 125
-    if not calibrated:
-        scale_boost = min(scale_boost, 0.78)
-        max_dx = min(max_dx, 360)
-    dx = int(max(-max_dx, min(max_dx, round(ex * gain_x * scale_boost))))
-    dy = int(max(-max_dy, min(max_dy, round(ey * gain_y * scale_boost))))
-    if dx == 0 and abs(ex) >= 5.0:
-        dx = 24 if ex > 0 else -24
-    if dy == 0 and abs(ey) >= 5.0:
-        dy = 24 if ey > 0 else -24
-    return dx, dy
-
-
-def cancel_land_target(ocean_side: str | None, attempt: int) -> tuple[int, int]:
-    """取消抛竿时把准星拖到哪（1280x720）：海在左就拖到右下的陆地，海在右就拖到左下；前 4 次 y=570，之后 y=630。"""
-    land_dir = 1 if ocean_side == "left" else -1
-    return (640 + land_dir * 240, 570 if attempt < 4 else 630)
-
-
-def _fish_tracking_radius(dt: float) -> float:
-    return max(75.0, min(145.0, 55.0 + 180.0 * max(0.0, dt)))
-
-
-def aim_and_cast_reticle(
-    ctx: FishCtx,
-    reticle: ReticleVision,
-    *,
-    initial_target: FishShadow,
-    fish_detector: FishDetectFn,
-    exclude_in_detector: bool = False,
-    ocean_side: str | None = None,
-    timeout_s: float = 4.5,
-    target_quality: str = "all",
-    cancel_direction: str | None = None,
-    gain_store: AimGain | None = None,
-    abort_check: Callable[[np.ndarray, CastReticle | None], str | None] | None = None,
-) -> AimResult:
-    """按住左键，把准星一步步挪到 initial_target 这条鱼上，变成实线圈就松手抛竿（MaaPetit 的 strict 模式）。
-
-    fish_detector(画面, 排除点) 返回当前画面上的鱼影（锁住的瞄准镜头下每帧重新找，跟着鱼走）。
-    exclude_in_detector=True（海边）：把准星位置当排除点交给 fish_detector（模型那边挖掉准星光圈的椭圆）；
-    False（星空街市）：fish_detector 拿到 None，这里再去掉准星附近 72x50 以内的框。
-    cancel_direction="down"：取消时一直往下拖（星空街市，脚下就是陆地）；否则拖到 ocean_side 对面的陆地。
-    abort_check(画面, 准星) 返回非空字符串就马上中止（取消原因就是这个字符串）。
-    """
-    strict = True
-    track_coastal_target = ocean_side in ("left", "right")
-    quality_policy = normalize_fish_target_quality(target_quality)
-    ctx.release_keys()
-
-    target_x: float | None = initial_target.cx
-    target_y: float | None = initial_target.cy
-    target_area = int(initial_target.area_px)
-    target_is_gold = bool(initial_target.is_gold)
-    target_source: str | None = initial_target.source
-    cancel_reason: str | None = None
-    rejected_sources: list[str] = []
-    fish_vx = fish_vy = 0.0
-    vel_samples = 0
-    last_fish_at = ctx.clock()
-    # 实测大约 3.5~4.5 鼠标移动量对应 1 个准星像素；第一竿从保守的 3.2 开始，看实际挪动自学，后面几竿沿用
-    gain_x = gain_y = 3.2
-    gain_calibrated = False
-    if gain_store is not None:
-        if gain_store.x is not None and 0.5 <= gain_store.x <= 10.0:
-            gain_x = float(gain_store.x)
-            gain_calibrated = True
-        if gain_store.y is not None and 0.5 <= gain_store.y <= 10.0:
-            gain_y = float(gain_store.y)
-            gain_calibrated = True
-    prev_ret: CastReticle | None = None
-    prev_move: tuple[int, int] | None = None
-    drop_xy: tuple[int, int] | None = None
-    best_ring = (0.0, 99, 0)
-    clamped_streak = 0
-    missing_ret_streak = 0
-    on_target_miss_steps = 0
-    micro_probe_active = False
-    probe_anchor: tuple[float, float] | None = None
-    probe_scale = 1.0
-    probe_stuck_steps = 0
-    center_nudges_done = 0
-    hit_cast = False
-    abort_triggered = False
-    last_ret: CastReticle | None = None
-    # 按住左键后瞄准镜头会挪 / 拉近：initial_target 还是按之前的画面算的，要在锁住的镜头下重新对上
-    first_live_snap = True
-    live_fish_synced = False
-    target_misses = 0
-    last_frame = ctx.capture()
-    vertical_scale = ctx.vscale
-    gain_y /= vertical_scale
-
-    def detect(img: np.ndarray, hint: tuple[int, int] | None = None) -> CastReticle | None:
-        return reticle.detect(img, hint_xy=hint, vertical_scale=vertical_scale)
-
-    def store_gain() -> None:
-        if gain_store is not None:
-            gain_store.x = round(max(0.5, min(10.0, gain_x)), 4)
-            gain_store.y = round(max(0.5, min(10.0, gain_y * vertical_scale)), 4)
-
-    if not ctx.left_down():
-        # 按着 Ctrl / Alt / Win / Tab，或者鼠标不在游戏上：左键按不下去。这时候别瞄准，
-        # 不然后面取消瞄准往陆地拖的那几下没按着左键，转的是真的镜头
-        ctx.log_every("aim-no-lmb", "按不下左键（按着 Ctrl/Alt/Win/Tab，或者鼠标不在游戏上），这次不瞄准")
-        ctx.wait(0.3)
-        return AimResult(
-            "cancelled",
-            last_frame,
-            None,
-            cancel_reason="input_busy",
-            target_source=target_source,
-            target_is_gold=target_is_gold,
-        )
-    try:
-        ctx.wait(0.25)
-        aim_deadline = ctx.clock() + timeout_s
-        while ctx.clock() < aim_deadline:
-            frame = ctx.capture()
-            if not ctx.left_held:
-                cancel_reason = "left_lost"  # 游戏切到后台，左键已经松开了
-                break
-            now_t = ctx.clock()
-            last_frame = frame
-            hint_xy: tuple[int, int] | None = None
-            if prev_ret is not None and prev_ret.state in ("hit", "miss"):
-                if prev_move is not None:
-                    hint_xy = (
-                        round(prev_ret.cx + prev_move[0] / max(gain_x, 1.0)),
-                        round(prev_ret.cy + prev_move[1] / max(gain_y, 1.0)),
-                    )
-                else:
-                    hint_xy = (prev_ret.cx, prev_ret.cy)
-            ret = detect(frame, hint_xy)
-            last_ret = ret
-            if abort_check is not None:
-                abort_reason = abort_check(frame, ret)
-                if abort_reason:
-                    cancel_reason = str(abort_reason)
-                    abort_triggered = True
-                    break
-            if ret is None:
-                missing_ret_streak += 1
-                # 准星没出来时才用 OCR 看是不是没力气了（OCR 慢，瞄准时不每帧做）
-                if missing_ret_streak == 2 and ctx.stamina_toast(frame, ocr=True):
-                    return AimResult("stamina", frame, None)
-                if missing_ret_streak >= 6:
-                    cancel_reason = "no_reticle"
-                    ctx.log_every("aim-no-reticle", "按住左键后没认出抛竿落点，取消这次瞄准")
-                    break
-                ctx.wait(0.07)
-                continue
-            missing_ret_streak = 0
-
-            if ret.state in ("hit", "miss"):
-                drop_xy = (ret.cx, ret.cy)
-                if ret.coverage > best_ring[0] or (
-                    abs(ret.coverage - best_ring[0]) < 0.02 and ret.transitions < best_ring[1]
-                ):
-                    best_ring = (ret.coverage, ret.transitions, ret.inner_bright)
-
-            # 先自学增益（就算这一步就命中了也要记下来给后面的竿用）
-            if prev_ret is not None and prev_move is not None:
-                new_gx = update_gain(gain_x, prev_move[0], ret.cx - prev_ret.cx)
-                new_gy = update_gain(gain_y, prev_move[1], ret.cy - prev_ret.cy)
-                if new_gx is not None:
-                    gain_x = new_gx
-                if new_gy is not None:
-                    gain_y = new_gy
-                if new_gx is not None or new_gy is not None:
-                    gain_calibrated = True
-                    store_gain()
-
-            # 实线圈马上松手（离锁定的鱼太远的不算：可能是别的鱼）
-            hit_allowed = True
-            if (
-                strict
-                and (track_coastal_target or quality_policy == "gold_only")
-                and target_x is not None
-                and target_y is not None
-                and math.hypot(ret.cx - target_x, ret.cy - target_y) > CAST_TARGET_HIT_RADIUS
-            ):
-                hit_allowed = False
-            if ret.state == "hit" and hit_allowed:
-                # 镜头锁住以后真的看到过这条鱼、增益也学到了：命中点偏离鱼中心 14~90 像素时往中心收一次，
-                # 收完不是实线就马上退回原来的实线点
-                if (
-                    center_nudges_done == 0
-                    and live_fish_synced
-                    and gain_calibrated
-                    and target_source in ("ai_fish", "ai_gold")
-                    and target_x is not None
-                    and target_y is not None
-                    and (now_t - last_fish_at) <= 0.45
-                ):
-                    edge_dx = target_x - ret.cx
-                    edge_dy = target_y - ret.cy
-                    edge_dist = math.hypot(edge_dx, edge_dy)
-                    lower_left = (
-                        track_coastal_target
-                        and target_x < PLAYER_SCREEN_CENTER[0]
-                        and target_y > PLAYER_SCREEN_CENTER[1]
-                    )
-                    nudge_limit = 90.0 if lower_left else 78.0
-                    if 14.0 < edge_dist <= nudge_limit:
-                        center_nudges_done += 1
-                        step_frac = min(45.0, edge_dist * 0.80) / edge_dist
-                        cdx = int(max(-240, min(240, round(edge_dx * step_frac * gain_x))))
-                        cdy = int(max(-180, min(180, round(edge_dy * step_frac * gain_y))))
-                        if abs(cdx) >= 10 or abs(cdy) >= 10:
-                            prev_ret = ret
-                            prev_move = (cdx, cdy)
-                            ctx.camera(cdx, cdy)
-                            ctx.wait(0.065)
-                            post = ctx.capture()
-                            last_frame = post
-                            if not ctx.left_held:
-                                cancel_reason = "left_lost"  # 游戏切到后台，左键松开了：别再转镜头
-                                break
-                            post_hint = (round(ret.cx + cdx / max(gain_x, 1.0)), round(ret.cy + cdy / max(gain_y, 1.0)))
-                            post_ret = detect(post, post_hint)
-                            if (
-                                post_ret is not None
-                                and post_ret.state == "hit"
-                                and (
-                                    not track_coastal_target
-                                    or math.hypot(post_ret.cx - target_x, post_ret.cy - target_y) <= edge_dist
-                                )
-                            ):
-                                drop_xy = (post_ret.cx, post_ret.cy)
-                                hit_cast = True
-                                ctx.log(f"落点往鱼中心收了一下（原来偏 {edge_dist:.0f} 像素），实线圈锁住，松手抛竿")
-                                break
-                            ctx.camera(-cdx, -cdy)
-                            ctx.wait(0.065)
-                            back = ctx.capture()
-                            last_frame = back
-                            if not ctx.left_held:
-                                cancel_reason = "left_lost"
-                                break
-                            back_ret = detect(back, (ret.cx, ret.cy))
-                            if (
-                                back_ret is not None
-                                and back_ret.state == "hit"
-                                and (
-                                    not track_coastal_target
-                                    or math.hypot(back_ret.cx - ret.cx, back_ret.cy - ret.cy) <= 40.0
-                                )
-                            ):
-                                drop_xy = (back_ret.cx, back_ret.cy)
-                                hit_cast = True
-                                ctx.log("落点退回原来的实线圈，松手抛竿")
-                                break
-                            continue
-                # 海边的实线锁定说了算：不做预判提前量，马上松手（提前量只在定点模式用）
-                hit_cast = True
-                drop_xy = (ret.cx, ret.cy)
-                ctx.log(f"落点实线圈套住鱼影（cov={ret.coverage:.2f}, tr={ret.transitions}），松手抛竿")
-                break
-
-            # 跟踪鱼影：锁住的镜头下每帧重新找，准星自己的光圈附近的「鱼」不要
-            ret_exclude = (float(ret.cx), float(ret.cy)) if ret.state in ("hit", "miss") else None
-            if exclude_in_detector:
-                all_fishes = fish_detector(frame, None if track_coastal_target and first_live_snap else ret_exclude)
-            else:
-                raw_det = fish_detector(frame, None)
-                if ret_exclude is not None and not first_live_snap:
-                    all_fishes = [
-                        f for f in raw_det if abs(f.cx - ret_exclude[0]) > 72.0 or abs(f.cy - ret_exclude[1]) > 50.0
-                    ]
-                else:
-                    all_fishes = raw_det
-            fishes = select_fish_shadows(all_fishes, quality_policy)
-            if track_coastal_target:
-                assert target_x is not None and target_y is not None
-                xy = (target_x, target_y)
-                dt_f = now_t - last_fish_at
-                radius = CAST_TARGET_SNAP_RADIUS if first_live_snap else _fish_tracking_radius(dt_f)
-                matched = match_fish_shadow(fishes, xy, max_distance=radius, is_gold=target_is_gold)
-                under_ring = ret_exclude is not None and (
-                    ((target_x - ret.cx) / 78.0) ** 2 + ((target_y - ret.cy) / 54.0) ** 2 <= 1.0
-                )
-                if matched is None and target_is_gold and not first_live_snap:
-                    matched = match_fish_shadow(all_fishes, xy, max_distance=55.0)  # 金边会闪：近处的照样跟
-                fishes = [matched] if matched is not None else []
-                if matched is not None or (live_fish_synced and under_ring):
-                    target_misses = 0
-                else:
-                    target_misses += 1
-                    if target_misses >= 3:
-                        cancel_reason = "target_lost"
-                        ctx.log("瞄准时跟丢了那条鱼，取消这次抛竿")
-                        break
-                    prev_ret, prev_move = ret, None
-                    ctx.wait(0.08)
-                    continue
-            if fishes:
-                if first_live_snap:
-                    first_live_snap = False
-                    picked = min(
-                        fishes, key=lambda f: (0 if f.is_gold else 1, math.hypot(f.cx - ret.cx, f.cy - ret.cy))
-                    )
-                    target_x, target_y = picked.cx, picked.cy
-                    target_area = int(picked.area_px)
-                    target_is_gold = picked.is_gold
-                    target_source = picked.source
-                    live_fish_synced = True
-                    fish_vx = fish_vy = 0.0
-                    vel_samples = 0
-                    last_fish_at = now_t
-                elif target_x is not None and target_y is not None:
-                    if quality_policy == "gold_priority" and not target_is_gold and fishes[0].is_gold:
-                        target_x, target_y = fishes[0].cx, fishes[0].cy
-                        target_area = int(fishes[0].area_px)
-                        target_is_gold = True
-                        target_source = fishes[0].source
-                        live_fish_synced = True
-                        micro_probe_active = False
-                        probe_anchor = None
-                        on_target_miss_steps = 0
-                        probe_stuck_steps = 0
-                        fish_vx = fish_vy = 0.0
-                        vel_samples = 0
-                        last_fish_at = now_t
-                    else:
-                        tx0, ty0 = target_x, target_y
-                        nearest = min(fishes, key=lambda f: math.hypot(f.cx - tx0, f.cy - ty0))
-                        dt_f = now_t - last_fish_at
-                        if math.hypot(nearest.cx - target_x, nearest.cy - target_y) <= _fish_tracking_radius(dt_f):
-                            if 0.04 <= dt_f <= 0.60:
-                                inst_vx = (nearest.cx - target_x) / dt_f
-                                inst_vy = (nearest.cy - target_y) / dt_f
-                                if math.hypot(inst_vx, inst_vy) <= 220.0:
-                                    fish_vx = 0.50 * fish_vx + 0.50 * inst_vx
-                                    fish_vy = 0.50 * fish_vy + 0.50 * inst_vy
-                                    vel_samples += 1
-                            target_x, target_y = nearest.cx, nearest.cy
-                            target_area = max(target_area, int(nearest.area_px))
-                            target_is_gold = target_is_gold or nearest.is_gold
-                            target_source = nearest.source
-                            live_fish_synced = True
-                            last_fish_at = now_t
-                        elif ret.state == "red":
-                            target_x, target_y = fishes[0].cx, fishes[0].cy
-                            target_area = int(fishes[0].area_px)
-                            target_is_gold = fishes[0].is_gold
-                            target_source = fishes[0].source
-                            live_fish_synced = True
-                            micro_probe_active = False
-                            probe_anchor = None
-                            on_target_miss_steps = 0
-                            probe_stuck_steps = 0
-                            fish_vx = fish_vy = 0.0
-                            vel_samples = 0
-                            last_fish_at = now_t
-            elif quality_policy == "gold_only" and target_x is not None and target_y is not None and all_fishes:
-                # 已经锁定的金边鱼金边闪了一帧：75 像素内的照样跟，不跳到别的普通鱼
-                tx0, ty0 = target_x, target_y
-                nearest_any = min(all_fishes, key=lambda f: math.hypot(f.cx - tx0, f.cy - ty0))
-                if math.hypot(nearest_any.cx - target_x, nearest_any.cy - target_y) <= 75.0:
-                    dt_f = now_t - last_fish_at
-                    if 0.04 <= dt_f <= 0.60:
-                        inst_vx = (nearest_any.cx - target_x) / dt_f
-                        inst_vy = (nearest_any.cy - target_y) / dt_f
-                        if math.hypot(inst_vx, inst_vy) <= 220.0:
-                            fish_vx = 0.50 * fish_vx + 0.50 * inst_vx
-                            fish_vy = 0.50 * fish_vy + 0.50 * inst_vy
-                            vel_samples += 1
-                    target_x, target_y = nearest_any.cx, nearest_any.cy
-                    target_area = max(target_area, int(nearest_any.area_px))
-                    last_fish_at = now_t
-            # 一阵子没对上鱼：速度衰减，免得准星按旧速度漂进空水里
-            if (now_t - last_fish_at) > 0.60:
-                fish_vx *= 0.4
-                fish_vy *= 0.4
-                if math.hypot(fish_vx, fish_vy) < 15.0:
-                    fish_vx = fish_vy = 0.0
-                    vel_samples = 0
-
-            fish_speed = math.hypot(fish_vx, fish_vy)
-            lead_x = lead_y = 0.0
-            if vel_samples >= 2 and fish_speed >= 26.0 and target_x is not None:
-                # 预判浮标飞 0.45 秒，最多提前 42 像素
-                lead_dist = min(42.0, fish_speed * 0.45)
-                lead_x = (fish_vx / fish_speed) * lead_dist
-                lead_y = (fish_vy / fish_speed) * lead_dist
-
-            # 发了很大一步准星却几乎没动 = 到最远抛竿距离了
-            if prev_ret is not None and prev_move is not None:
-                sent_dx, sent_dy = prev_move
-                moved = math.hypot(ret.cx - prev_ret.cx, ret.cy - prev_ret.cy)
-                big_step = math.hypot(sent_dx, sent_dy) >= 90.0
-                if micro_probe_active:
-                    clamped_streak = 0
-                    probe_stuck_steps = probe_stuck_steps + 1 if big_step and moved < 6.0 else 0
-                    if probe_stuck_steps >= 3:
-                        cancel_reason = "out_of_range"
-                        ctx.log("围着鱼微调时落点连着几步都没动（到最远抛竿距离了），放弃这条鱼")
-                        break
-                elif big_step and moved < 6.0:
-                    probe_stuck_steps = 0
-                    clamped_streak += 1
-                else:
-                    probe_stuck_steps = 0
-                    clamped_streak = 0
-                if clamped_streak >= 3:
-                    cancel_reason = "out_of_range"
-                    ctx.log("落点到了最远抛竿距离还够不着鱼，放弃这条鱼")
-                    break
-
-            assert target_x is not None and target_y is not None
-            aim_x = target_x + lead_x
-            aim_y = target_y + lead_y
-            ex = aim_x - ret.cx
-            ey = aim_y - ret.cy
-            dist = math.hypot(target_x - ret.cx, target_y - ret.cy)
-            if (
-                micro_probe_active
-                and probe_anchor is not None
-                and math.hypot(target_x - probe_anchor[0], target_y - probe_anchor[1]) > 48.0
-            ):
-                micro_probe_active = False  # 鱼游远了：回到正常跟踪
-                probe_anchor = None
-                on_target_miss_steps = 0
-                probe_stuck_steps = 0
-            if (dist <= 34.0 and ret.state == "miss") or (
-                micro_probe_active and probe_anchor is not None and ret.state in ("miss", "red")
-            ):
-                # 准星到了鱼中心还是虚线：围着它 6 个方向各探一下（大鱼探 1.35 倍远），探完还不行 = 不是真鱼
-                if not micro_probe_active or probe_anchor is None:
-                    micro_probe_active = True
-                    probe_anchor = (float(target_x), float(target_y))
-                    probe_scale = 1.35 if target_area >= 450 else 1.0
-                    on_target_miss_steps = 1
-                    probe_stuck_steps = 0
-                else:
-                    on_target_miss_steps += 1
-                if on_target_miss_steps > len(MICRO_SWEEP_OFFSETS):
-                    cancel_reason = "on_target_miss"
-                    ctx.log(
-                        "落点围着鱼影 6 个方向都探过了还是虚线圈，不是真鱼，取消抛竿"
-                        f"（最好 cov={best_ring[0]:.2f}, tr={best_ring[1]}, 面积 {target_area}）"
-                    )
-                    break
-                off_x, off_y = MICRO_SWEEP_OFFSETS[on_target_miss_steps - 1]
-                probe_x = probe_anchor[0] + off_x * probe_scale
-                probe_y = probe_anchor[1] + off_y * probe_scale
-                dx = int(max(-320, min(320, round((probe_x - ret.cx) * gain_x))))
-                dy = int(max(-220, min(220, round((probe_y - ret.cy) * gain_y))))
-            else:
-                dx, dy = servo_step(ex, ey, dist, ret.state, gain_x, gain_y, gain_calibrated)
-            prev_ret = ret
-            prev_move = (dx, dy)
-            for step_dx, step_dy in split_reticle_move(dx, dy):
-                ctx.camera(step_dx, step_dy)
-            ctx.wait(0.065)
-
-        cancelled_on_red = False
-        if not hit_cast:
-            if cancel_reason is None:
-                ctx.log(f"瞄准超时还没套住鱼（最好 cov={best_ring[0]:.2f}, tr={best_ring[1]}），取消抛竿")
-
-            def accept_cancel_pull_hit(r_cand: CastReticle | None) -> bool:
-                """往陆地拖的路上碰巧变成实线（离鱼不远）：直接抛。"""
-                nonlocal target_source
-                if abort_triggered or cancel_reason == "target_lost" or r_cand is None or r_cand.state != "hit":
-                    return False
-                if quality_policy == "gold_only":
-                    return False
-                near_target = (
-                    target_x is not None
-                    and target_y is not None
-                    and math.hypot(r_cand.cx - target_x, r_cand.cy - target_y) <= 110.0
-                )
-                if (
-                    track_coastal_target or cancel_reason in ("out_of_range", "on_target_miss") or target_is_gold
-                ) and not near_target:
-                    return False
-                if cancel_reason == "on_target_miss":
-                    if target_source is not None:
-                        rejected_sources.append(target_source)
-                    target_source = None
-                return True
-
-            if cancel_reason == "left_lost":
-                pass  # 左键已经松开了：往陆地拖只会转真的镜头，不拖
-            elif abort_triggered and last_ret is not None and last_ret.state == "red":
-                cancelled_on_red = True
-            elif cancel_direction == "down":
-                for _ in range(5):
-                    ctx.camera(0, 240)
-                    ctx.wait(0.07)
-                    chk = ctx.capture()
-                    last_frame = chk
-                    if not ctx.left_held:
-                        break  # 游戏切到后台，左键松开了：别再拖
-                    r_chk = last_ret = detect(chk)
-                    if accept_cancel_pull_hit(r_chk):
-                        assert r_chk is not None
-                        drop_xy = (r_chk.cx, r_chk.cy)
-                        hit_cast = True
-                        ctx.log("往回拖的路上落点变成实线圈套住鱼影，松手抛竿")
-                        break
-                    if r_chk is not None and r_chk.state == "red":
-                        cancelled_on_red = True
-                        break
-            else:
-                r_hint = last_ret
-                for attempt in range(7):
-                    land_tx, land_ty = cancel_land_target(ocean_side, attempt)
-                    if r_hint is not None:
-                        drag_dx = int(max(-480, min(480, round((land_tx - r_hint.cx) * gain_x))))
-                        drag_dy = int(max(-260, min(260, round((land_ty - r_hint.cy) * gain_y))))
-                        if abs(drag_dx) < 35 and abs(drag_dy) < 35:
-                            drag_dx, drag_dy = 0, 150  # 那一点还是水：同一列继续往下
-                    else:
-                        land_dir = 1 if ocean_side == "left" else -1
-                        drag_dx, drag_dy = land_dir * 260, 180
-                    for cdx, cdy in split_reticle_move(drag_dx, drag_dy, max_dy_chunk=260):
-                        ctx.camera(cdx, cdy)
-                    ctx.wait(0.065)
-                    chk = ctx.capture()
-                    last_frame = chk
-                    if not ctx.left_held:
-                        break  # 游戏切到后台，左键松开了：别再拖
-                    r_chk = last_ret = detect(chk)
-                    r_hint = r_chk
-                    if accept_cancel_pull_hit(r_chk):
-                        assert r_chk is not None
-                        drop_xy = (r_chk.cx, r_chk.cy)
-                        hit_cast = True
-                        ctx.log("往回拖的路上落点变成实线圈套住鱼影，松手抛竿")
-                        break
-                    if r_chk is not None and r_chk.state == "red":
-                        cancelled_on_red = True
-                        break
-    finally:
-        ctx.left_up()
-
-    if not hit_cast:
-        # 在红圈（陆地）上松手很快回到空闲；在水上松手可能真抛出去了，多等一会儿再收竿
-        settle_deadline = ctx.clock() + (0.55 if cancelled_on_red else 1.05)
-        chk = last_frame
-        while ctx.clock() < settle_deadline:
-            ctx.wait(0.15)
-            chk = ctx.capture()
-            if ctx.is_idle_hud(chk):
-                break
-        if not cancelled_on_red:
-            chk = ctx.retract_if_line_still_active(chk)
-        return AimResult(
-            "cancelled",
-            chk,
-            drop_xy,
-            cancel_reason=cancel_reason or "timeout",
-            target_source=target_source,
-            rejected_sources=tuple(rejected_sources),
-            target_is_gold=target_is_gold,
-        )
-    return AimResult(
-        "hit_cast",
-        last_frame,
-        drop_xy,
-        target_source=target_source,
-        rejected_sources=tuple(rejected_sources),
-        target_is_gold=target_is_gold,
-    )
-
-
-# ====================================================================== 抛出去以后：等咬钩、拉线
 
 
 @dataclass

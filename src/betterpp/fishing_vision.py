@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,9 +28,9 @@ BASE_SIZE = (1280, 720)
 # 1280x720 下的区域 (x, y, 宽, 高)
 BITE_SEARCH_ROI = (80, 40, 1120, 620)
 TOOL_TAB_ROI = (1175, 570, 90, 60)
-ROD_ACTION_ROI = (1118, 632, 74, 80)
+ROD_ACTION_ROI = (1104, 598, 108, 114)
 # 瞄准（按着左键）或线在水里时，跳跃和 Tab 标记藏起来，鱼竿剪影往右挪 70 像素
-ROD_ACTION_ACTIVE_ROI = (1188, 632, 74, 80)
+ROD_ACTION_ACTIVE_ROI = (1176, 598, 90, 114)
 RED_LINE_ROI = (80, 100, 1120, 480)
 
 BITE_SCALES = (0.72, 0.80, 0.88, 0.96, 1.00, 1.08, 1.18, 1.30)
@@ -38,6 +39,9 @@ BITE_SQ_THRESHOLD = 0.70
 TOOL_TAB_CC_THRESHOLD = 0.75
 TOOL_TAB_SQ_THRESHOLD = 0.75
 ROD_ACTION_CC_THRESHOLD = 0.62
+ROD_ACTION_SCALES = (1.0, 0.95, 0.90, 0.85)  # 游戏里把界面调小一点图标也跟着小
+DIM_ROD_MIN_BRIGHTNESS = 170  # 界面变暗时放宽亮度，匹配分要求更高
+DIM_ROD_CC_THRESHOLD = 0.80
 
 # 拉线时机（MaaPetit 按游戏的拉鱼规则定的）：红线时一直按着 0.80 秒就断线，中间只要有一帧没按就从 0 重新算；
 # 红线时按着拉总比松开好。所以：没红线一直按；红线一出来马上松开 45ms，之后每按 160ms 松开 45ms。
@@ -148,6 +152,165 @@ class RoundLineLock:
         return self.region
 
 
+class ReelBackgroundModel:
+    """拉线时画面里不动的红色东西（码头栏杆、红柱子、夕阳沙滩、红衣服）的底图。
+
+    没看到红线时每 0.16 秒记一帧，按镜头平移对齐以后，取相隔至少 0.3 秒的两帧里每个像素红色的较小值再撑大一圈：
+    一直红着的东西两帧都红，留在底图里，找红线时减掉；鱼线是从白 / 黄变红的，至少有一帧不红，不会被减掉。
+    镜头对不上（转得太快）时 aligned_bg 返回 None，找红线就不减，宁可多松一下也不漏掉真红线。
+    """
+
+    _SUBSAMPLE = 4
+    _OBSERVE_INTERVAL_S = 0.16
+    _MIN_SPAN_S = 0.30
+    _DILATE_KSIZE = 9
+    _MIN_PHASE_RESPONSE = 0.15
+    _MAX_SHIFT_X = 120
+    _MAX_SHIFT_Y = 90
+    MIN_DELTA_RED = 28
+
+    def __init__(self, bounds: Region = RED_LINE_ROI):
+        self.bounds = bounds
+        _, _, rw, rh = bounds
+        self._sw = max(16, int(rw) // self._SUBSAMPLE)
+        self._sh = max(16, int(rh) // self._SUBSAMPLE)
+        self._hann: np.ndarray | None = None
+        self._kernel: np.ndarray | None = None
+        self._history: deque[tuple[float, np.ndarray, np.ndarray, np.ndarray]] = deque(maxlen=16)
+        self._locked_bg: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        self._last_observe_ts = -1e9
+        self._cached_frame: np.ndarray | None = None
+        self._cached_aligned: tuple[np.ndarray, np.ndarray, Region] | None = None
+        self.last_shift: tuple[int, int] = (0, 0)
+        self.last_response: float = 0.0
+
+    def reset(self) -> None:
+        self._history.clear()
+        self._locked_bg = None
+        self._last_observe_ts = -1e9
+        self._cached_frame = None
+        self._cached_aligned = None
+        self.last_shift = (0, 0)
+        self.last_response = 0.0
+
+    def _valid_frame(self, frame: np.ndarray) -> bool:
+        if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.shape[2] < 3:
+            return False
+        rx, ry, rw, rh = self.bounds
+        fh, fw = frame.shape[:2]
+        return rx >= 0 and ry >= 0 and rw >= 32 and rh >= 32 and (rx + rw) <= fw and (ry + rh) <= fh
+
+    def _small_gray(self, frame: np.ndarray) -> np.ndarray:
+        rx, ry, rw, rh = self.bounds
+        sub = frame[ry : ry + rh : self._SUBSAMPLE, rx : rx + rw : self._SUBSAMPLE]
+        gray = cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY)
+        if gray.shape[1] != self._sw or gray.shape[0] != self._sh:
+            gray = cv2.resize(gray, (self._sw, self._sh), interpolation=cv2.INTER_AREA)
+        return gray.astype(np.float32)
+
+    def _extract_red_maps(self, frame: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        rx, ry, rw, rh = self.bounds
+        roi = frame[ry : ry + rh, rx : rx + rw]
+        b_u8 = roi[:, :, 0]
+        g_u8 = roi[:, :, 1]
+        r_u8 = roi[:, :, 2]
+        red_pos = cv2.subtract(r_u8, cv2.max(g_u8, b_u8))
+        rg_pos = cv2.subtract(r_u8, g_u8)
+        return red_pos, rg_pos
+
+    @staticmethod
+    def _shift_u8(img: np.ndarray, dx: int, dy: int) -> np.ndarray:
+        if dx == 0 and dy == 0:
+            return img
+        h, w = img.shape[:2]
+        out = np.zeros_like(img)
+        sx0 = max(0, -dx)
+        sx1 = min(w, w - dx)
+        sy0 = max(0, -dy)
+        sy1 = min(h, h - dy)
+        dx0 = max(0, dx)
+        dx1 = min(w, w + dx)
+        dy0 = max(0, dy)
+        dy1 = min(h, h + dy)
+        if sx1 > sx0 and sy1 > sy0:
+            out[dy0:dy1, dx0:dx1] = img[sy0:sy1, sx0:sx1]
+        return out
+
+    def _align_shift(self, src_small: np.ndarray, dst_small: np.ndarray) -> tuple[int, int, float, bool]:
+        if self._hann is None:
+            self._hann = cv2.createHanningWindow((self._sw, self._sh), cv2.CV_32F)
+        (dx_s, dy_s), resp = cv2.phaseCorrelate(src_small, dst_small, self._hann)
+        dx_f = float(dx_s)
+        dy_f = float(dy_s)
+        resp_f = float(resp)
+        if not (math.isfinite(dx_f) and math.isfinite(dy_f) and math.isfinite(resp_f)):
+            return 0, 0, 0.0, False
+        dx = round(dx_f * self._SUBSAMPLE)
+        dy = round(dy_f * self._SUBSAMPLE)
+        ok = resp_f >= self._MIN_PHASE_RESPONSE and abs(dx) <= self._MAX_SHIFT_X and abs(dy) <= self._MAX_SHIFT_Y
+        return dx, dy, resp_f, ok
+
+    def observe_safe(self, ts: float, frame: np.ndarray) -> bool:
+        """记一帧没有红线的画面。"""
+        if (ts - self._last_observe_ts) < self._OBSERVE_INTERVAL_S:
+            return False
+        if not self._valid_frame(frame):
+            return False
+        self._last_observe_ts = ts
+        small = self._small_gray(frame)
+        red_pos, rg_pos = self._extract_red_maps(frame)
+        self._history.append((ts, small, red_pos, rg_pos))
+
+        old = self._history[0]
+        for item in self._history:
+            if (ts - item[0]) >= self._MIN_SPAN_S:
+                old = item
+        if old is self._history[-1]:
+            min_red, min_rg = red_pos, rg_pos
+        else:
+            dx, dy, _, ok = self._align_shift(old[1], small)
+            if ok:
+                min_red = np.minimum(self._shift_u8(old[2], dx, dy), red_pos)
+                min_rg = np.minimum(self._shift_u8(old[3], dx, dy), rg_pos)
+            else:
+                min_red, min_rg = red_pos, rg_pos
+
+        if self._kernel is None:
+            self._kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (self._DILATE_KSIZE, self._DILATE_KSIZE))
+        self._locked_bg = (
+            small,
+            cv2.dilate(min_red, self._kernel),
+            cv2.dilate(min_rg, self._kernel),
+        )
+        self._cached_frame = None
+        self._cached_aligned = None
+        return True
+
+    def aligned_bg(self, frame: np.ndarray) -> tuple[np.ndarray, np.ndarray, Region] | None:
+        """对齐到这一帧的（红色底图, 红减绿底图, 范围）；没有底图或者对不上返回 None。"""
+        if self._locked_bg is None or not self._valid_frame(frame):
+            return None
+        if self._cached_frame is frame:
+            return self._cached_aligned
+        ref_small, dil_red, dil_rg = self._locked_bg
+        small_cur = self._small_gray(frame)
+        dx, dy, resp, ok = self._align_shift(ref_small, small_cur)
+        self.last_shift = (dx, dy)
+        self.last_response = resp
+        if not ok:
+            self._cached_frame = frame
+            self._cached_aligned = None
+            return None
+        aligned = (
+            self._shift_u8(dil_red, dx, dy),
+            self._shift_u8(dil_rg, dx, dy),
+            self.bounds,
+        )
+        self._cached_frame = frame
+        self._cached_aligned = aligned
+        return aligned
+
+
 def _load(name: str, flags: int) -> np.ndarray | None:
     path = ASSETS / name
     if not path.is_file():
@@ -185,11 +348,16 @@ class FishingVision:
                 self._bite_half.append((scale, np.ascontiguousarray(half)))
             self._max_bite_dim = max_dim or 32
         self._tool_tab = _load("tool_tab.png", cv2.IMREAD_COLOR)
-        self._rod_action = _load("rod_action_icon.png", cv2.IMREAD_GRAYSCALE)
+        rod = _load("rod_action_icon.png", cv2.IMREAD_GRAYSCALE)
+        self._rod_action: list[np.ndarray] = []
+        if rod is not None:
+            for scale in ROD_ACTION_SCALES:
+                size = (max(1, round(rod.shape[1] * scale)), max(1, round(rod.shape[0] * scale)))
+                self._rod_action.append(rod if scale == 1.0 else cv2.resize(rod, size, interpolation=cv2.INTER_AREA))
 
     @property
     def ready(self) -> bool:
-        return bool(self._bite) and self._tool_tab is not None and self._rod_action is not None
+        return bool(self._bite) and self._tool_tab is not None and bool(self._rod_action)
 
     # ------------------------------------------------------------ 咬钩
 
@@ -306,27 +474,52 @@ class FishingVision:
         sq_score = 1.0 - float(cv2.matchTemplate(patch, tpl, cv2.TM_SQDIFF_NORMED)[0, 0])
         return sq_score >= TOOL_TAB_SQ_THRESHOLD
 
-    def rod_action_score(self, frame: np.ndarray, roi: Region = ROD_ACTION_ROI) -> float:
+    def rod_action_score(self, frame: np.ndarray, roi: Region = ROD_ACTION_ROI, min_brightness: int = 195) -> float:
         """右下角白色鱼竿剪影的匹配分（只看白色像素，换了鱼竿皮肤也认得出）。"""
-        tpl = self._rod_action
-        if tpl is None:
+        if not self._rod_action:
             return 0.0
         rx, ry, rw, rh = roi
         crop = frame[ry : ry + rh, rx : rx + rw]
         if not crop.size:
             return 0.0
         hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-        white = ((hsv[:, :, 2] >= 195) & (hsv[:, :, 1] <= 60)).astype(np.uint8) * 255
-        if np.count_nonzero(white) < 80:
-            return 0.0
-        h, w = white.shape
-        if tpl.shape[0] > h or tpl.shape[1] > w:
-            return 0.0
-        return float(cv2.matchTemplate(white, tpl, cv2.TM_CCOEFF_NORMED).max())
+        v, s = hsv[:, :, 2], hsv[:, :, 1]
+        h, w = v.shape
+
+        def match(mask: np.ndarray) -> float:
+            if np.count_nonzero(mask) < 80:
+                return 0.0
+            return max(
+                (
+                    float(cv2.matchTemplate(mask, tpl, cv2.TM_CCOEFF_NORMED).max())
+                    for tpl in self._rod_action
+                    if tpl.shape[0] <= h and tpl.shape[1] <= w
+                ),
+                default=0.0,
+            )
+
+        white = ((v >= min_brightness) & (s <= 60)).astype(np.uint8) * 255
+        best = match(white)
+        if best >= ROD_ACTION_CC_THRESHOLD or np.count_nonzero(white) < 0.14 * white.size:
+            return best
+        # 背后是雪地、浅色石板：整块都是白的，鱼竿淹在里面。只留更亮的，再不行只留比周围亮的细笔画
+        bright = ((v >= max(min_brightness + 30, 225)) & (s <= 55)).astype(np.uint8) * 255
+        best = max(best, match(bright))
+        if best < ROD_ACTION_CC_THRESHOLD:
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+            tophat = cv2.morphologyEx(v, cv2.MORPH_TOPHAT, kernel)
+            best = max(best, match(((tophat >= 12) & (v >= min_brightness) & (s <= 65)).astype(np.uint8) * 255))
+        return best
 
     def is_rod_equipped(self, frame: np.ndarray) -> bool:
         """右下角显示手上拿的是鱼竿（空闲的位置）。"""
-        return self.rod_action_score(frame) >= ROD_ACTION_CC_THRESHOLD
+        if self.rod_action_score(frame) >= ROD_ACTION_CC_THRESHOLD:
+            return True
+        # 界面变暗时按正常亮度一个像素都选不上：Tab 标记在、剪影又很像才算
+        return (
+            self.is_tool_visible(frame)
+            and self.rod_action_score(frame, min_brightness=DIM_ROD_MIN_BRIGHTNESS) >= DIM_ROD_CC_THRESHOLD
+        )
 
     def is_rod_active(self, frame: np.ndarray, tab_visible: bool | None = None) -> bool:
         """鱼竿剪影挪到了右边（正在瞄准，或者线在水里）。Tab 标记在的话不算（别的工具图标可能挨着跳跃图标）。"""
@@ -334,7 +527,10 @@ class FishingVision:
             tab_visible = self.is_tool_visible(frame)
         if tab_visible:
             return False
-        return self.rod_action_score(frame, ROD_ACTION_ACTIVE_ROI) >= ROD_ACTION_CC_THRESHOLD
+        return (
+            self.rod_action_score(frame, ROD_ACTION_ACTIVE_ROI) >= ROD_ACTION_CC_THRESHOLD
+            or self.rod_action_score(frame, ROD_ACTION_ACTIVE_ROI, DIM_ROD_MIN_BRIGHTNESS) >= DIM_ROD_CC_THRESHOLD
+        )
 
     def is_idle(self, frame: np.ndarray) -> bool:
         """回到空闲了：Tab 标记或者空闲位置的鱼竿图标在。"""
@@ -344,12 +540,16 @@ class FishingVision:
 
     @staticmethod
     def detect_red_line(
-        frame: np.ndarray, region: Region | None = None, ignore: Iterable[Segment] = ()
+        frame: np.ndarray,
+        region: Region | None = None,
+        ignore: Iterable[Segment] = (),
+        background: ReelBackgroundModel | None = None,
     ) -> Segment | None:
         """找拉紧的细红线，返回 1280x720 下的线段 (x1, y1, x2, y2)，没有返回 None。
 
         HSV 红色掩码 + 霍夫直线，再沿线检查：线要细、两侧都不红、红色沿线连续。
-        这样夕阳沙滩的渐变、岸边、桥边、整块红色的东西都不会当成红线。ignore 是咬钩刚拉起时记下的背景红色线段。
+        这样夕阳沙滩的渐变、岸边、桥边、整块红色的东西都不会当成红线。ignore 是咬钩刚拉起时记下的背景红色线段，
+        background 是画面里不动的红色东西的底图（拉线时边拉边学），先逐像素减掉。
         """
         rx, ry, rw, rh = region if region is not None else RED_LINE_ROI
         fh, fw = frame.shape[:2]
@@ -368,9 +568,35 @@ class FishingVision:
             cv2.inRange(hsv, np.array([170, 75, 165], np.uint8), np.array([179, 255, 255], np.uint8)),
             cv2.inRange(hsv, np.array([0, 95, 180], np.uint8), np.array([2, 255, 255], np.uint8)),
         )
-        red_mask = masks[0]
+        # 细红线叠在青蓝色的水上会偏成洋红（H=146..165）；红比绿多 50 以上才算，不然星空街市紫色的桥边也会进来
+        cool_hsv = cv2.inRange(hsv, np.array([146, 85, 165], np.uint8), np.array([165, 255, 255], np.uint8))
+        core = masks[0]
         for m in masks[1:]:
-            red_mask = cv2.bitwise_or(red_mask, m)
+            core = cv2.bitwise_or(core, m)
+        if cv2.countNonZero(cv2.bitwise_or(core, cool_hsv)) < 60:
+            return None
+        b_u8, g_u8, r_u8 = roi[:, :, 0], roi[:, :, 1], roi[:, :, 2]
+        red_pos = cv2.subtract(r_u8, cv2.max(g_u8, b_u8))
+        rg_pos = cv2.subtract(r_u8, g_u8)
+        cool = cv2.bitwise_and(cool_hsv, (rg_pos >= 50).astype(np.uint8) * 255)
+        raw_mask = cv2.bitwise_or(core, cool)
+        aligned = background.aligned_bg(frame) if background is not None else None
+        if background is not None and aligned is not None:
+            bg_red, bg_rg, (brx, bry, brw, brh) = aligned
+            ox, oy = rx - brx, ry - bry
+            if ox >= 0 and oy >= 0 and ox + rw <= brw and oy + rh <= brh:
+                fresh = cv2.subtract(red_pos, bg_red[oy : oy + rh, ox : ox + rw]) >= background.MIN_DELTA_RED
+                fresh_rg = cv2.subtract(rg_pos, bg_rg[oy : oy + rh, ox : ox + rw]) >= background.MIN_DELTA_RED
+                fresh |= (cool > 0) & fresh_rg
+                raw_mask = cv2.bitwise_and(raw_mask, fresh.astype(np.uint8) * 255)
+        if cv2.countNonZero(raw_mask) < 60:
+            return None
+        redness = r_u8.astype(np.int16) - np.maximum(g_u8, b_u8).astype(np.int16)
+        # 只留比周围红的细条：整块红的（夕阳沙滩、红衣服）先去掉，不然霍夫直线全出在它们里面，轮不到真鱼线
+        redness_u8 = np.clip(redness + 128, 0, 255).astype(np.uint8)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+        tophat = cv2.morphologyEx(redness_u8, cv2.MORPH_TOPHAT, kernel)
+        red_mask = cv2.bitwise_and(raw_mask, (tophat >= 28).astype(np.uint8) * 255)
         if cv2.countNonZero(red_mask) < 60:
             return None
         dilated = cv2.dilate(red_mask, np.ones((3, 3), dtype=np.uint8), iterations=1)
@@ -380,15 +606,11 @@ class FishingVision:
         segs = [tuple(int(v) for v in row) for row in np.asarray(lines).reshape(-1, 4)]
         candidates = sorted(((math.hypot(s[2] - s[0], s[3] - s[1]), s) for s in segs), reverse=True)
         ignored = tuple(ignore)
-        b_ch = roi[:, :, 0].astype(np.int16)
-        g_ch = roi[:, :, 1].astype(np.int16)
-        r_ch = roi[:, :, 2].astype(np.int16)
-        redness = r_ch - np.maximum(g_ch, b_ch)
         ys: np.ndarray | None = None
         xs: np.ndarray | None = None
         checked = 0
         for best_len, (x1, y1, x2, y2) in candidates:
-            if best_len < 75.0 or checked >= 4:
+            if best_len < 75.0 or checked >= 12:
                 break
             global_seg = (rx + x1, ry + y1, rx + x2, ry + y2)
             if ignored and any(matches_static_background(global_seg, bg) for bg in ignored):

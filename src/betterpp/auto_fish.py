@@ -119,8 +119,16 @@ class Eyes:
             base=base,
         )
 
-    def red_line(self, view: FishView, region: fv.Region | None, ignore: list[fv.Segment]) -> fv.Segment | None:
-        return self.fish.detect_red_line(view.base, region, ignore)
+    red_roi: fv.Region = fv.RED_LINE_ROI  # 找红线的范围
+
+    def red_line(
+        self,
+        view: FishView,
+        region: fv.Region | None,
+        ignore: list[fv.Segment],
+        background: fv.ReelBackgroundModel | None = None,
+    ) -> fv.Segment | None:
+        return self.fish.detect_red_line(view.base, region or self.red_roi, ignore, background)
 
 
 @dataclass
@@ -447,7 +455,8 @@ class AutoFish:
         hdr = self.config.hdr_safe
         start = self.clock()
         deadline = start + self.config.reel_timeout_s
-        line_lock = fv.RoundLineLock()
+        line_lock = fv.RoundLineLock(self.eyes.red_roi)
+        background = fv.ReelBackgroundModel(self.eyes.red_roi)
         bg_ignore: list[fv.Segment] = []
         last_bg_sample = float("-inf")
         idle_streak = 0
@@ -524,6 +533,8 @@ class AutoFish:
                 if elapsed < fv.INITIAL_LIFT_HOLD_S:
                     # 刚拉起来：一直按着。这段时间看到的「红线」都是背景（红衣服、栏杆），记下来这一轮不再理它
                     sampling = 0.35 <= elapsed <= min(0.95, fv.INITIAL_LIFT_HOLD_S - 0.10)
+                    if elapsed >= 0.50:
+                        background.observe_safe(now, view.base)
                     if sampling and len(bg_ignore) < 6 and now - last_bg_sample >= 0.20:
                         last_bg_sample = now
                         seg = self.eyes.red_line(view, None, bg_ignore)
@@ -543,13 +554,13 @@ class AutoFish:
                         break
                     continue
                 if line_lock.region is not None:
-                    red = self.eyes.red_line(view, line_lock.region, bg_ignore)
+                    red = self.eyes.red_line(view, line_lock.region, bg_ignore, background)
                     if red is None:
-                        red = self.eyes.red_line(view, None, bg_ignore)
+                        red = self.eyes.red_line(view, None, bg_ignore, background)
                         if red is not None:
                             line_lock.reset()
                 else:
-                    red = self.eyes.red_line(view, None, bg_ignore)
+                    red = self.eyes.red_line(view, None, bg_ignore, background)
                 if red is not None:
                     line_lock.observe(red)
                     held_s = now - hold_started if hold_started is not None else 0.0
@@ -588,6 +599,8 @@ class AutoFish:
                 if red_active:
                     red_active = False
                     line_lock.reset()
+                else:
+                    background.observe_safe(now, view.base)
                 if hdr:
                     held_s = now - hold_started if hold_started is not None else 0.0
                     if held_s >= fv.HDR_HEARTBEAT_HOLD_S:
@@ -602,7 +615,8 @@ class AutoFish:
                 if not hold(True):
                     outcome = "stopped" if self.should_stop() else "focus_lost"
                     break
-                if not nap(0.05):
+                # 扣掉这一轮识别花掉的时间：红线 0.3 秒左右就断，看得越勤越好
+                if not nap(max(0.005, 0.055 - (self.clock() - now))):
                     outcome = "stopped"
                     break
         finally:

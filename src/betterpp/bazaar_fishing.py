@@ -27,22 +27,23 @@ import cv2
 import numpy as np
 
 from betterpp import fish_models
+from betterpp.cast_aim import AimTracker, aim_and_cast_reticle
 from betterpp.fish_aim import (
+    BAG_FULL_TEXTS,
     CENTER_TOAST_ROI,
     MOVE_KEYS,
     PLAYER_SCREEN_CENTER,
     RECAST_SEARCH_RADIUS_PX,
     VK_LSHIFT,
     VK_SPACE,
-    AimGain,
     CastReticle,
     FindText,
     FishCtx,
     FishIO,
     FishShadow,
+    PatrolLimits,
     ReticleVision,
     Stopped,
-    aim_and_cast_reticle,
     finish_cast_and_reel,
     is_sprinting,
     reacquire_nearby_fish,
@@ -58,7 +59,6 @@ BAZAAR_CAST_ORIGIN = (640.0, 445.0)
 BAZAAR_CAST_RX = 345.0
 BAZAAR_CAST_RY = 248.0
 
-BAG_FULL_TEXTS = ("背包", "鱼竿损坏", "工具耐久", "鱼饵")
 _PURPLE = ((112, 68, 142), (123, 208, 255))  # 桥的蓝紫色瓷砖（H, S, V），再加 R ≥ 48
 
 
@@ -69,6 +69,8 @@ class BazaarOptions:
     bite_timeout_s: int = 18
     reel_timeout_s: int = 45
     auto_eat: bool = True
+    no_catch_stop_min: int = 0  # 连续这么多分钟没钓到就停（0 = 不限）
+    max_minutes: int = 0  # 最多钓这么多分钟（0 = 不限）
 
 
 # ====================================================================== 水道 / 桥
@@ -882,7 +884,7 @@ class BazaarBridgeFishing:
         self.io = io
         self.ctx = FishCtx(io, should_stop, log, find_text, sleep, clock)
         self.reticle = ReticleVision()
-        self.gain = AimGain()
+        self.tracker = AimTracker()
         self._localizer = localizer
         self.stop_reason = ""
         self.casts = 0
@@ -892,8 +894,19 @@ class BazaarBridgeFishing:
         self.crossings = 0
         self.avoided_spots = 0
         self.max_catches = max(0, min(500, int(options.max_catches)))
+        self.limits = PatrolLimits(options.no_catch_stop_min, options.max_minutes)
         self.bite_timeout = max(8.0, min(40.0, float(options.bite_timeout_s)))
         self.reel_timeout = max(15.0, min(60.0, float(options.reel_timeout_s)))
+
+    def _limit_reached(self) -> bool:
+        """钓够了 / 到时间了：写好停止原因（只写一次），返回 True。"""
+        if self.max_catches > 0 and self.catches >= self.max_catches:
+            reason = f"已经钓到 {self.catches} 条，到了设定的条数，停下"
+        else:
+            reason = self.limits.reached(self.ctx.clock())
+        if reason and self.stop_reason != reason:
+            self._stop(reason)
+        return bool(reason)
 
     @property
     def localizer(self) -> BazaarBridgeLocalizer:
@@ -1423,7 +1436,7 @@ class BazaarBridgeFishing:
             ]
 
         while True:
-            if self.max_catches > 0 and self.catches >= self.max_catches:
+            if self._limit_reached():
                 return "stop"
             if caught_here >= MAX_CATCHES_PER_SPOT:
                 ctx.log(f"{label}已经连钓 {caught_here} 条，去下一个钓点")
@@ -1431,7 +1444,7 @@ class BazaarBridgeFishing:
             frame = ctx.capture()
             hit = ctx.find_any(frame, CENTER_TOAST_ROI, BAG_FULL_TEXTS)
             if hit is not None:
-                self._stop(f"看到「{hit}」相关提示（背包满了或钓具出问题了），停下")
+                self._stop(f"看到「{hit}」相关提示（背包满了、钓具出问题了或联机生机值用完了），停下")
                 return "stop"
             if ctx.catch_bubble(frame):
                 ctx.io.press_key(VK_SPACE)
@@ -1505,7 +1518,7 @@ class BazaarBridgeFishing:
                     exclude_in_detector=False,
                     ocean_side=side,
                     cancel_direction="down",
-                    gain_store=self.gain,
+                    tracker=self.tracker,
                     abort_check=self._competition_guard(side) if avoid else None,
                 )
                 recovery_frame: np.ndarray | None = aim_res.frame
@@ -1571,6 +1584,7 @@ class BazaarBridgeFishing:
             if outcome == "caught":
                 caught_here += 1
                 self.catches += 1
+                self.limits.note_catch(ctx.clock())
                 if cast_gold:
                     self.gold_catches += 1
                 consecutive_misses = 0
@@ -1601,6 +1615,7 @@ class BazaarBridgeFishing:
             return
         target = "不限条数" if self.max_catches == 0 else f"钓 {self.max_catches} 条"
         avoid = "，别人在钓的点让给别人" if self.options.avoid_competition else ""
+        self.limits.start(ctx.clock())
         ctx.log(f"开始星空街市绕桥钓鱼（{target}，四个钓点 H 形转圈{avoid}）")
         if not ctx.ensure_rod_equipped():
             self.stop_reason = "手上不是鱼竿，切换失败"
@@ -1615,8 +1630,7 @@ class BazaarBridgeFishing:
         ctx.log(f"定位到了（x={pose.x:+.0f}, y={pose.y:+.0f}, 朝向 {pose.yaw_deg:+.0f}°），从{first.label}开始")
 
         while True:
-            if self.max_catches > 0 and self.catches >= self.max_catches:
-                self._stop(f"已经钓到 {self.catches} 条，到了设定的条数，停下")
+            if self._limit_reached():
                 break
             plan = BANK_PLANS[bank_idx % 2]
             stopped = False
@@ -1641,8 +1655,7 @@ class BazaarBridgeFishing:
             start_spot = 0
             if stopped:
                 break
-            if self.max_catches > 0 and self.catches >= self.max_catches:
-                self._stop(f"已经钓到 {self.catches} 条，到了设定的条数，停下")
+            if self._limit_reached():
                 break
             ctx.log(f"{plan.bank}两个钓点都钓过了，过桥去对岸")
             new_pose = self.cross_bridge_to_opposite_bank(pose, plan)
