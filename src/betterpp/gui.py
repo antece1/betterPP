@@ -47,6 +47,7 @@ with contextlib.redirect_stdout(io.StringIO()):
         BodyLabel,
         CaptionLabel,
         ComboBox,
+        DoubleSpinBox,
         ExpandGroupSettingCard,
         FluentWindow,
         HyperlinkButton,
@@ -125,6 +126,8 @@ HOTKEY_ACTIONS = [
     ("fish_coastal", "海岸巡逻钓鱼", "站在海边沙滩上：沿海岸线走着找鱼影钓；正在跑时再按一次停下"),
     ("fish_bazaar", "星空街市绕桥钓鱼", "站在星空街市拱桥附近：在四个桥角之间来回钓；正在跑时再按一次停下"),
     ("fish_pond", "鱼塘巡逻钓鱼", "站在鱼塘边的白线上：沿白线走着找鱼影钓；正在跑时再按一次停下"),
+    ("chop_trees", "自动砍树", "站在铺好的白线起点上：沿线走着砍两边的树；正在跑时再按一次停下"),
+    ("pickup_drops", "拾取砍树掉落物", "站在砍树的白线上：沿线走一趟捡掉落物；正在跑时再按一次停下"),
     ("daily", "每日一条龙", "跑「每日一条龙」页上选着的那套流程；正在跑时再按一次停下"),
     ("buy_anchor", "快速购买星锚", "在售货柜旁边打开「洛米电视购」买星锚；正在买时再按一次停下"),
     ("collect_all", "一键领取（测试）", "一直点看得到的礼物角标，点完按 Esc 退回手机菜单；正在领时再按一次停下"),
@@ -133,6 +136,40 @@ HOTKEY_ACTIONS = [
 ]
 HOTKEY_LABELS = {name: label for name, label, _ in HOTKEY_ACTIONS}
 QUALITY_LABELS = {"all": "全部鱼影", "gold_priority": "金边优先", "gold_only": "只钓金边"}
+TREE_ROUTE_LABELS = {
+    "forward": "白线，镜头朝前",
+    "side_left": "白线，侧向平移（树在左边）",
+    "side_right": "白线，侧向平移（树在右边）",
+    "low_angle": "白线，低俯角倒走（实验）",
+    "blind": "盲砍（不用铺路）",
+}
+TREE_GUIDE = [
+    (
+        FIF.EDIT,
+        "白线路",
+        "铺一格宽的「耕种土路」，每一格再印「绿茵场」，白线从头到尾连着；不分叉、不绕成圈，可以拐直角弯",
+    ),
+    (FIF.PIN, "砍树点", "紧贴路边铺一格「原始沙土路」，每棵树一格；同一边两个之间至少空一格，别放在拐角旁边"),
+    (FIF.LEAF, "树和灌木", "树紧挨着砍树点种在外侧；树背后三格放灌木或挖水渠，木材就不会滚到后面捡不到"),
+    (FIF.REMOVE_FROM, "别放的东西", "路上和路边别放家具，尤其是白色的；侧向平移时两排树之间至少空五格"),
+    (FIF.SHOPPING_CART, "身上要有", "背包里有斧头，快捷栏放好食物；跑的时候别动鼠标键盘"),
+]
+# 盲砍的数字：(TreeConfig 字段名, 最小, 最大, 单位, 名字, 说明)
+BLIND_FIELDS = [
+    ("blind_rows", 1, 99, " 棵", "每列几棵", "从下往上数，只数树"),
+    ("blind_columns", 1, 99, " 列", "一共几列", "从左往右数，不算通道"),
+    ("blind_spacing", 0, 19, " 格", "同列两棵之间空几格", "挨着种就是 0"),
+    ("blind_across", 2, 21, " 格", "顶上换列的距离", "起点和终点都算一格"),
+    ("blind_bridge", 2, 21, " 格", "底下换列的距离", "起点和终点都算一格"),
+    ("blind_up_ms", 1, 999, " 毫秒", "往上走一格", "走多了调小，走少了调大"),
+    ("blind_down_ms", 1, 999, " 毫秒", "往下走一格", "走多了调小，走少了调大"),
+    ("blind_side_ms", 1, 999, " 毫秒", "横着走一格", "走多了调小，走少了调大"),
+    ("blind_turn_ms", 1, 99, " 毫秒", "转身", "点一下方向键转身，按多久"),
+    ("blind_turn_wait_ms", 0, 2000, " 毫秒", "转身后等多久", "起步、回正、换列时用"),
+    ("blind_face_wait_ms", 0, 999, " 毫秒", "面向树后等多久", "等角色转过去再挥斧"),
+    ("blind_pickup_wait_ms", 0, 5000, " 毫秒", "挥完斧等多久", "等树倒下再捡"),
+    ("blind_pickup_ms", 200, 5000, " 毫秒", "长按拾取多久", "按住 F 的时间"),
+]
 CAST_STRATEGY_LABELS = {"center_recheck": "落点复核微调", "flick_cast": "甩狙"}
 # 几个自动功能：(engine.set_enabled 的参数名, 图标, 名字, 启动页上的说明, 对应热键)
 FEATURES = [
@@ -176,6 +213,20 @@ class _Switch(SwitchButton):
 
 class _SpinBox(SpinBox):
     """数字框：没点进去时滚轮交给页面滚动，不改数值（不然滚页面时经过它会改掉设置并自动保存）。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, e: QWheelEvent) -> None:
+        if not self.hasFocus():
+            e.ignore()
+            return
+        super().wheelEvent(e)
+
+
+class _DoubleSpinBox(DoubleSpinBox):
+    """带小数的数字框，滚轮同 _SpinBox。"""
 
     def __init__(self) -> None:
         super().__init__()
@@ -388,6 +439,7 @@ class App(FluentWindow):
         self.features = self._build_features()
         self.daily_page = self._build_daily()
         self.fish_page = self._build_fish()
+        self.tree_page = self._build_tree()
         self.hotkeys_page = self._build_hotkeys()
         self.log_page = self._build_log()
         self.music_page = self._build_music()
@@ -396,6 +448,7 @@ class App(FluentWindow):
         self.addSubInterface(self.daily_page, FIF.DATE_TIME, "每日一条龙")
         self.addSubInterface(self.features, FIF.ROBOT, "自动功能")
         self.addSubInterface(self.fish_page, FIF.LEAF, "钓鱼")
+        self.addSubInterface(self.tree_page, FIF.CUT, "砍树")
         self.addSubInterface(self.hotkeys_page, FIF.COMMAND_PROMPT, "热键")
         self.addSubInterface(self.log_page, FIF.HISTORY, "日志")
         self.addSubInterface(self.music_page, FIF.MUSIC, "音乐")
@@ -633,7 +686,9 @@ class App(FluentWindow):
         def link(title: str, content: str, where: str) -> SettingCard:
             card = SettingCard(FIF.SETTING, title, content)
             button = PushButton(f"去「{where}」页")
-            button.clicked.connect(lambda: self.switchTo(self.fish_page if where == "钓鱼" else self.home))
+            button.clicked.connect(
+                lambda: self.switchTo({"钓鱼": self.fish_page, "砍树": self.tree_page}.get(where, self.home))
+            )
             _add_right(card, button)
             return card
 
@@ -644,6 +699,8 @@ class App(FluentWindow):
             "coastal": [link("钓几条、钓多久", "和单独钓鱼时共用", "钓鱼")],
             "bazaar_fish": [link("钓几条、钓多久", "和单独钓鱼时共用", "钓鱼")],
             "pond": [link("钓几条、钓多久", "和单独钓鱼时共用", "钓鱼")],
+            "tree": [link("怎么走、砍多久", "和单独砍树时共用", "砍树")],
+            "tree_pickup": [link("怎么走", "和自动砍树时共用", "砍树")],
             "fish": [link("最多钓几竿", "和单独钓鱼时共用", "钓鱼")],
             "cook": [link("最多做几份", "和单独烹饪时共用", "启动")],
             "buy_anchor": [link("买几个", "和单独购买时共用", "启动")],
@@ -815,6 +872,138 @@ class App(FluentWindow):
         common.addSettingCard(minutes_card)
         page.add(common)
         return page
+
+    # ------------------------------------------------------------ 砍树页
+
+    def _build_tree(self) -> Page:
+        page = Page("tree", "自动砍树")
+        tree = self.config.tree
+        group = SettingCardGroup("自动砍树（要 AI 模型，装了文字识别的版本才有；还没在游戏里实测）")
+        self.tree_card = ExpandGroupSettingCard(
+            FIF.CUT,
+            "自动砍树",
+            "站在白线起点上、让线朝画面上方再点：自动换斧头，沿线走，到砍树点就砍树、捡木材，走到头停",
+        )
+        self.tree_btn = PushButton(FIF.PLAY, "自动砍树")
+        self.tree_btn.setMinimumWidth(150)
+        self.tree_btn.clicked.connect(lambda: self._patrol("tree"))
+        self.tree_card.addWidget(self.tree_btn)
+        self.tree_route = _combo(TREE_ROUTE_LABELS, tree.route)
+        self.tree_route.setMinimumWidth(240)
+        self.tree_route.currentIndexChanged.connect(self._save_tree)
+        self.tree_card.addGroup(
+            FIF.MOVE,
+            "怎么走",
+            "路两边都有树用镜头朝前；树都在同一边用侧向平移；树冠老挡住路用低俯角；没铺路用盲砍",
+            self.tree_route,
+        )
+        self.tree_hold = self._tree_seconds(tree.chop_hold_s)
+        self.tree_card.addGroup(
+            FIF.STOP_WATCH, "每棵挥斧多久", "大约 0.95 秒一下；树没倒就调大，倒了还在空挥就调小", self.tree_hold
+        )
+        self.tree_max = self._tree_number(0, 9999, tree.max_trees, " 棵", "走到头为止")
+        self.tree_card.addGroup(FIF.SYNC, "最多砍几棵", "0 = 走到白线尽头为止（盲砍按行列数，不看这个）", self.tree_max)
+        self.tree_pickup = self._tree_switch(tree.auto_pickup)
+        self.tree_card.addGroup(FIF.LEAF, "自动拾取", "砍完一棵就长按 F 捡木材", self.tree_pickup)
+        self.tree_on_move = self._tree_switch(tree.pickup_on_move)
+        self.tree_card.addGroup(
+            FIF.LEAF, "随手拾取", "走路时碰到「F 拾取」也停下来捡；要先开「自动拾取」", self.tree_on_move
+        )
+        self.tree_eat = self._tree_switch(tree.auto_eat)
+        self.tree_card.addGroup(
+            FIF.CAFE, "没力气时吃东西", "弹出「没有力气」时按 Z 吃快捷栏里的食物；关掉 = 停下", self.tree_eat
+        )
+        self.tree_collect = self._tree_switch(tree.collect_after)
+        self.tree_card.addGroup(
+            FIF.ROTATE, "砍完往回捡一趟", "走到头以后掉头沿白线走回去，捡漏掉的掉落物（盲砍不行）", self.tree_collect
+        )
+        self.tree_sunrise = self._tree_clock(tree.sunrise, 7)
+        self.tree_card.addGroup(
+            FIF.BRIGHTNESS, "日出时间", "和游戏里「气象钟 → 日照」设的一样，没改过就是 07:00", self.tree_sunrise
+        )
+        self.tree_sunset = self._tree_clock(tree.sunset, 16)
+        self.tree_card.addGroup(FIF.QUIET_HOURS, "日落时间", "没改过就是 16:00；镜头朝前时认路要用", self.tree_sunset)
+        self.tree_pitch = _DoubleSpinBox()
+        self.tree_pitch.setRange(0, 1)
+        self.tree_pitch.setSingleStep(0.05)
+        self.tree_pitch.setSpecialValueText("不动镜头")
+        self.tree_pitch.setValue(tree.pitch_u)
+        self.tree_pitch.valueChanged.connect(self._save_tree)
+        self.tree_card.addGroup(
+            FIF.VIEW, "低俯角的镜头", "只有低俯角倒走用：越小越俯视，越大越平；0 = 用你自己调好的镜头", self.tree_pitch
+        )
+        group.addSettingCard(self.tree_card)
+        self.tree_card.setExpand(True)
+
+        pickup = SettingCard(
+            FIF.LEAF,
+            "拾取砍树掉落物",
+            "不砍树，只沿白线走一趟，看到「F 拾取」就捡；怎么走和上面选的一样（盲砍不行），站在路的一头再点",
+        )
+        self.tree_pickup_btn = PushButton(FIF.PLAY, "拾取掉落物")
+        self.tree_pickup_btn.setMinimumWidth(150)
+        self.tree_pickup_btn.clicked.connect(lambda: self._patrol("tree_pickup"))
+        _add_right(pickup, self.tree_pickup_btn)
+        group.addSettingCard(pickup)
+        page.add(group)
+
+        guide = SettingCardGroup("路怎么铺（盲砍不用铺）")
+        for icon, title, content in TREE_GUIDE:
+            guide.addSettingCard(SettingCard(icon, title, content))
+        page.add(guide)
+
+        blind = SettingCardGroup("盲砍")
+        self.blind_card = ExpandGroupSettingCard(
+            FIF.TILES,
+            "树阵和按键时长",
+            "站在第一个砍树点正下方一格，先往上走，一列列蛇形砍；不认路也不认树，树要种得整整齐齐",
+        )
+        self.blind_side = _combo({"right": "往右砍，往右换列", "left": "往左砍，往左换列"}, tree.blind_side)
+        self.blind_side.currentIndexChanged.connect(self._save_tree)
+        self.blind_card.addGroup(FIF.MOVE, "第一列", "第一列树在你的哪一边", self.blind_side)
+        self.blind_boxes: dict[str, SpinBox] = {}
+        for name, lo, hi, unit, title, content in BLIND_FIELDS:
+            box = self._tree_number(lo, hi, getattr(tree, name), unit)
+            self.blind_boxes[name] = box
+            self.blind_card.addGroup(FIF.STOP_WATCH if unit == " 毫秒" else FIF.LAYOUT, title, content, box)
+        self.blind_hold = self._tree_seconds(tree.blind_chop_hold_s)
+        self.blind_card.addGroup(
+            FIF.STOP_WATCH, "盲砍每棵挥斧多久", "和白线路线的分开设；树没倒就调大", self.blind_hold
+        )
+        blind.addSettingCard(self.blind_card)
+        page.add(blind)
+        return page
+
+    def _tree_switch(self, on: bool) -> SwitchButton:
+        switch = _switch(on)
+        switch.checkedChanged.connect(self._save_tree)
+        return switch
+
+    def _tree_number(self, lo: int, hi: int, value: int, unit: str, zero: str = "") -> SpinBox:
+        box = _SpinBox()
+        box.setRange(lo, hi)
+        box.setSuffix(unit)
+        if zero:
+            box.setSpecialValueText(zero)
+        box.setValue(value)
+        box.valueChanged.connect(self._save_tree)
+        return box
+
+    def _tree_seconds(self, value: float) -> DoubleSpinBox:
+        box = _DoubleSpinBox()
+        box.setRange(1, 15)
+        box.setSingleStep(0.5)
+        box.setSuffix(" 秒")
+        box.setValue(value)
+        box.valueChanged.connect(self._save_tree)
+        return box
+
+    def _tree_clock(self, text: str, default: int) -> TimePicker:
+        picker = TimePicker()
+        time_ = QTime.fromString(text, "HH:mm")
+        picker.setTime(time_ if time_.isValid() else QTime(default, 0))
+        picker.timeChanged.connect(self._save_tree)
+        return picker
 
     # ------------------------------------------------------------ 自动功能页
 
@@ -1337,6 +1526,24 @@ class App(FluentWindow):
         fish.pond_turn_at_end = bool(self.pond_turn.isChecked())
         self._save()
 
+    def _save_tree(self, *_args: object) -> None:
+        tree = self.config.tree
+        tree.route = self.tree_route.currentData()
+        tree.chop_hold_s = round(float(self.tree_hold.value()), 2)
+        tree.max_trees = int(self.tree_max.value())
+        tree.auto_pickup = bool(self.tree_pickup.isChecked())
+        tree.pickup_on_move = bool(self.tree_on_move.isChecked())
+        tree.auto_eat = bool(self.tree_eat.isChecked())
+        tree.collect_after = bool(self.tree_collect.isChecked())
+        tree.sunrise = self.tree_sunrise.getTime().toString("HH:mm")
+        tree.sunset = self.tree_sunset.getTime().toString("HH:mm")
+        tree.pitch_u = round(float(self.tree_pitch.value()), 2)
+        tree.blind_side = self.blind_side.currentData()
+        for name, box in self.blind_boxes.items():
+            setattr(tree, name, int(box.value()))
+        tree.blind_chop_hold_s = round(float(self.blind_hold.value()), 2)
+        self._save()
+
     def _save_shop(self, *_args: object) -> None:
         self.config.shop.anchor_count = int(self.anchor_count.value())
         self._save()
@@ -1682,6 +1889,8 @@ class App(FluentWindow):
             "fish_coastal": (hk.fish_coastal, lambda: self.engine.toggle_patrol("coastal")),
             "fish_bazaar": (hk.fish_bazaar, lambda: self.engine.toggle_patrol("bazaar")),
             "fish_pond": (hk.fish_pond, lambda: self.engine.toggle_patrol("pond")),
+            "chop_trees": (hk.chop_trees, lambda: self.engine.toggle_patrol("tree")),
+            "pickup_drops": (hk.pickup_drops, lambda: self.engine.toggle_patrol("tree_pickup")),
             "buy_anchor": (hk.buy_anchor, self.engine.toggle_buy),
             "collect_all": (hk.collect_all, self.engine.toggle_collect),
             "share_tea": (hk.share_tea, self.engine.toggle_tea),
@@ -1870,6 +2079,8 @@ class App(FluentWindow):
             ("coastal", self.coastal_btn, "海岸巡逻"),
             ("bazaar", self.bazaar_btn, "绕桥钓鱼"),
             ("pond", self.pond_btn, "鱼塘巡逻"),
+            ("tree", self.tree_btn, "自动砍树"),
+            ("tree_pickup", self.tree_pickup_btn, "拾取掉落物"),
         ):
             running = patrol == mode
             if btn.property("running") != running:

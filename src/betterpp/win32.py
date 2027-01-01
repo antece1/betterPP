@@ -392,6 +392,7 @@ class SendInputSink:
     def __init__(self, get_window: Callable[[], GameWindow | None], can_send: Callable[[], bool]) -> None:
         self._get_window = get_window
         self._can_send = can_send
+        self.can_send = can_send  # 现在发得出按键吗（游戏在前台、没叫停）
         self._left_held = False  # left_down 按下了还没 left_up
         self._keys_held: set[int] = set()  # key_down 按下了还没 key_up 的键
 
@@ -547,6 +548,13 @@ class SendInputSink:
         time.sleep(0.15)
         user32.SetCursorPos(old.x, old.y)
         return True
+
+    def move_to(self, x: int, y: int) -> bool:
+        """鼠标移到窗口里的 (x, y)，不点、也不放回原处（砍树前把鼠标挪到画面里）。"""
+        win = self._get_window()
+        if win is None or not self._can_send():
+            return False
+        return bool(user32.SetCursorPos(int(win.left + x), int(win.top + y)))
 
     def scroll(self, x: int, y: int, notches: int) -> bool:
         """鼠标移到 (x, y) 滚动滚轮，notches 为负 = 往下滚。"""

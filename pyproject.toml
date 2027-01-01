@@ -39,3 +39,8 @@ filterwarnings = ["ignore::DeprecationWarning:qframelesswindow.*"]
 [tool.ruff]
 line-length = 120
 target-version = "py311"
+
+# 从 MaaPetit 搬来的砍树路线和它的测试：尽量和原文一样，方便以后对照着更新，这几条写法上的规则不管
+[tool.ruff.lint.per-file-ignores]
+"src/betterpp/tree/*" = ["B023", "BLE001", "PIE808", "RUF007", "RUF012", "RUF046", "RUF059", "S110", "SIM102", "TRY004"]
+"tests/tree/*" = ["B023", "PIE808", "RUF007", "RUF012", "RUF046", "RUF059", "SIM102"]

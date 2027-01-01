@@ -33,6 +33,12 @@ TASKS: dict[str, TaskInfo] = {
         "星空街市绕桥钓鱼", "星空街市绕桥钓鱼", "要站在星空街市拱桥附近：在四个桥角之间来回钓，停下来以后再做下一项"
     ),
     "pond": TaskInfo("鱼塘巡逻钓鱼", "鱼塘巡逻钓鱼", "要站在鱼塘边的白线上：沿白线走着找鱼影钓，停下来以后再做下一项"),
+    "tree": TaskInfo(
+        "自动砍树", "自动砍树", "要站在铺好的白线起点上（盲砍站在第一个砍树点下面一格）：沿路砍到头，再做下一项"
+    ),
+    "tree_pickup": TaskInfo(
+        "拾取砍树掉落物", "拾取砍树掉落物", "要站在砍树的白线上：沿路走一趟捡掉落物，路线和「自动砍树」的设置一样"
+    ),
     "fish": TaskInfo("定点钓鱼", "定点钓鱼", "要站在水边、拿着鱼竿、面朝水面：一竿接一竿，停下来以后再做下一项"),
     "cook": TaskInfo(
         "半自动烹饪", "半自动烹饪", "要已经打开烹饪台、点好菜，所以放在最前面：反复做到材料用完或者做够份数"
@@ -61,6 +67,7 @@ PRESETS: list[tuple[str, tuple[tuple[str, bool], ...]]] = [
     ("海岸巡逻钓鱼", (("coastal", True), ("close_game", False))),
     ("星空街市绕桥钓鱼", (("bazaar_fish", True), ("close_game", False))),
     ("鱼塘巡逻钓鱼", (("pond", True), ("close_game", False))),
+    ("自动砍树", (("tree", True), ("tree_pickup", False), ("close_game", False))),
     ("半自动烹饪", (("cook", True), ("close_game", False))),
 ]
 

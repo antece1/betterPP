@@ -201,7 +201,7 @@ def test_patrol_runs_and_stops(monkeypatch: pytest.MonkeyPatch) -> None:
     assert engine.status.patrol == "coastal" and logs[-1] == "开始海岸巡逻钓鱼"
     made[0].started.wait(2)
     engine._begin_daily()
-    assert engine._daily is None and logs[-1] == "正在巡逻钓鱼，先停下再跑每日一条龙"
+    assert engine._daily is None and logs[-1] == "正在海岸巡逻钓鱼，先停下再跑每日一条龙"
     engine.toggle_patrol("bazaar")  # 正在跑：哪种热键都是停下
     wait_until(lambda: finished(engine._patrol_thread))
     engine._check_patrol()
@@ -237,7 +237,7 @@ def test_patrol_unknown_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     engine, _, logs = make_engine(monkeypatch)
     engine._hwnd = 42
     engine._begin_patrol("lake")
-    assert engine._patrol is None and logs[-1] == "不认识的钓鱼方式：lake"
+    assert engine._patrol is None and logs[-1] == "不认识的任务：lake"
 
 
 @pytest.mark.parametrize("mode", ["coastal", "bazaar", "pond"])
@@ -254,6 +254,30 @@ def test_patrol_options_come_from_config(monkeypatch: pytest.MonkeyPatch, mode: 
         assert job.strategy.key == "flick_cast" and o.target_quality == "gold_only"  # type: ignore[attr-defined]
     if mode == "pond":
         assert not o.turn_at_end
+
+
+@pytest.mark.parametrize(("mode", "label"), [("tree", "自动砍树"), ("tree_pickup", "拾取砍树掉落物")])
+def test_tree_job_runs_in_the_patrol_slot(monkeypatch: pytest.MonkeyPatch, mode: str, label: str) -> None:
+    """砍树和巡逻钓鱼共用一套开始 / 停下：拿到自己的设置，和别的互斥，提示里写的是砍树。"""
+    engine, cfg, logs = make_engine(monkeypatch)
+    engine._hwnd = 42
+    job = engine_mod._make_patrol(mode, cfg, object(), lambda: True, lambda _m: None, None)  # type: ignore[arg-type]
+    assert job.config is cfg.tree and job.mode == ("chop" if mode == "tree" else "pickup")  # type: ignore[attr-defined]
+    monkeypatch.setattr(engine_mod, "_make_patrol", lambda m, c, io, stop, log, r: FakePatrol(stop))
+    FakePatrol.hold = True
+    engine._fish = object()  # type: ignore[assignment]
+    engine._begin_patrol(mode)
+    assert engine._patrol is None and logs[-1] == f"正在定点钓鱼，先停下再{label}"
+    engine._fish = None
+    engine.patrol(mode)
+    engine._check_patrol()
+    assert engine.status.patrol == mode and logs[-1] == f"开始{label}"
+    engine._begin_cook()
+    assert engine._cook is None and logs[-1].startswith(f"正在{label}，")
+    engine.toggle_patrol("coastal")
+    wait_until(lambda: finished(engine._patrol_thread))
+    engine._check_patrol()
+    assert engine.status.patrol == "" and logs[-1].startswith(f"已停止{label}")
 
 
 # ------------------------------------------------------------ 流程：跑哪几项、定时
@@ -293,9 +317,9 @@ def test_daily_jobs_use_their_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     jobs = engine._daily_jobs()
     assert jobs["cook"]().max_times == 3 and jobs["buy_anchor"]().count == 4 and jobs["tea"]().count == 5
     assert jobs["fish"]().config is cfg.fish
-    for key in ("coastal", "bazaar_fish", "pond"):
+    for key in ("coastal", "bazaar_fish", "pond", "tree", "tree_pickup"):
         jobs[key]()
-    assert modes == ["coastal", "bazaar", "pond"]
+    assert modes == ["coastal", "bazaar", "pond", "tree", "tree_pickup"]
     claims = {"mail", "events", "footprint", "encyclopedia", "bazaar", "redeem", "close_game"}
     assert set(jobs) | claims == set(TASKS)  # 每个任务都有人做
 

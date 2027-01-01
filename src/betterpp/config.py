@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 import threading
@@ -312,6 +313,47 @@ class FishConfig:
 
 
 @dataclass
+class TreeConfig:
+    """自动砍树：沿着铺好的白线走，在标好的砍树点砍两边的树；也可以不铺路按格数盲砍。"""
+
+    # 怎么走：forward 镜头朝前 / side_left 侧向平移、树在左边 / side_right 树在右边 / low_angle 低俯角倒走 / blind 盲砍
+    route: str = "forward"
+    # 游戏里「气象钟 → 日照」设的日出、日落：天暗了路的颜色会变，认路按它换算
+    sunrise: str = "07:00"
+    sunset: str = "16:00"
+    # 低俯角倒走时镜头抬多高：0 = 不动镜头，1 = 最仰视
+    pitch_u: float = 0.55
+    # 砍完长按 F 捡掉落物；走路时碰到也停下来捡
+    auto_pickup: bool = True
+    pickup_on_move: bool = False
+    # 没力气时按 Z 吃快捷栏里的食物；关掉 = 没力气就停下
+    auto_eat: bool = True
+    # 每棵树按住左键挥斧多少秒
+    chop_hold_s: float = 3.5
+    # 最多砍几棵，0 = 走到头为止（盲砍按行列数，不看这个）
+    max_trees: int = 0
+    # 砍完以后沿白线往回走一趟，捡漏掉的掉落物
+    collect_after: bool = False
+    # 盲砍：第一列树在哪边、每列几棵、几列、同列两棵树之间空几格、列和列之间隔几格（顶上 / 底下，两头都算）
+    blind_side: str = "right"
+    blind_rows: int = 4
+    blind_columns: int = 4
+    blind_spacing: int = 1
+    blind_across: int = 5
+    blind_bridge: int = 2
+    # 盲砍：走一格按多久、转身按多久、转身后 / 面向树后 / 挥完斧等多久、长按拾取多久（毫秒）
+    blind_up_ms: int = 240
+    blind_down_ms: int = 240
+    blind_side_ms: int = 240
+    blind_turn_ms: int = 20
+    blind_turn_wait_ms: int = 500
+    blind_face_wait_ms: int = 500
+    blind_pickup_ms: int = 1000
+    blind_pickup_wait_ms: int = 1000
+    blind_chop_hold_s: float = 1.5
+
+
+@dataclass
 class LogConfig:
     """日志：游戏里左下角的日志浮窗、每天一个的日志文件。"""
 
@@ -358,6 +400,9 @@ class HotkeyConfig:
     fish_coastal: str = ""
     fish_bazaar: str = ""
     fish_pond: str = ""
+    # 自动砍树、只捡砍树的掉落物（正在跑的时候再按一次 = 停下）
+    chop_trees: str = ""
+    pickup_drops: str = ""
     # 快速购买星锚（正在买的时候再按一次 = 停下）
     buy_anchor: str = ""
     # 一键领取（测试中；正在领的时候再按一次 = 停下）
@@ -393,6 +438,7 @@ class AppConfig:
     footprint: FootprintConfig = field(default_factory=FootprintConfig)
     cook: CookConfig = field(default_factory=CookConfig)
     fish: FishConfig = field(default_factory=FishConfig)
+    tree: TreeConfig = field(default_factory=TreeConfig)
     daily: DailyConfig = field(default_factory=DailyConfig)
     flows: FlowsConfig = field(default_factory=FlowsConfig)
     shop: ShopConfig = field(default_factory=ShopConfig)
@@ -502,6 +548,7 @@ _SECTIONS: dict[str, type] = {
     "footprint": FootprintConfig,
     "cook": CookConfig,
     "fish": FishConfig,
+    "tree": TreeConfig,
     "daily": DailyConfig,
     "shop": ShopConfig,
     "visit": VisitConfig,
@@ -515,6 +562,8 @@ _CHOICES = {
     "advance": {ADVANCE_SPACE, ADVANCE_F, ADVANCE_CLICK},
     "option_mode": {OPTION_FIRST, OPTION_LAST, OPTION_RANDOM, OPTION_NONE},
     "ui_theme": {THEME_DARK, THEME_LIGHT, THEME_AUTO},
+    "route": {"forward", "side_left", "side_right", "low_angle", "blind"},
+    "blind_side": {"left", "right"},
     "target_quality": {"all", "gold_priority", "gold_only"},
     "instrument": {"竖笛", "吉他", "沙锤", "架子鼓"},
 }
@@ -544,6 +593,23 @@ _RANGES = {
     "reel_timeout_s": (15, 60),
     "patrol_max_catches": (0, 999),
     "coast_offset_px": (-40, 260),
+    "pitch_u": (0, 1),
+    "chop_hold_s": (1, 15),
+    "max_trees": (0, 9999),
+    "blind_rows": (1, 99),
+    "blind_columns": (1, 99),
+    "blind_spacing": (0, 19),
+    "blind_across": (2, 21),
+    "blind_bridge": (2, 21),
+    "blind_up_ms": (1, 999),
+    "blind_down_ms": (1, 999),
+    "blind_side_ms": (1, 999),
+    "blind_turn_ms": (1, 99),
+    "blind_turn_wait_ms": (0, 2000),
+    "blind_face_wait_ms": (0, 999),
+    "blind_pickup_ms": (200, 5000),
+    "blind_pickup_wait_ms": (0, 5000),
+    "blind_chop_hold_s": (1, 15),
     "open_wait_s": (1, 30),
     "card_wait_s": (1, 30),
     "daily_wait_s": (1, 30),
@@ -566,6 +632,12 @@ def _known(klass: type, raw: dict) -> dict:
             if ok and f.name in _RANGES:
                 lo, hi = _RANGES[f.name]
                 value = min(max(value, lo), hi)
+        elif isinstance(default, float):
+            # 小数项写成整数也行；json 能读进 NaN / Infinity，比大小会漏过去，直接不要
+            ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+            if ok:
+                lo, hi = _RANGES.get(f.name, (value, value))
+                value = float(min(max(value, lo), hi))
         elif isinstance(default, str):
             ok = isinstance(value, str) and (f.name not in _CHOICES or value in _CHOICES[f.name])
         elif isinstance(default, list):

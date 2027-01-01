@@ -45,6 +45,8 @@ ICONS = {
     "coastal": FIF.GLOBE,
     "bazaar_fish": FIF.SHOPPING_CART,
     "pond": FIF.LEAF,
+    "tree": FIF.CUT,
+    "tree_pickup": FIF.LEAF,
     "fish": FIF.LEAF,
     "cook": FIF.CAFE,
     "buy_anchor": FIF.SHOPPING_CART,
@@ -318,6 +320,8 @@ class FlowPanel(QWidget):
         """没在跑的时候名字下面的小字：只提醒会影响后面任务的。"""
         fish = self.config.fish
         limited = fish.max_casts if key == "fish" else fish.patrol_max_catches or fish.patrol_max_minutes
+        if key == "tree_pickup" and self.config.tree.route == "blind":
+            return "盲砍没有白线，没法沿路捡"
         if key in ENDLESS and not limited:
             return "没设上限：会一直钓，后面的要等它停"
         if key == "cook" and self.rows and self.rows[0].key != key:

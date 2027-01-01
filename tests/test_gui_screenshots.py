@@ -21,10 +21,11 @@ if SHOT_DIR:
     # offscreen 平台自己找不到系统字体，中文会画成方块；要在建 QApplication 之前设
     os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 
-from PySide6.QtCore import QPoint, QRect
+from PySide6.QtCore import QEvent, QPoint, QRect
 from PySide6.QtGui import QColor, QFontDatabase, QLinearGradient, QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
+from qfluentwidgets import qrouter
 
 from betterpp import gui, win32
 from betterpp.config import ADVANCE_F, AppConfig
@@ -152,6 +153,11 @@ def make_window(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Cal
     for w in windows:
         w.engine.stop()
         w.close()
+        w.deleteLater()
+    # 真的删掉：留着的话，设一次主题就要把前面所有窗口重新上一遍色，越测越慢
+    qrouter.history.clear()
+    qrouter.stackHistories.clear()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     gui.apply_theme("dark")  # 浅色主题的用例改过主题，换回来，不影响别的测试
     app.processEvents()
 

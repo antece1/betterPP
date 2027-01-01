@@ -71,13 +71,15 @@ class EngineStatus:
     daily: bool = False  # 正在跑每日一条龙（或者等进了游戏再跑）
     daily_task: str = ""  # 每日一条龙正在做哪一项（flow.TASKS 的键）
     daily_results: dict[str, str] = field(default_factory=dict)  # 这一遍（或上一遍）各项的结果
-    patrol: str = ""  # 正在跑的海岸巡逻 coastal / 星空街市绕桥 bazaar / 鱼塘巡逻 pond 钓鱼，没跑是空的
+    patrol: str = ""  # 正在跑的边走边钓 / 砍树（PATROL_LABELS 的键），没跑是空的
     last_action: str = ""
     visiting: bool = False  # 正在拜访星空码
     banner: tuple[int, str, str] = (0, "", "")  # 彩虹横幅：(第几次, 大字, 小字)，次数变了界面就弹出来
 
 
-PATROL_LABELS = {"coastal": "海岸巡逻钓鱼", "bazaar": "星空街市绕桥钓鱼", "pond": "鱼塘巡逻钓鱼"}
+# 自动砍树和边走边钓一样在自己的线程里跑、同时只能跑一个，共用一套开始 / 停下
+TREE_LABELS = {"tree": "自动砍树", "tree_pickup": "拾取砍树掉落物"}
+PATROL_LABELS = {"coastal": "海岸巡逻钓鱼", "bazaar": "星空街市绕桥钓鱼", "pond": "鱼塘巡逻钓鱼"} | TREE_LABELS
 
 
 class _PatrolIO:
@@ -114,6 +116,12 @@ class _PatrolIO:
     def click(self, x: int, y: int) -> bool:
         return self.sink.click(x, y)
 
+    def move_to(self, x: int, y: int) -> bool:
+        return self.sink.move_to(x, y)
+
+    def ready(self) -> bool:
+        return self.sink.can_send()
+
     def release_all(self) -> None:
         self.sink.release_all()
 
@@ -127,6 +135,12 @@ def _make_patrol(
     reader: RapidOcrReader | None,
 ) -> LoopJob:
     """按需才导入（要 onnxruntime 和模型文件）：没装的版本别的功能照样能用。"""
+    if mode in TREE_LABELS:
+        import onnxruntime  # noqa: F401 - 砍树的模型到了路上才加载，没装就在这里先说清楚
+
+        from betterpp.tree.job import CHOP, PICKUP, TreeJob
+
+        return TreeJob(config.tree, io, should_stop, log, reader, mode=CHOP if mode == "tree" else PICKUP)
     fish = config.fish
     find_text = reader.find if reader is not None else None
     if mode == "coastal":
@@ -279,7 +293,7 @@ class Engine(threading.Thread):
         self._daily_sink = win32.SendInputSink(
             self._geometry, lambda: self._can_send(self._daily is not None and not self._daily_cancel.is_set())
         )
-        # 海岸巡逻 / 星空街市绕桥钓鱼：和每日一条龙一样在自己的线程里跑，跑的时候别的功能都停下
+        # 海岸巡逻 / 星空街市绕桥 / 鱼塘巡逻钓鱼、自动砍树：和每日一条龙一样在自己的线程里跑，跑的时候别的功能都停下
         self._patrol_request = threading.Event()
         self._patrol_cancel = threading.Event()
         self._patrol_mode = ""  # 请求的是哪一种
@@ -509,7 +523,7 @@ class Engine(threading.Thread):
             self.log("正在跑每日一条龙，跑完再启动游戏")
             return
         if self._patrol is not None:
-            self.log("正在巡逻钓鱼，停下再启动游戏")
+            self.log(f"正在{self._patrol_name()}，停下再启动游戏")
             return
         if self._cook is not None:
             # 烹饪时不送帧给别的功能，自动进入游戏会一直等不到画面
@@ -668,7 +682,7 @@ class Engine(threading.Thread):
                 self.log("等着进游戏跑每日一条龙，跑完再领络米足迹")
             return
         if self._patrol is not None:
-            self.log("正在巡逻钓鱼，停下再领络米足迹")
+            self.log(f"正在{self._patrol_name()}，停下再领络米足迹")
             return
         if self._cook is not None:
             self.log("正在半自动烹饪，先停下烹饪再领络米足迹")
@@ -763,7 +777,7 @@ class Engine(threading.Thread):
             self.log("正在跑每日一条龙，跑完再烹饪")
             return
         if self._patrol is not None:
-            self.log("正在巡逻钓鱼，停下再烹饪")
+            self.log(f"正在{self._patrol_name()}，停下再烹饪")
             return
         if self._claim is not None or self._claim_after_enter:
             self.log("正在领取络米足迹，领完再烹饪")
@@ -853,7 +867,7 @@ class Engine(threading.Thread):
             self.log("正在跑每日一条龙，跑完再钓鱼")
             return
         if self._patrol is not None:
-            self.log("正在巡逻钓鱼，停下再钓鱼")
+            self.log(f"正在{self._patrol_name()}，停下再钓鱼")
             return
         if self._cook is not None:
             self.log("正在半自动烹饪，烹饪完再钓鱼")
@@ -925,7 +939,7 @@ class Engine(threading.Thread):
     # ------------------------------------------------------------ 海岸巡逻 / 星空街市绕桥钓鱼
 
     def patrol(self, mode: str) -> None:
-        """开始海岸巡逻（coastal）、星空街市绕桥（bazaar）或鱼塘巡逻（pond）钓鱼。可以从任何线程调用。"""
+        """开始海岸巡逻（coastal）、星空街市绕桥（bazaar）、鱼塘巡逻（pond）钓鱼，自动砍树（tree）或捡掉落物（tree_pickup）。可以从任何线程调用。"""
         self._patrol_mode = mode
         self._patrol_cancel.clear()
         self._patrol_request.set()
@@ -944,6 +958,7 @@ class Engine(threading.Thread):
     def _begin_patrol(self, mode: str) -> None:
         if self._patrol is not None:
             return
+        what = PATROL_LABELS.get(mode, "巡逻钓鱼")
         for job, name in (
             (self._cook, "半自动烹饪"),
             (self._fish, "定点钓鱼"),
@@ -956,23 +971,23 @@ class Engine(threading.Thread):
             (self._enter, "自动进入游戏"),
         ):
             if job is not None:
-                self.log(f"正在{name}，先停下再巡逻钓鱼")
+                self.log(f"正在{name}，先停下再{what}")
                 return
         if self._claim is not None or self._claim_after_enter or self._daily_after_enter:
-            self.log("正在领取络米足迹 / 等着跑每日一条龙，做完再巡逻钓鱼")
+            self.log(f"正在领取络米足迹 / 等着跑每日一条龙，做完再{what}")
             return
         if self._hwnd is None:
-            self.log("没找到游戏窗口，没法钓鱼")
+            self.log(f"没找到游戏窗口，没法{what}")
             return
         label = PATROL_LABELS.get(mode)
         if label is None:
-            self.log(f"不认识的钓鱼方式：{mode}")
+            self.log(f"不认识的任务：{mode}")
             return
         try:
             job = _make_patrol(
                 mode,
                 self.config,
-                _PatrolIO(self._patrol_sink, self._patrol_capture),
+                _PatrolIO(self._patrol_sink, self._grab_for(mode)),
                 self._patrol_should_stop,
                 self.log,
                 self._reader,
@@ -988,6 +1003,14 @@ class Engine(threading.Thread):
         if not win32.is_foreground(self._hwnd):
             win32.bring_to_front(self._hwnd)
         self._patrol_thread.start()
+
+    def _grab_for(self, mode: str) -> Callable[[], np.ndarray | None]:
+        """砍树要一帧接一帧地看脚下的路，不顺便找焕彩（钓不到鱼，只会拖慢）。"""
+        return self._daily_capture if mode in TREE_LABELS else self._patrol_capture
+
+    def _patrol_name(self) -> str:
+        """正在跑的那一种的名字（提示「正在…，先停下」用）。"""
+        return PATROL_LABELS.get(self.status.patrol, "巡逻钓鱼")
 
     def _patrol_should_stop(self) -> bool:
         return self._patrol_cancel.is_set() or self._stop.is_set() or self.paused.is_set()
@@ -1095,13 +1118,15 @@ class Engine(threading.Thread):
         find_text = reader.find if reader is not None else None
 
         def patrol(mode: str) -> Callable[[], LoopJob]:
-            io = _PatrolIO(sink, self._patrol_capture)
+            io = _PatrolIO(sink, self._grab_for(mode))
             return lambda: _make_patrol(mode, cfg, io, self._daily_should_stop, self.log, reader)
 
         return {
             "coastal": patrol("coastal"),
             "bazaar_fish": patrol("bazaar"),
             "pond": patrol("pond"),
+            "tree": patrol("tree"),
+            "tree_pickup": patrol("tree_pickup"),
             "fish": lambda: AutoFish(
                 cfg.fish,
                 sink,
@@ -1135,7 +1160,7 @@ class Engine(threading.Thread):
             (self._visit, "拜访星球"),
             (self._music, "自动演奏"),
             (self._collect, "一键领取"),
-            (self._patrol, "巡逻钓鱼"),
+            (self._patrol, self._patrol_name()),
         ):
             if job is not None:
                 self.log(f"正在{name}，先停下再跑每日一条龙")
@@ -1251,7 +1276,7 @@ class Engine(threading.Thread):
             self.log("正在跑每日一条龙，跑完再买星锚")
             return
         if self._patrol is not None:
-            self.log("正在巡逻钓鱼，停下再买星锚")
+            self.log(f"正在{self._patrol_name()}，停下再买星锚")
             return
         if self._cook is not None:
             self.log("正在半自动烹饪，先停下烹饪再买星锚")
@@ -1329,7 +1354,7 @@ class Engine(threading.Thread):
             return
         for job, name in (
             (self._daily, "每日一条龙"),
-            (self._patrol, "巡逻钓鱼"),
+            (self._patrol, self._patrol_name()),
             (self._cook, "半自动烹饪"),
             (self._claim, "领取络米足迹"),
             (self._collect, "一键领取"),
@@ -1397,7 +1422,7 @@ class Engine(threading.Thread):
             return
         for job, name in (
             (self._daily, "每日一条龙"),
-            (self._patrol, "巡逻钓鱼"),
+            (self._patrol, self._patrol_name()),
             (self._cook, "半自动烹饪"),
             (self._claim, "领取络米足迹"),
             (self._collect, "一键领取"),
@@ -1463,7 +1488,7 @@ class Engine(threading.Thread):
             return
         for job, name in (
             (self._daily, "每日一条龙"),
-            (self._patrol, "巡逻钓鱼"),
+            (self._patrol, self._patrol_name()),
             (self._cook, "半自动烹饪"),
             (self._claim, "领取络米足迹"),
             (self._collect, "一键领取"),
@@ -1573,7 +1598,7 @@ class Engine(threading.Thread):
             self.log("正在跑每日一条龙，跑完再一键领取")
             return
         if self._patrol is not None:
-            self.log("正在巡逻钓鱼，停下再一键领取")
+            self.log(f"正在{self._patrol_name()}，停下再一键领取")
             return
         if self._cook is not None:
             self.log("正在半自动烹饪，先停下烹饪再一键领取")

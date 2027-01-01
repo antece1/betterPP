@@ -10,7 +10,9 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QEvent, QTime
 from PySide6.QtWidgets import QApplication
+from qfluentwidgets import qrouter
 
 from betterpp import flow_gui, gui, nettime, win32
 from betterpp.config import ADVANCE_F, OPTION_LAST, AppConfig
@@ -53,6 +55,11 @@ def window(monkeypatch: pytest.MonkeyPatch, tmp_path):
     w.engine.stop()
     w.close()
     app.processEvents()
+    # 真的删掉：留着的话，每建一个新窗口设主题都要把前面所有窗口重新上一遍色，越测越慢
+    qrouter.history.clear()  # 组件库自己也记着旧窗口的页面
+    qrouter.stackHistories.clear()
+    w.deleteLater()
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_builds_all_pages(window: gui.App) -> None:
@@ -801,3 +808,56 @@ def test_music_tune_window(quiet: gui.App) -> None:
     w._restore()
     assert w.events == before and quiet._chosen_song() == music.SONGS["小星星"]
     assert w.close()
+
+
+def test_tree_page(window: gui.App) -> None:
+    calls: list[str] = []
+    window.engine.patrol = lambda mode: calls.append(mode)  # type: ignore[method-assign]
+    window.engine.cancel_patrol = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    assert window.tree_page.isAncestorOf(window.tree_card) and window.tree_card.isExpand
+    window.tree_btn.click()
+    window.engine.status.patrol = "tree"
+    window._poll()
+    assert window.tree_btn.text() == "停止" and window.tree_pickup_btn.text() == "拾取掉落物"
+    window.tree_btn.click()
+    window.engine.status.patrol = ""
+    window._poll()
+    window.tree_pickup_btn.click()
+    assert calls == ["tree", "cancel", "tree_pickup"] and window.tree_btn.text() == "自动砍树"
+    assert {"chop_trees", "pickup_drops"} <= set(window._bindings())
+
+
+def test_tree_settings_saved(window: gui.App) -> None:
+    from betterpp.config import TreeConfig
+
+    tree = window.config.tree
+    window._save_tree()
+    assert tree == TreeConfig()  # 界面显示的就是默认值，没动过的不会被改掉
+    window.tree_route.setCurrentIndex(2)
+    window.tree_hold.setValue(4.5)
+    window.tree_max.setValue(12)
+    window.tree_pickup.setChecked(False)
+    window.tree_collect.setChecked(True)
+    window.tree_sunset.setTime(QTime(18, 30))
+    window.tree_pitch.setValue(0.4)
+    window.blind_side.setCurrentIndex(1)
+    window.blind_boxes["blind_rows"].setValue(7)
+    window.blind_hold.setValue(2)
+    window._save_tree()
+    assert (tree.route, tree.chop_hold_s, tree.max_trees, tree.auto_pickup) == ("side_right", 4.5, 12, False)
+    assert (tree.collect_after, tree.sunset, tree.pitch_u) == (True, "18:30", 0.4)
+    assert (tree.blind_side, tree.blind_rows, tree.blind_chop_hold_s) == ("left", 7, 2.0)
+
+
+def test_tree_ranges_match_config() -> None:
+    """盲砍数字框能填的范围和设置文件里认的一样。"""
+    from betterpp.config import _RANGES
+
+    assert {name: (lo, hi) for name, lo, hi, *_ in gui.BLIND_FIELDS}.items() <= _RANGES.items()
+
+
+def test_flow_warns_pickup_with_blind_route(window: gui.App) -> None:
+    window.flow_panel.add_task("tree_pickup")
+    assert window.flow_panel._hint("tree_pickup") == ""
+    window.config.tree.route = "blind"
+    assert "盲砍" in window.flow_panel._hint("tree_pickup")

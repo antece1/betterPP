@@ -84,3 +84,12 @@ def test_no_click_when_cursor_is_off_the_game(sent: list, monkeypatch: pytest.Mo
 def test_cursor_over_real_call() -> None:
     """真的调一次 Windows：不报错，返回 bool（hwnd 0 永远不是鼠标下面的窗口）。"""
     assert win32.cursor_over(0) is False
+
+
+def test_move_to_only_when_it_can_send(sent: list) -> None:
+    """砍树前把鼠标挪进画面：换算成屏幕坐标，不点；游戏不在前台就不动玩家的鼠标。"""
+    win32.SendInputSink(lambda: WIN, lambda: True).move_to(640, 360)
+    assert sent == [("cursor", 100 + 640, 50 + 360)]
+    assert win32.SendInputSink(lambda: WIN, lambda: False).move_to(1, 1) is False
+    assert win32.SendInputSink(lambda: None, lambda: True).move_to(1, 1) is False
+    assert len(sent) == 1

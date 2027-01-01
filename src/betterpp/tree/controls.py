@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# 移植自 MaaPetit（https://github.com/architect9331/MaaPetit）的 agent/action/tree_chopping_controls.py
+# （原作者 architect9331 及贡献者，AGPL-3.0-only）。
+"""各砍树路线共用的输入释放、步行模式与安全进食。"""
+
+from __future__ import annotations
+
+from betterpp.tree.host import DialogueDetector, ForegroundInput, Frame, Runtime, _is_sprinting
+from betterpp.tree.stamina import FoodVision, StaminaReady, StaminaService, ToolIdlePolicy
+from betterpp.tree.vision import TreeChoppingVision
+
+
+def hold_binding_timed(adapter: ForegroundInput, binding_name: str, seconds: float) -> None:
+    """Hold a single logical `GameKeys` key or mouse button for `seconds`, always releasing it."""
+    dur = float(seconds)
+    if dur <= 0.0:
+        return
+    adapter.check()
+    with adapter.pressed(binding_name):
+        adapter.wait(dur, restore=False)
+
+
+def ensure_walk_mode(runtime: Runtime, adapter: ForegroundInput, frame: Frame | None) -> None:
+    """Disable sprint if active so grid-cell micro-steps never overshoot corners."""
+    if frame is None or not _is_sprinting(
+        frame,
+        vertical_scale=getattr(runtime, "capture_vertical_scale", 1.0),
+        horizontal_scale=getattr(runtime, "capture_horizontal_scale", 1.0),
+    ):
+        return
+    hold_binding_timed(adapter, "toggle_run", 0.04)
+    runtime.sleep(0.08)
+
+
+def ensure_stamina(
+    runtime: Runtime,
+    adapter: ForegroundInput,
+    vision: TreeChoppingVision,
+    food_vision: FoodVision,
+    frame: Frame | None,
+    *,
+    auto_eat: bool,
+    force_eat: bool = False,
+    dialogue_detector: DialogueDetector | None = None,
+    attempts: int = 0,
+) -> tuple[bool, int, Frame | None]:
+    if frame is None:
+        return True, 0, frame
+    service = StaminaService(runtime, food_vision, auto_eat=auto_eat)
+    policy = ToolIdlePolicy(
+        is_idle=lambda img: not vision.tool_tab_ready or vision.is_tool_visible(img, runtime=runtime),
+        dialogue=(lambda img: dialogue_detector.detect(img) is not None) if dialogue_detector else None,
+        release_controls=adapter.release,
+        label="自动砍树",
+    )
+    result = (
+        service.fallback_eat(frame, policy=policy, attempts=attempts)
+        if force_eat
+        else service.ensure(frame, policy=policy)
+    )
+    if isinstance(result, StaminaReady):
+        return True, result.eats_added, result.frame
+    return False, 0, result.frame

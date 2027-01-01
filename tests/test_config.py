@@ -342,7 +342,6 @@ def test_music_section(tmp_path: Path) -> None:
     assert (music.speed_percent, music.repeat) == (300, 1)
 
 
-
 @pytest.mark.parametrize(
     ("old", "new"),
     [
@@ -398,3 +397,25 @@ def test_every_instrument_is_remembered(tmp_path) -> None:
         config.music.instrument = name
         config.save(tmp_path / "config.json")
         assert AppConfig.load(tmp_path / "config.json").music.instrument == name
+
+
+def test_tree_settings_round_trip_and_clamp(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    cfg = AppConfig()
+    cfg.tree.route, cfg.tree.chop_hold_s, cfg.tree.pitch_u = "side_left", 4.25, 0.4
+    cfg.save(path)
+    assert AppConfig.load(path) == cfg
+    path.write_text(
+        '{"tree": {"route": "orchard", "chop_hold_s": 99, "pitch_u": 1, "blind_rows": 0, "blind_chop_hold_s": NaN,'
+        ' "max_trees": 2.5, "sunrise": "06:00"}}',
+        encoding="utf-8",
+    )
+    tree = AppConfig.load(path).tree
+    assert (tree.route, tree.chop_hold_s, tree.pitch_u, tree.blind_rows) == ("forward", 15.0, 1.0, 1)
+    assert isinstance(tree.pitch_u, float) and tree.blind_chop_hold_s == 1.5
+    assert tree.max_trees == 0 and tree.sunrise == "06:00"
+
+
+def test_tree_hotkeys_default_empty() -> None:
+    hk = AppConfig().hotkeys
+    assert hk.chop_trees == "" and hk.pickup_drops == ""
