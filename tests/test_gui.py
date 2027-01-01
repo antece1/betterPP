@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
 
-from betterpp import gui, nettime, win32
+from betterpp import flow_gui, gui, nettime, win32
 from betterpp.config import ADVANCE_F, OPTION_LAST, AppConfig
 
 
@@ -302,32 +302,82 @@ def test_fish_has_its_own_page(window: gui.App) -> None:
 
 
 def test_daily_page(window: gui.App) -> None:
-    calls: list[str] = []
-    window.engine.daily = lambda: calls.append("daily")  # type: ignore[method-assign]
-    window.engine.cancel_daily = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    calls: list[object] = []
+    panel = window.flow_panel
+    panel._run = lambda name, keys: calls.append((name, keys))
+    panel._stop = lambda: calls.append("cancel")
     window._poll()
     assert window.daily_btn.text() == "开始"
     window.daily_btn.click()
     window.engine.status.daily = True
+    window.engine.status.daily_task = "events"
+    window.engine.status.daily_results = {"飞件箱": "完成"}
     window._poll()
-    assert window.daily_btn.text() == "停止"
+    assert window.daily_btn.text() == "停止" and not panel.only_btn.isEnabled()
+    assert panel.rows[0].sub.text() == "完成" and panel.rows[1].sub.text() == "正在做…"
     window.daily_btn.click()
-    assert calls == ["daily", "cancel"]
-    d = window.config.daily
-    assert [k for k, c in window.daily_steps.items() if c.switch.isChecked()] == [
-        "mail",
-        "events",
-        "footprint",
-        "encyclopedia",
-    ]
-    window.daily_steps["redeem"].switch.setChecked(True)
-    window.daily_steps["mail"].switch.setChecked(False)
+    assert calls == [("日常领奖", ["mail", "events", "footprint", "encyclopedia"]), "cancel"]
     window.daily_codes.setText(" ABC123, DEF456 ")
     window.daily_codes.editingFinished.emit()
     window.daily_delete_mail.switch.setChecked(True)
-    assert d.redeem and not d.mail and d.delete_read_mail
-    assert d.custom_codes == "ABC123, DEF456"
+    d = window.config.daily
+    assert d.delete_read_mail and d.custom_codes == "ABC123, DEF456"
     assert "daily" in window._bindings()
+
+
+def test_flow_edit_tasks(window: gui.App) -> None:
+    panel, flow = window.flow_panel, window.config.flows.flow
+    panel.rows[0].check.click()
+    assert not flow.find("mail").on and panel.check_all.text() == "勾了 3/7"
+    panel.select("redeem")
+    assert not window.daily_codes.isHidden() and window.daily_delete_mail.isHidden()
+    panel.move_task(-1)
+    assert [t.key for t in flow.tasks][4:6] == ["redeem", "bazaar"] and panel.selected == "redeem"
+    panel.remove_task()
+    assert flow.find("redeem") is None
+    panel.add_task("coastal")  # 排在「关闭游戏」前面
+    assert [t.key for t in flow.tasks][-2:] == ["coastal", "close_game"]
+    assert "一直钓" in panel.rows[-2].sub.toolTip()
+    window.config.fish.patrol_max_minutes = 30
+    window._poll()
+    assert panel.rows[-2].sub.toolTip() == ""
+    calls: list[list[str]] = []
+    panel._run = lambda _name, keys: calls.append(keys)
+    panel.only_btn.click()
+    panel.select("encyclopedia")
+    panel.from_btn.click()
+    assert calls == [["coastal"], ["encyclopedia", "coastal"]]
+    panel.check_all.click()
+    assert all(t.on for t in flow.tasks)
+    panel.check_all.click()
+    assert not any(t.on for t in flow.tasks) and not panel.check_all.isChecked()
+
+
+def test_flow_tabs_and_timer(window: gui.App, monkeypatch: pytest.MonkeyPatch) -> None:
+    panel, flows = window.flow_panel, window.config.flows
+    assert panel.tabs.count() == 3
+    panel.tabs.setCurrentIndex(1)
+    panel._tab_changed(1)
+    assert flows.flow.name == "海岸巡逻钓鱼" and [r.key for r in panel.rows] == ["coastal", "close_game"]
+    panel.timer_switch.setChecked(True)
+    panel.timer_picker.setTime(gui.QTime(6, 5))
+    panel._save_timer()
+    assert (flows.flow.timed, flows.flow.time) == (True, "06:05")
+    panel.add_flow(flow_gui.preset("日常领奖"))  # 重名的加编号
+    assert flows.flow.name == "日常领奖 2" and panel.tabs.count() == 4 and not panel.timer_switch.isChecked()
+    monkeypatch.setattr(flow_gui, "ask_name", lambda *_a: "无人值守")
+    panel.rename_flow()
+    assert flows.flow.name == "无人值守" and panel.tabs.tabText(3) == "无人值守"
+    monkeypatch.setattr(flow_gui, "confirm", lambda *_a: False)
+    panel.delete_flow(0)
+    assert len(flows.items) == 4
+    monkeypatch.setattr(flow_gui, "confirm", lambda *_a: True)
+    panel.delete_flow(0)  # 删别的：还选着原来那套
+    assert flows.flow.name == "无人值守" and panel.tabs.currentIndex() == 2
+    panel.delete_flow(2)
+    assert flows.flow.name == "星空街市绕桥钓鱼" and panel.tabs.count() == 2
+    panel.new_blank_flow()
+    assert panel.rows == [] and not panel.empty.isHidden() and panel.detail.isHidden()
 
 
 def test_patrol_fishing_cards(window: gui.App) -> None:

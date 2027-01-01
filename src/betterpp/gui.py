@@ -86,6 +86,7 @@ from betterpp.config import (
     AppConfig,
 )
 from betterpp.engine import Engine
+from betterpp.flow_gui import FlowPanel
 from betterpp.game_start import GAME_EXE, find_game_exe
 from betterpp.logfile import LOG_DIR, LogFile, stamp
 from betterpp.music import INSTRUMENTS, Song, all_songs, is_accompaniment, songs_dir, sorted_songs
@@ -124,7 +125,7 @@ HOTKEY_ACTIONS = [
     ("fish_coastal", "海岸巡逻钓鱼", "站在海边沙滩上：沿海岸线走着找鱼影钓；正在跑时再按一次停下"),
     ("fish_bazaar", "星空街市绕桥钓鱼", "站在星空街市拱桥附近：在四个桥角之间来回钓；正在跑时再按一次停下"),
     ("fish_pond", "鱼塘巡逻钓鱼", "站在鱼塘边的白线上：沿白线走着找鱼影钓；正在跑时再按一次停下"),
-    ("daily", "每日一条龙", "按顺序领飞件箱、活动中心、络米足迹、万象收藏等；正在跑时再按一次停下"),
+    ("daily", "每日一条龙", "跑「每日一条龙」页上选着的那套流程；正在跑时再按一次停下"),
     ("buy_anchor", "快速购买星锚", "在售货柜旁边打开「洛米电视购」买星锚；正在买时再按一次停下"),
     ("collect_all", "一键领取（测试）", "一直点看得到的礼物角标，点完按 Esc 退回手机菜单；正在领时再按一次停下"),
     ("share_tea", "递茶（测试）", "背包里拿上和煦花果茶，按 T 一杯杯递出去；正在递时再按一次停下"),
@@ -612,74 +613,54 @@ class App(FluentWindow):
     def _build_daily(self) -> Page:
         page = Page("daily", "每日一条龙")
         d = self.config.daily
-        group = SettingCardGroup("一键做完每日领奖")
-        self.daily_card = ExpandGroupSettingCard(
-            FIF.DATE_TIME,
-            "每日一条龙",
-            "按下面勾的顺序一项项做，每项做完回到大世界再做下一项；哪项出错就跳过，再点一次随时停下",
-        )
-        self.daily_btn = PrimaryPushButton(FIF.PLAY_SOLID, "开始")
-        self.daily_btn.setMinimumWidth(150)
-        self.daily_btn.clicked.connect(self._daily)
-        self.daily_card.addWidget(self.daily_btn)
-        self.daily_start_game = _switch(d.start_game)
-        self.daily_start_game.checkedChanged.connect(self._save_daily)
-        self.daily_card.addGroup(
-            FIF.PLAY, "先启动游戏", "没找到游戏窗口时先快速启动，进到游戏里再开始", self.daily_start_game
-        )
-        self.daily_close_game = _switch(d.close_game)
-        self.daily_close_game.checkedChanged.connect(self._save_daily)
-        self.daily_card.addGroup(FIF.POWER_BUTTON, "做完关游戏", "全部做完以后关掉游戏窗口", self.daily_close_game)
-        self.daily_card.setExpand(True)
-        group.addSettingCard(self.daily_card)
-        page.add(group)
-
-        steps = SettingCardGroup("要做的（按这个顺序）")
-        self.daily_steps: dict[str, SwitchCard] = {}
-        for key, icon, title, content in (
-            ("mail", FIF.MAIL, "领取飞件箱", "打开手机里的飞件箱，「日常飞件」「系统飞件」各点一次「领取全部」"),
-            (
-                "events",
-                FIF.CALENDAR,
-                "活动中心签到与领奖",
-                "七盏茶签到一天，带红点的活动页点「领取」（不点购买、充值、前往）",
-            ),
-            ("footprint", FIF.HEART, "领取络米足迹", "和启动页的「领取络米足迹」一样，等待间隔也用那里的设置"),
-            ("encyclopedia", FIF.LIBRARY, "领取万象收藏", "带礼物角标的分类、收集度、收藏值一个个领"),
-            (
-                "bazaar",
-                FIF.SHOPPING_CART,
-                "星空街市每日交游",
-                "要已经站在星空街市里（还不会自己走过去）：打开街市导览领每日交游",
-            ),
-            ("redeem", FIF.TAG, "兑换码", "手机 → 设置 → 账号 → 前往兑换，一个个试；用过的、失效的记下来下次不再试"),
-        ):
-            card = SwitchCard(icon, title, content, getattr(d, key))
-            card.switch.checkedChanged.connect(self._save_daily)
-            steps.addSettingCard(card)
-            self.daily_steps[key] = card
-        page.add(steps)
-
-        more = SettingCardGroup("选项")
         self.daily_delete_mail = SwitchCard(
             FIF.DELETE, "领完删除已读飞件", "删了找不回来；默认留着", d.delete_read_mail
         )
         self.daily_delete_mail.switch.checkedChanged.connect(self._save_daily)
-        more.addSettingCard(self.daily_delete_mail)
         self.daily_builtin_codes = SwitchCard(
             FIF.CERTIFICATE, "用内置的兑换码", "试一遍程序自带的公测兑换码", d.builtin_codes
         )
         self.daily_builtin_codes.switch.checkedChanged.connect(self._save_daily)
-        more.addSettingCard(self.daily_builtin_codes)
         codes_card = SettingCard(FIF.EDIT, "自己填的兑换码", "多个用空格或逗号隔开")
         self.daily_codes = LineEdit()
-        self.daily_codes.setMinimumWidth(300)
+        self.daily_codes.setMinimumWidth(220)
         self.daily_codes.setPlaceholderText("比如 ABC123 DEF456")
         self.daily_codes.setText(d.custom_codes)
         self.daily_codes.editingFinished.connect(self._save_daily)
         _add_right(codes_card, self.daily_codes)
-        more.addSettingCard(codes_card)
-        page.add(more)
+
+        # 单独也能用的功能：设置就在原来那一页，两边共用
+        def link(title: str, content: str, where: str) -> SettingCard:
+            card = SettingCard(FIF.SETTING, title, content)
+            button = PushButton(f"去「{where}」页")
+            button.clicked.connect(lambda: self.switchTo(self.fish_page if where == "钓鱼" else self.home))
+            _add_right(card, button)
+            return card
+
+        options: dict[str, list[QWidget]] = {
+            "mail": [self.daily_delete_mail],
+            "redeem": [self.daily_builtin_codes, codes_card],
+            "footprint": [link("等待间隔", "和单独领取时共用", "启动")],
+            "coastal": [link("钓几条、钓多久", "和单独钓鱼时共用", "钓鱼")],
+            "bazaar_fish": [link("钓几条、钓多久", "和单独钓鱼时共用", "钓鱼")],
+            "pond": [link("钓几条、钓多久", "和单独钓鱼时共用", "钓鱼")],
+            "fish": [link("最多钓几竿", "和单独钓鱼时共用", "钓鱼")],
+            "cook": [link("最多做几份", "和单独烹饪时共用", "启动")],
+            "buy_anchor": [link("买几个", "和单独购买时共用", "启动")],
+            "tea": [link("递几杯", "和单独递茶时共用", "启动")],
+        }
+        self.flow_panel = FlowPanel(
+            self.config, options, self._save, run=self.engine.daily, stop=self.engine.cancel_daily
+        )
+        self.daily_btn = self.flow_panel.start_btn
+        page.add(self.flow_panel)
+
+        common = SettingCardGroup("所有流程共用")
+        start_card = SwitchCard(FIF.PLAY, "先启动游戏", "没找到游戏窗口时先快速启动，进到游戏里再开始", d.start_game)
+        self.daily_start_game = start_card.switch
+        self.daily_start_game.checkedChanged.connect(self._save_daily)
+        common.addSettingCard(start_card)
+        page.add(common)
         return page
 
     # ------------------------------------------------------------ 钓鱼页
@@ -1432,20 +1413,10 @@ class App(FluentWindow):
     def _save_daily(self, *_args: object) -> None:
         d = self.config.daily
         d.start_game = bool(self.daily_start_game.isChecked())
-        d.close_game = bool(self.daily_close_game.isChecked())
-        for key, card in self.daily_steps.items():
-            setattr(d, key, bool(card.switch.isChecked()))
         d.delete_read_mail = bool(self.daily_delete_mail.switch.isChecked())
         d.builtin_codes = bool(self.daily_builtin_codes.switch.isChecked())
         d.custom_codes = self.daily_codes.text().strip()
         self._save()
-
-    def _daily(self) -> None:
-        # 按按钮上显示的状态来，同 _cook
-        if self.daily_btn.property("running"):
-            self.engine.cancel_daily()
-        else:
-            self.engine.daily()
 
     def _patrol(self, mode: str) -> None:
         # 正在跑（哪一种都算）就停下，没跑就开始点的这一种
@@ -1905,11 +1876,7 @@ class App(FluentWindow):
                 btn.setProperty("running", running)
                 btn.setText("停止" if running else idle)
                 btn.setIcon(FIF.PAUSE if running else FIF.PLAY)
-        daily = st.daily
-        if self.daily_btn.property("running") != daily:
-            self.daily_btn.setProperty("running", daily)
-            self.daily_btn.setText("停止" if daily else "开始")
-            self.daily_btn.setIcon(FIF.PAUSE if daily else FIF.PLAY_SOLID)
+        self.flow_panel.refresh(st.daily, st.daily_task, st.daily_results)
         fishing = st.fishing
         if self.fish_btn.property("fishing") != fishing:
             self.fish_btn.setProperty("fishing", fishing)

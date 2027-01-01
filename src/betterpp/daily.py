@@ -912,6 +912,10 @@ class DailyRoutine:
                 self._key(VK_ESCAPE, "关掉当前页面（没看到 X）", 0.7)
         return self._is_phone_open(self.screen.grab())
 
+    def back_to_world(self) -> bool:
+        """关掉开着的页面回到大世界（一条龙里换到不会自己关页面的任务之前用）。"""
+        return self._return_to_main_hud()
+
     def _return_to_main_hud(self) -> bool:
         """关掉打开的页面回到大世界：手机开着按 Esc；别的页面点右上角 X（没有就按 Esc）。最多 4 次。"""
         for _ in range(4):

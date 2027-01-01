@@ -10,6 +10,8 @@ import time
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
+from betterpp.flow import FlowsConfig, load_flows
+
 
 def user_dir() -> Path:
     """设置 / 日志放哪：打包成 BetterPP.exe 时放在 exe 旁边的 user 文件夹，源码运行时放在仓库根目录的 user 文件夹。"""
@@ -263,17 +265,10 @@ class CookConfig:
 
 @dataclass
 class DailyConfig:
-    """每日一条龙：按顺序领飞件箱、活动中心、络米足迹、万象收藏、星空街市每日交游、兑换码。"""
+    """每日一条龙里几项任务自己的设置。做哪几项、什么顺序在 flows 里（见 flow.py）。"""
 
     # 没找到游戏窗口时先快速启动、进到游戏里再开始
     start_game: bool = True
-    mail: bool = True
-    events: bool = True
-    footprint: bool = True
-    encyclopedia: bool = True
-    # 星空街市每日交游：现在只在已经站在星空街市里时领（还不会自己走过去）
-    bazaar: bool = False
-    redeem: bool = False
     # 领完飞件后删掉已读的（删了找不回来）
     delete_read_mail: bool = False
     # 兑换码：用内置的公测兑换码 + 自己填的（空格或逗号隔开）
@@ -281,8 +276,6 @@ class DailyConfig:
     custom_codes: str = ""
     # 兑换过 / 已经失效的码，下次不再试
     redeemed_codes: list[str] = field(default_factory=list)
-    # 全部做完以后关掉游戏
-    close_game: bool = False
 
 
 @dataclass
@@ -401,6 +394,7 @@ class AppConfig:
     cook: CookConfig = field(default_factory=CookConfig)
     fish: FishConfig = field(default_factory=FishConfig)
     daily: DailyConfig = field(default_factory=DailyConfig)
+    flows: FlowsConfig = field(default_factory=FlowsConfig)
     shop: ShopConfig = field(default_factory=ShopConfig)
     visit: VisitConfig = field(default_factory=VisitConfig)
     tea: TeaConfig = field(default_factory=TeaConfig)
@@ -487,7 +481,8 @@ class AppConfig:
         # 「日志浮窗开关」是新加的：设置文件里没有这一项、F11 又没被别的热键用时给它 F11
         if not isinstance(raw_hk.get("toggle_log"), str) and "F11" not in others("toggle_log"):
             hk.toggle_log = "F11"
-        return cls(**_known(cls, raw), **sections), True
+        flows = load_flows(raw.get("flows"), raw.get("daily"))
+        return cls(**_known(cls, raw), **sections, flows=flows), True
 
 
 _SAVE_LOCK = threading.Lock()

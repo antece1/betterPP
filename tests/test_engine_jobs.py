@@ -10,6 +10,7 @@ from betterpp import engine as engine_mod
 from betterpp import win32
 from betterpp.config import AppConfig
 from betterpp.engine import Engine
+from betterpp.flow import TASKS
 
 
 def make_engine(monkeypatch: pytest.MonkeyPatch) -> tuple[Engine, AppConfig, list[str]]:
@@ -46,7 +47,10 @@ class FakeDaily:
     hold = False
     made: ClassVar[list["FakeDaily"]] = []
 
-    def __init__(self, config, footprint_config, io, reader, footprint_sink, should_stop, log, on_redeemed, close_game):
+    def __init__(
+        self, config, footprint_config, io, reader, sink, should_stop, log, on_redeemed, close_game, keys, jobs, frame_s
+    ):
+        self.keys, self.jobs, self.current = keys, jobs, keys[0]
         self.should_stop = should_stop
         self.on_redeemed = on_redeemed
         self.stopped = False
@@ -83,7 +87,7 @@ def test_daily_runs_and_reports(monkeypatch: pytest.MonkeyPatch, fake_daily) -> 
     fake_daily.hold = True
     engine.daily()
     engine._check_daily()
-    assert engine.status.daily and "开始每日一条龙" in logs
+    assert engine.status.daily and logs[-1].startswith("开始每日一条龙「日常领奖」：飞件箱、活动中心")
     fake_daily.made[0].started.wait(2)
     fake_daily.hold = False  # 让它做完
     wait_until(lambda: finished(engine._daily_thread))
@@ -250,3 +254,67 @@ def test_patrol_options_come_from_config(monkeypatch: pytest.MonkeyPatch, mode: 
         assert job.strategy.key == "flick_cast" and o.target_quality == "gold_only"  # type: ignore[attr-defined]
     if mode == "pond":
         assert not o.turn_at_end
+
+
+# ------------------------------------------------------------ 流程：跑哪几项、定时
+
+
+def test_daily_runs_given_tasks(monkeypatch: pytest.MonkeyPatch, fake_daily) -> None:
+    engine, _, logs = make_engine(monkeypatch)
+    engine._hwnd = 42
+    engine.daily("海岸巡逻钓鱼", ["coastal"])
+    engine._check_daily()
+    assert fake_daily.made[0].keys == ["coastal"] and "开始每日一条龙「海岸巡逻钓鱼」：海岸巡逻钓鱼" in logs
+    wait_until(lambda: finished(engine._daily_thread))
+    engine._check_daily()
+    engine.daily("空的", [])
+    engine._check_daily()
+    assert len(fake_daily.made) == 1 and "一项都没勾" in logs[-1]
+
+
+def test_daily_keeps_tasks_while_waiting_for_game(monkeypatch: pytest.MonkeyPatch, fake_daily) -> None:
+    """先启动游戏再跑：进了游戏跑的还是当时要的那几项，不是选着的那套。"""
+    engine, _, _ = make_engine(monkeypatch)
+    monkeypatch.setattr(engine, "_begin_start", lambda: setattr(engine, "_enter", object()))
+    engine.daily("定时的", ["events", "close_game"])
+    engine._check_daily()
+    assert engine._daily_after_enter and not fake_daily.made
+    engine._enter, engine._daily_after_enter, engine._hwnd = None, False, 42
+    engine._daily_request.set()
+    engine._check_daily()
+    assert fake_daily.made[0].keys == ["events", "close_game"]
+
+
+def test_daily_jobs_use_their_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, cfg, _ = make_engine(monkeypatch)
+    cfg.cook.max_times, cfg.shop.anchor_count, cfg.tea.count = 3, 4, 5
+    modes: list[str] = []
+    monkeypatch.setattr(engine_mod, "_make_patrol", lambda mode, *_a: modes.append(mode))
+    jobs = engine._daily_jobs()
+    assert jobs["cook"]().max_times == 3 and jobs["buy_anchor"]().count == 4 and jobs["tea"]().count == 5
+    assert jobs["fish"]().config is cfg.fish
+    for key in ("coastal", "bazaar_fish", "pond"):
+        jobs[key]()
+    assert modes == ["coastal", "bazaar", "pond"]
+    claims = {"mail", "events", "footprint", "encyclopedia", "bazaar", "redeem", "close_game"}
+    assert set(jobs) | claims == set(TASKS)  # 每个任务都有人做
+
+
+def test_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, cfg, logs = make_engine(monkeypatch)
+    now = ["06:00"]
+    monkeypatch.setattr(engine_mod.time, "strftime", lambda _f: now[0])
+    asked: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(engine, "daily", lambda name, keys: asked.append((name, keys)))
+    flow = cfg.flows.items[1]
+    flow.timed = True
+    engine._check_schedule()  # 刚打开的那一分钟不算
+    assert not asked
+    for minute in ("05:59", "06:00", "06:00", "06:01"):
+        now[0] = minute
+        engine._check_schedule()
+    assert asked == [("海岸巡逻钓鱼", ["coastal"])]  # 一分钟里只开始一次
+    engine.status.daily = True
+    now[0] = "06:00"
+    engine._check_schedule()
+    assert len(asked) == 1 and "已经在跑" in logs[-1]

@@ -305,7 +305,7 @@ def test_daily(window: gui.App) -> None:
     _show_page(window, window.daily_page)
     window._poll()
     assert window.daily_btn.text() == "开始"
-    assert window.daily_card.isExpand
+    assert [r.key for r in window.flow_panel.rows][:2] == ["mail", "events"]
     _settle(500)
     _shoot(window, "11-daily.png")
 

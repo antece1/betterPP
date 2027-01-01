@@ -1,6 +1,7 @@
-"""每日一条龙：按顺序跑飞件箱、活动中心、络米足迹、万象收藏、星空街市每日交游、兑换码，最后可以关游戏。
+"""每日一条龙：把流程里勾上的任务（领奖、钓鱼、烹饪、买星锚……，见 flow.py）从上到下跑一遍，最后可以关游戏。
 
-各项领奖的具体做法在 daily.py（移植自 MaaPetit）；络米足迹用本程序自己的 footprint.FootprintClaim。
+各项领奖的具体做法在 daily.py（移植自 MaaPetit）；络米足迹用本程序自己的 footprint.FootprintClaim；
+钓鱼、烹饪、买星锚、递茶就是单独用的那几个，由引擎做好了传进来（jobs）。
 这里只管顺序、开关、出错跳过、停下，以及把截图 / 点击 / 剪贴板接到游戏窗口上。
 在自己的线程里一步步阻塞着跑（每一步都要等界面动画），引擎线程只看它跑完没有。
 """
@@ -9,12 +10,13 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import numpy as np
 
 from betterpp import win32
+from betterpp.flow import TASKS
 from betterpp.footprint import FootprintClaim
 
 if TYPE_CHECKING:
@@ -25,6 +27,25 @@ if TYPE_CHECKING:
 FOOTPRINT_FRAME_S = 0.15
 # 游戏不在前台时多久再看一次
 NO_FRAME_WAIT_S = 0.5
+
+
+@runtime_checkable
+class FrameJob(Protocol):
+    """一帧帧喂画面的活：烹饪、定点钓鱼、买星锚、递茶。"""
+
+    done: bool
+
+    def on_frame(self, frame: np.ndarray) -> str | None: ...
+
+
+class LoopJob(Protocol):
+    """自己截图、跑到停下为止的活：三种巡逻钓鱼。"""
+
+    stop_reason: str
+
+    def run(self) -> None: ...
+
+    def summary(self) -> str: ...
 
 
 class GameIO:
@@ -89,22 +110,29 @@ class DailyOneDragon:
         footprint_config: FootprintConfig,
         io: GameIO,
         reader: TextReader | None,
-        footprint_sink: win32.SendInputSink,
+        sink: win32.SendInputSink,
         should_stop: Callable[[], bool],
         log: Callable[[str], None],
         on_redeemed: Callable[[str], None],
         close_game: Callable[[], bool],
+        keys: list[str],
+        jobs: Mapping[str, Callable[[], FrameJob | LoopJob]],
+        frame_s: float = 0.05,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.config = config
         self.footprint_config = footprint_config
         self.io = io
         self.reader = reader
-        self.footprint_sink = footprint_sink
+        self.sink = sink
         self.should_stop = should_stop
         self.log = log
         self.on_redeemed = on_redeemed
         self.close_game = close_game
+        self.keys = keys
+        self.jobs = jobs
+        self.frame_s = frame_s
+        self.current = ""  # 正在做哪一项（flow.TASKS 的键），给界面看
         self.sleep = sleep
         self.results: dict[str, str] = {}
         self.stopped = False
@@ -126,7 +154,7 @@ class DailyOneDragon:
 
         fp = self.footprint_config
         claim = FootprintClaim(
-            self.footprint_sink,
+            self.sink,
             log=self.log,
             open_wait=fp.open_wait_s,
             card_wait=fp.card_wait_s,
@@ -143,17 +171,45 @@ class DailyOneDragon:
             self._wait(FOOTPRINT_FRAME_S)
         return claim.ok
 
-    def steps(self, routine: DailyRoutine) -> list[tuple[str, bool, Callable[[], bool]]]:
-        """(名字, 开没开, 做法)，按这个顺序跑。"""
-        cfg = self.config
-        return [
-            ("飞件箱", cfg.mail, routine.claim_mail),
-            ("活动中心", cfg.events, routine.claim_events),
-            ("络米足迹", cfg.footprint, self._footprint),
-            ("万象收藏", cfg.encyclopedia, routine.claim_encyclopedia),
-            ("星空街市每日交游", cfg.bazaar, routine.claim_bazaar_daily),
-            ("兑换码", cfg.redeem, routine.redeem_codes),
-        ]
+    def _run_job(self, key: str, routine: DailyRoutine, first: bool) -> bool | str:
+        """跑钓鱼、烹饪这类原来就能单独用的活。返回字符串 = 直接写进结果的话（钓鱼没有成不成功的说法）。"""
+        from betterpp.daily import Stopped
+
+        # 前面做过别的：先把留着的页面关掉。烹饪要的就是开着的菜谱界面，不关
+        if not first and key != "cook" and not routine.back_to_world():
+            return False
+        job = self.jobs[key]()
+        if isinstance(job, FrameJob):
+            while not job.done:
+                if self.should_stop():
+                    raise Stopped
+                frame = self.io.grab()
+                if frame is None:
+                    self._wait(NO_FRAME_WAIT_S)
+                    continue
+                job.on_frame(frame)
+                self._wait(self.frame_s)
+            ok = getattr(job, "ok", None)
+            return ok if isinstance(ok, bool) else f"结束：{job.summary()}"  # type: ignore[attr-defined]
+        job.run()
+        if self.should_stop():
+            raise Stopped
+        return f"结束：{job.stop_reason}；{job.summary()}" if job.stop_reason else f"结束：{job.summary()}"
+
+    def _do(self, key: str, routine: DailyRoutine, first: bool) -> bool | str:
+        claims: dict[str, Callable[[], bool]] = {
+            "mail": routine.claim_mail,
+            "events": routine.claim_events,
+            "encyclopedia": routine.claim_encyclopedia,
+            "bazaar": routine.claim_bazaar_daily,
+            "redeem": routine.redeem_codes,
+        }
+        if key in claims:
+            claims[key]()
+            return routine.last_result  # 「完成」/「跳过：…」/「失败：…」
+        if key == "footprint":
+            return (first or routine.back_to_world()) and self._footprint()
+        return self._run_job(key, routine, first)
 
     def run(self) -> dict[str, str]:
         # 用到时才导入：领奖的具体做法在 daily.py
@@ -161,11 +217,6 @@ class DailyOneDragon:
 
         cfg = self.config
         options = DailyOptions(
-            mail=cfg.mail,
-            events=cfg.events,
-            encyclopedia=cfg.encyclopedia,
-            bazaar=cfg.bazaar,
-            redeem=cfg.redeem,
             delete_read_mail=cfg.delete_read_mail,
             builtin_codes=cfg.builtin_codes,
             custom_codes=cfg.custom_codes,
@@ -173,29 +224,40 @@ class DailyOneDragon:
         screen = Screen(self.io, self.reader, self.should_stop)
         routine = DailyRoutine(options, screen, self.log, set(cfg.redeemed_codes), self.on_redeemed)
         try:
-            for name, on, do in self.steps(routine):
-                if not on:
-                    continue
+            first = True
+            for key in self.keys:
+                if key == "close_game":
+                    continue  # 最后才关
                 if self.should_stop():
                     raise Stopped
+                name = TASKS[key].label
+                self.current = key
                 self.log(f"每日一条龙：开始「{name}」")
                 try:
-                    ok = do()
+                    ok = self._do(key, routine, first)
                 except Stopped:
                     raise
                 except Exception as e:  # noqa: BLE001 - 一项出错不耽误后面几项
                     self.results[name] = f"失败：{e!r}"
                     self.log(f"每日一条龙：「{name}」出错了，跳过：{e!r}")
                     continue
-                self.results[name] = "完成" if ok else "失败：没走完，看上面的日志"
-            if cfg.close_game:
+                finally:
+                    first = False
+                    self.sink.release_all()  # 走路的键、左键不能按着进下一项
+                if isinstance(ok, str):
+                    self.results[name] = ok
+                else:
+                    self.results[name] = "完成" if ok else "失败：没走完，看上面的日志"
+            if "close_game" in self.keys:
+                self.current = "close_game"
                 self.log("每日一条龙：都做完了，关掉游戏")
-                self.results["关游戏"] = "完成" if self.close_game() else "失败：关不掉"
+                self.results[TASKS["close_game"].label] = "完成" if self.close_game() else "失败：关不掉"
         except Stopped:
             self.stopped = True
         finally:
+            self.current = ""
             self.io.restore_clipboard()
-            self.footprint_sink.left_up()
+            self.sink.release_all()
         return self.results
 
     def summary(self) -> str:

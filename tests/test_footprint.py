@@ -556,7 +556,7 @@ def test_engine_claim_waits_for_daily_without_footprint_step(monkeypatch: pytest
     """每日一条龙里没勾领络米足迹：进游戏后先跑每日一条龙，跑完再领（不能丢掉）。"""
     engine, cfg, _logs, _, _ = make_engine(monkeypatch)
     cfg.footprint.after_enter = True
-    cfg.daily.footprint = False
+    cfg.flows.flow.find("footprint").on = False
     engine._hwnd = 42
     engine._enter = FakeEnter()  # type: ignore[assignment]
     engine._enter_deadline = 1e18

@@ -5,8 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Protocol
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -22,7 +21,8 @@ from betterpp.auto_pick import AutoPick
 from betterpp.collect import CollectAll
 from betterpp.config import AppConfig
 from betterpp.cook import AutoCook
-from betterpp.daily_runner import DailyOneDragon, GameIO, JobThread
+from betterpp.daily_runner import DailyOneDragon, FrameJob, GameIO, JobThread, LoopJob
+from betterpp.flow import TASKS
 from betterpp.footprint import FootprintClaim
 from betterpp.game_start import GAME_EXE, AutoEnter, find_game_exe
 from betterpp.monthly_card import MonthlyCard
@@ -69,6 +69,8 @@ class EngineStatus:
     playing: bool = False  # 正在自动演奏
     collecting: bool = False  # 正在一键领取
     daily: bool = False  # 正在跑每日一条龙（或者等进了游戏再跑）
+    daily_task: str = ""  # 每日一条龙正在做哪一项（flow.TASKS 的键）
+    daily_results: dict[str, str] = field(default_factory=dict)  # 这一遍（或上一遍）各项的结果
     patrol: str = ""  # 正在跑的海岸巡逻 coastal / 星空街市绕桥 bazaar / 鱼塘巡逻 pond 钓鱼，没跑是空的
     last_action: str = ""
     visiting: bool = False  # 正在拜访星空码
@@ -76,14 +78,6 @@ class EngineStatus:
 
 
 PATROL_LABELS = {"coastal": "海岸巡逻钓鱼", "bazaar": "星空街市绕桥钓鱼", "pond": "鱼塘巡逻钓鱼"}
-
-
-class _PatrolJob(Protocol):
-    stop_reason: str
-
-    def run(self) -> None: ...
-
-    def summary(self) -> str: ...
 
 
 class _PatrolIO:
@@ -131,7 +125,7 @@ def _make_patrol(
     should_stop: Callable[[], bool],
     log: Callable[[str], None],
     reader: RapidOcrReader | None,
-) -> _PatrolJob:
+) -> LoopJob:
     """按需才导入（要 onnxruntime 和模型文件）：没装的版本别的功能照样能用。"""
     fish = config.fish
     find_text = reader.find if reader is not None else None
@@ -279,6 +273,9 @@ class Engine(threading.Thread):
         self._daily: DailyOneDragon | None = None
         self._daily_thread: JobThread | None = None
         self._daily_after_enter = False  # 先快速启动，进了游戏再跑
+        self._daily_next: tuple[str, list[str]] | None = None  # 刚请求的：(流程名, 要做的任务)
+        self._daily_run: tuple[str, list[str]] | None = None  # 正在跑 / 等着进游戏跑的
+        self._schedule_minute = ""  # 定时开始看过的那一分钟，同一分钟不重复开始
         self._daily_sink = win32.SendInputSink(
             self._geometry, lambda: self._can_send(self._daily is not None and not self._daily_cancel.is_set())
         )
@@ -286,7 +283,7 @@ class Engine(threading.Thread):
         self._patrol_request = threading.Event()
         self._patrol_cancel = threading.Event()
         self._patrol_mode = ""  # 请求的是哪一种
-        self._patrol: _PatrolJob | None = None
+        self._patrol: LoopJob | None = None
         self._patrol_thread: JobThread | None = None
         self._patrol_sink = win32.SendInputSink(
             self._geometry, lambda: self._can_send(self._patrol is not None and not self._patrol_cancel.is_set())
@@ -664,7 +661,7 @@ class Engine(threading.Thread):
         if self._daily_after_enter:
             # 每日一条龙在等进游戏：进了游戏它先跑，这里不能也排在进游戏那一刻，
             # 不然两个一起开始，领络米足迹先占上，每日一条龙就被挤掉了
-            if self.config.daily.footprint:
+            if "footprint" in self._planned_daily()[1]:
                 self.log("等着进游戏跑每日一条龙（里面有领络米足迹），这次不单独领")
             else:
                 self._claim_after_daily = True
@@ -1027,8 +1024,10 @@ class Engine(threading.Thread):
 
     # ------------------------------------------------------------ 每日一条龙
 
-    def daily(self) -> None:
-        """跑一遍每日一条龙（没找到游戏就先快速启动）。可以从任何线程调用。"""
+    def daily(self, name: str | None = None, keys: list[str] | None = None) -> None:
+        """跑一遍每日一条龙（没找到游戏就先快速启动）：不给参数就跑选着的那套流程里勾上的。可以从任何线程调用。"""
+        flow = self.config.flows.flow
+        self._daily_next = (name or flow.name, flow.keys() if keys is None else list(keys))
         self._daily_cancel.clear()
         self._daily_request.set()
 
@@ -1065,8 +1064,68 @@ class Engine(threading.Thread):
         hwnd = self._hwnd
         return hwnd is not None and win32.close_window(hwnd)
 
+    def _planned_daily(self) -> tuple[str, list[str]]:
+        """要跑的是哪套流程、哪几项。"""
+        flow = self.config.flows.flow
+        return self._daily_next or self._daily_run or (flow.name, flow.keys())
+
+    def _check_schedule(self) -> None:
+        """定时：到了某套流程设的时间就开始。刚打开程序的那一分钟不算，错过了（程序没开、电脑睡眠）也不补。"""
+        minute = time.strftime("%H:%M")
+        if minute == self._schedule_minute:
+            return
+        first_look = not self._schedule_minute
+        self._schedule_minute = minute
+        if first_look:
+            return
+        due = [f for f in self.config.flows.items if f.timed and f.time == minute]
+        if not due:
+            return
+        if self.paused.is_set() or self.status.daily:
+            self.log(f"到了「{due[0].name}」定的时间，可是每日一条龙已经在跑了，这次不开始")
+            return
+        self.log(f"到时间了，开始「{due[0].name}」")
+        self.daily(due[0].name, due[0].keys())
+        for other in due[1:]:
+            self.log(f"「{other.name}」定的是同一个时间，这次不跑（错开一点）")
+
+    def _daily_jobs(self) -> dict[str, Callable[[], FrameJob | LoopJob]]:
+        """流程里的钓鱼、烹饪这些：和单独用时同样的设置，只是输入和停下都归每日一条龙管。"""
+        cfg, sink, reader = self.config, self._daily_sink, self._reader
+        find_text = reader.find if reader is not None else None
+
+        def patrol(mode: str) -> Callable[[], LoopJob]:
+            io = _PatrolIO(sink, self._patrol_capture)
+            return lambda: _make_patrol(mode, cfg, io, self._daily_should_stop, self.log, reader)
+
+        return {
+            "coastal": patrol("coastal"),
+            "bazaar_fish": patrol("bazaar"),
+            "pond": patrol("pond"),
+            "fish": lambda: AutoFish(
+                cfg.fish,
+                sink,
+                capture=self._daily_capture,
+                should_stop=self._daily_should_stop,
+                find_text=find_text,
+                log=self.log,
+            ),
+            "cook": lambda: AutoCook(sink, max_times=cfg.cook.max_times, find_text=find_text, log=self.log),
+            "buy_anchor": lambda: BuyAnchor(sink, count=cfg.shop.anchor_count, reader=reader, log=self.log),
+            "tea": lambda: ShareTea(sink, count=cfg.tea.count, reader=reader, log=self.log),
+        }
+
+    def _daily_should_stop(self) -> bool:
+        return self._daily_cancel.is_set() or self._stop.is_set() or self.paused.is_set()
+
     def _begin_daily(self) -> None:
         if self._daily is not None:
+            self._daily_next = None
+            return
+        flow_name, keys = self._daily_run = self._planned_daily()
+        self._daily_next = None
+        if not keys:
+            self.log(f"「{flow_name}」里一项都没勾，先勾几项再开始")
             return
         for job, name in (
             (self._cook, "半自动烹饪"),
@@ -1107,17 +1166,21 @@ class Engine(threading.Thread):
         self._daily = DailyOneDragon(
             self.config.daily,
             self.config.footprint,
-            GameIO(self._daily_sink, self._daily_capture),
+            GameIO(self._daily_sink, self._patrol_capture),
             self._reader,
             self._daily_sink,
-            should_stop=lambda: self._daily_cancel.is_set() or self._stop.is_set() or self.paused.is_set(),
+            should_stop=self._daily_should_stop,
             log=self.log,
             on_redeemed=self._daily_redeemed,
             close_game=self._close_game,
+            keys=keys,
+            jobs=self._daily_jobs(),
+            frame_s=self.config.capture_interval_ms / 1000,
         )
         self._daily_thread = JobThread(self._daily.run, "daily")
         self.status.daily = True
-        self.log("开始每日一条龙")
+        self.status.daily_results = self._daily.results
+        self.log(f"开始每日一条龙「{flow_name}」：{'、'.join(TASKS[k].label for k in keys)}")
         if not win32.is_foreground(self._hwnd):
             # 多半是在本程序窗口上点的按钮：把游戏放到前台
             win32.bring_to_front(self._hwnd)
@@ -1128,7 +1191,8 @@ class Engine(threading.Thread):
         self._daily = None
         self._daily_thread = None
         self._daily_cancel.clear()
-        self._daily_sink.left_up()  # 保险：左键一定是松开的
+        self._daily_sink.release_all()  # 保险：走路的键、左键一定都松开
+        self.status.daily_task = ""
         self.status.daily = self._daily_after_enter
         if job is None:
             return
@@ -1156,6 +1220,7 @@ class Engine(threading.Thread):
             self._daily_request.clear()
             self._begin_daily()
         if self._daily is not None:
+            self.status.daily_task = self._daily.current
             if self._hwnd is None and not self._daily_cancel.is_set():
                 self._daily_cancel.set()  # 窗口没了：让线程停下（最后一步关游戏的话线程已经跑完了）
             if self._daily_thread is None or not self._daily_thread.is_alive():
@@ -1648,6 +1713,7 @@ class Engine(threading.Thread):
         self._check_visit()
         self._check_music()
         self._check_collect()
+        self._check_schedule()
         self._check_daily()
         self._check_patrol()
         st = self.status
@@ -1828,7 +1894,7 @@ class Engine(threading.Thread):
                     # 每日一条龙优先。两个一起排上的话领络米足迹先开始，每日一条龙看到它在跑就不跑了，
                     # 也没人再把它排上。每日一条龙里勾了领络米足迹就不另外领；没勾就等它跑完再领
                     self._daily_request.set()
-                    if claim and not self.config.daily.footprint and not self._claim_cancel.is_set():
+                    if claim and "footprint" not in self._planned_daily()[1] and not self._claim_cancel.is_set():
                         self._claim_after_daily = True
                 elif claim and not self._claim_cancel.is_set():
                     # 不用 claim_footprint()：它会清掉同时按下的「停止领取」
