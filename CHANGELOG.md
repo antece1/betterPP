@@ -4,6 +4,8 @@
 
 ## [未发布]
 
+## [0.17.4] - 2027-01-01
+
 ### 新增
 
 - 每日一条龙改成流程：任务可以自己加减、排顺序，能把三种巡逻钓鱼、定点钓鱼、半自动烹饪、买星锚、递茶和领奖排在一起；可以存好几套流程，每套能设每天定时开始；能只做一项或者从某一项往下做，做完的每项旁边显示结果。以前勾的几项自动搬进第一套「日常领奖」。工作流的形式参考 [MaaPetit](https://github.com/architect9331/MaaPetit) 的「自动流」。钓鱼、烹饪这些排进流程后还没在游戏里实测。
@@ -346,7 +348,8 @@
 - 自定义全局热键（默认 F10 自动对话、F8 自动拾取）。
 - 桌面快捷方式（以管理员身份、不带命令行窗口）。
 
-[未发布]: https://github.com/antece1/betterPP/compare/v0.17.3...HEAD
+[未发布]: https://github.com/antece1/betterPP/compare/v0.17.4...HEAD
+[0.17.4]: https://github.com/antece1/betterPP/compare/v0.17.3...v0.17.4
 [0.17.3]: https://github.com/antece1/betterPP/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/antece1/betterPP/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/antece1/betterPP/compare/v0.17.0...v0.17.1
