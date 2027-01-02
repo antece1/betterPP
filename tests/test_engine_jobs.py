@@ -250,6 +250,7 @@ def test_patrol_options_come_from_config(monkeypatch: pytest.MonkeyPatch, mode: 
     fish.cast_strategy, fish.target_quality, fish.pond_turn_at_end = "flick_cast", "gold_only", False
     fish.coast_auto_reset, fish.coast_reset_code = True, "USA-ABCD1234"
     fish.pond_cross_slopes, fish.pond_knock_sound, fish.pond_knock_silence_s = False, True, 6
+    fish.pond_run_straight, fish.pond_star_scan = True, False
     io = SimpleNamespace(window_handle=lambda: None)
     job = engine_mod._make_patrol(mode, engine.config, io, lambda: True, lambda _m: None, None)  # type: ignore[arg-type]
     o = job.options  # type: ignore[attr-defined]
@@ -258,6 +259,7 @@ def test_patrol_options_come_from_config(monkeypatch: pytest.MonkeyPatch, mode: 
         assert job.strategy.key == "flick_cast" and o.target_quality == "gold_only"  # type: ignore[attr-defined]
     if mode == "pond":
         assert not o.turn_at_end and not o.cross_slopes and o.knock_sound and o.knock_silence_s == 6
+        assert o.sprint and not o.star_scan
     if mode == "coastal":
         assert o.auto_reset and o.reset_code == "USA-ABCD1234"
 

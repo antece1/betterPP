@@ -31,3 +31,17 @@ def test_nothing_read(result: object) -> None:
     reader._engine = lambda _frame: result
     assert reader.scored_lines(np.zeros((40, 60, 3), np.uint8)) == []
     assert reader.scored_lines(np.zeros((0, 60, 3), np.uint8)) == []
+
+
+def test_find_reads_the_same_area_only_once() -> None:
+    """同一块画面连着找好几个词只认一次；画面变了（哪怕原地改的）就重新认。"""
+    calls: list[int] = []
+    reader = RapidOcrReader()
+    reader._engine = lambda _f: calls.append(1) or ([(BOX, "背包已满", 0.9)], 0.1)
+    frame = np.zeros((40, 60, 3), np.uint8)
+    assert reader.find(frame, (0, 0, 60, 40), "鱼饵") is None
+    assert reader.find(frame, (0, 0, 60, 40), "背包") == (30, 28)
+    assert len(calls) == 1
+    frame[5, 5] = 9
+    assert reader.find(frame, (0, 0, 60, 40), "背包") == (30, 28)
+    assert len(calls) == 2

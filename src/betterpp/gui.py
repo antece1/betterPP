@@ -1010,7 +1010,7 @@ class App(FluentWindow):
         self.pond_card = ExpandGroupSettingCard(
             FIF.LEAF,
             "鱼塘巡逻",
-            "先沿自己星球的鱼塘边铺一格宽的「耕种土路」，路中间印上「绿茵场」（就是那条白线），中间别断、别分叉；"
+            "先沿自己星球的鱼塘边印一条「绿茵场」（就是那条白线），铺在耕种土路上认得最准，石板、草地上也行，中间别断、别分叉；"
             "站在白线上、让线朝画面上方再点：沿白线走，看到鱼影停下来钓；围成一圈就一直绕，普通水和温泉水都认",
         )
         self.pond_btn = PushButton(FIF.PLAY, "鱼塘巡逻")
@@ -1030,10 +1030,21 @@ class App(FluentWindow):
             "白线到坡脚断了、坡那头又接上时，走过斜坡接着沿线走；接不上就退回来，再按上面的设置掉头或停下",
             self.pond_slopes,
         )
-        self.pond_sprint = _switch(fish.pond_sprint)
+        self.pond_star = _switch(fish.pond_star_scan)
+        self.pond_star.checkedChanged.connect(self._save_fish)
+        self.pond_card.addGroup(
+            FIF.SYNC,
+            "拐角星星处转身找鱼",
+            "在白线拐角的内侧贴一颗粉色星星：走到那里会停下，朝水那边转 180 度再转回来，看到鱼影就钓",
+            self.pond_star,
+        )
+        self.pond_sprint = _switch(fish.pond_run_straight)
         self.pond_sprint.checkedChanged.connect(self._save_fish)
         self.pond_card.addGroup(
-            FIF.SPEED_HIGH, "直道自动跑", "前面是直的、附近没有鱼影就跑，到弯道前自动慢下来", self.pond_sprint
+            FIF.SPEED_HIGH,
+            "直道自动跑",
+            "关着 = 走一步、松开 W 看清楚、再走下一步；打开 = 直道上按着 W 一直跑，快，但容易漏鱼",
+            self.pond_sprint,
         )
         self.pond_knock = _switch(fish.pond_knock_sound)
         self.pond_knock.checkedChanged.connect(self._save_fish)
@@ -1757,7 +1768,8 @@ class App(FluentWindow):
         fish.patrol_max_minutes = int(self.patrol_minutes.value())
         fish.pond_turn_at_end = bool(self.pond_turn.isChecked())
         fish.pond_cross_slopes = bool(self.pond_slopes.isChecked())
-        fish.pond_sprint = bool(self.pond_sprint.isChecked())
+        fish.pond_star_scan = bool(self.pond_star.isChecked())
+        fish.pond_run_straight = bool(self.pond_sprint.isChecked())
         fish.pond_knock_sound = bool(self.pond_knock.isChecked())
         fish.pond_knock_silence_s = int(self.pond_silence.value())
         self._save()

@@ -205,6 +205,7 @@ class FishCtx:
         self.vscale = 1.0  # 截图被拉成 16:9 时的纵向比例（16:9 窗口 = 1.0）
         self._held: set[int] = set()
         self._left_held = False  # 左键是不是这里按下去还没松开
+        self.yaw_px = 0  # 镜头一共横着转了多少（右正左负），按着左键挪准星的不算
         self._last_log: dict[str, float] = {}
 
     # ------------------------------------------------------------ 基础
@@ -287,7 +288,10 @@ class FishCtx:
             return False
         if dx == 0 and dy == 0:
             return True
-        return self.io.move_relative(dx, dy)
+        moved = self.io.move_relative(dx, dy)
+        if moved and not self.left_held:
+            self.yaw_px += dx
+        return moved
 
     def key_down(self, vk: int) -> None:
         self.check()

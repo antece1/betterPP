@@ -3,12 +3,15 @@
 # AGPL-3.0-only）agent/action/inland_lake_fishing.py、agent/action/inland/{school,cast}.py 的主流程，接到 BetterPP 的
 # FishCtx / FishIO 上重写成一个类。沿线走、靠岸、认鱼、判断鱼游走这几个模块是原样搬的，在 betterpp/maapetit/inland。
 # 没搬的：predictive_flick / adaptive_flick / independent 三套新瞄准、内岸巡逻、水岸巡逻、断线重连、同意拜访、统计上传。
-# 自己加的：走过没铺白线的斜坡（pond_slope.py）。
+# 自己加的：走过没铺白线的斜坡（pond_slope.py）、拐角星星处转身找鱼（pond_star.py）、
+# 认别的地板上的白线（pond_stripe.py）。
 """鱼塘巡逻钓鱼：沿鱼塘边的白线（耕种土路 + 印花「绿茵场」）走，看到鱼影就停下来钓，钓完回到线上接着走。
 
 - 白线围成一圈就一直绕圈；到头了先看是不是斜坡隔断的，能走过去接上就接着走，过不去才掉头（也可以选到头就停）；
-- 按住 W 连续走、边走边转镜头，急弯先走到拐点再原地转，直道自动跑；
+- 走一步、松开 W 看清楚、再走下一步，急弯先走到拐点再原地转；打开「直道自动跑」才按着 W 连续走；
+- 走路时不读字（读一次要零点几秒，这段时间看不到鱼），背包满没满只在没抛成、没钓到时站着查；
 - 看到鱼影先往水边靠到走不动，再瞄准抛竿；附近还有鱼就接着钓，最多连钓 5 条；
+- 拐角内侧贴了粉色星星的，走到那里停下，朝水那边转 180 度再转回来找鱼影；
 - 抛不到的鱼记下来，沿白线走近了再补抛一次。
 """
 
@@ -62,8 +65,10 @@ from betterpp.maapetit.inland.host import WATER_EDGE_STANDOFF_PX, detect_water_a
 from betterpp.maapetit.inland.patrol import _ContinuousLinePatrol
 from betterpp.maapetit.inland.settings import (
     BLIND_WALK_TICKS,
+    CAREFUL_PULSE_S,
     DEAD_END_CONFIRM_TICKS,
     ESCAPE_WEAK_RECHECK_CONF_FISH,
+    PATROL_TICK_S,
     RECAST_SAME_SPOT_MIN_DIST_PX,
     RECAST_SEARCH_RADIUS_PX,
 )
@@ -85,9 +90,11 @@ from betterpp.maapetit.inland.vision import (
     shift_skip_zones,
 )
 from betterpp.maapetit.nav_input import relative_camera
-from betterpp.pond_slope import SlopeCrossing, stood_still
+from betterpp.pond_slope import SlopeCrossing, dash_forward, stood_still
+from betterpp.pond_star import star_nearby
 from betterpp.pond_vision import PondScene, segment_pond
 from betterpp.tree.line_contour import (
+    _FORESHORTENING_Y,
     LineContour2DPlan,
     plan_white_line_contour_2d,
     smooth_white_line_turnaround,
@@ -97,8 +104,15 @@ from betterpp.tree.vision import PLAYER_TILE_CENTER_XY
 MAX_CHAINED_SCHOOL_CATCHES: int = 5
 _MIN_WATER_PX = 2000  # 水面比这还小就当没认出来
 _MIN_LINE_PX = 600
-_STUCK_TICKS = 7  # 按着 W 连着这么多帧地面没动 = 顶住了（约 1 秒）
+_STUCK_TICKS = 3  # 往前走连着这么多步地面没动 = 顶住了（约 1 秒）
+_STEP_SETTLE_S = 0.04  # 松开 W 以后等这么久再截图，脚下停稳了画面才清楚
 _UNSTICK_TRIES = 2
+_SCAN_STEP_DEG = 45.0  # 转身找鱼时每次转这么多，四次 180 度
+_SCAN_STEPS = 4
+_SCAN_SETTLE_S = 0.2  # 每转一次停这么久再看
+_CORNER_MIN_DEG = 40.0  # 原地转了这么多才算拐角
+_SCAN_PX_PER_DEG = 18.0  # 还没量过镜头转一度要多少像素时先按这个（游戏里量到的是 18.2）
+_STAR_SEEN_S = 1.5  # 走着这么多秒以内看到过星星就算（走到跟前可能被角色或花挡住）
 _LOG = logging.getLogger(__name__)
 
 
@@ -114,7 +128,8 @@ class PondOptions:
     max_minutes: int = 0  # 最多钓这么多分钟（0 = 不限）
     turn_at_end: bool = True  # 白线到头掉头往回走；关掉 = 到头就停
     cross_slopes: bool = True  # 白线被斜坡隔断时走过去接上
-    sprint: bool = True  # 直道自动跑
+    sprint: bool = False  # 直道上按着 W 一直跑；关着 = 走一步看一眼
+    star_scan: bool = True  # 拐角贴了粉色星星就转 180 度再转回来找鱼
     knock_sound: bool = False  # 听鱼碰钩的声音：听到就不提前收竿，一直没听到就早点重抛
     knock_silence_s: int = 8
     record_harvest: bool = True
@@ -173,8 +188,8 @@ class PondFishing:
         self.line_loss_retried = False
         self.walk_frame: np.ndarray | None = None  # 上一步往前走时的画面
         self.stuck_ticks = 0
+        self.dashed = False  # 这次顶住以后冲刺过了没有
         self.unstick_tries = 0
-        self.last_bag_check_at = -999.0
         self.retract_attempts = 0
         self.bubble_streak = 0
         self.hidden_streak = 0
@@ -188,6 +203,14 @@ class PondFishing:
         self.eats = 0
         self.turnarounds = 0
         self.slopes = 0
+        self.star_scans = 0
+        self.star_at: float | None = None  # 上次看到星星时走了多少秒（patrol.walk_seconds）
+        self.corner_px = 0  # 这个拐角原地转了多少（镜头像素，右正左负）
+        self.looks = 0  # 沿线走时看了几轮
+        self.look_at: float | None = None  # 上一轮看的时刻（中间停下来钓鱼就不算）
+        self.look_total_s = 0.0
+        self.look_max_s = 0.0
+        self.passed_fish = 0  # 停下来再看，鱼影却不见了
 
     # ------------------------------------------------------------ 对外
 
@@ -196,6 +219,8 @@ class PondFishing:
         extra = ""
         if self.slopes:
             extra += f"，走过斜坡 {self.slopes} 次"
+        if self.star_scans:
+            extra += f"，在星星拐角转身找鱼 {self.star_scans} 次"
         if self.turnarounds:
             extra += f"，掉头 {self.turnarounds} 次"
         if self.eats:
@@ -218,6 +243,11 @@ class PondFishing:
                 self.knock_monitor.stop()
             if self.patrol.cam_px_per_deg is not None:
                 _save_yaw_px_per_deg(self.patrol.cam_px_per_deg)
+            if self.looks:
+                self.ctx.log(
+                    f"沿线看了 {self.looks} 轮，平均 {self.look_total_s / self.looks:.2f} 秒一轮，"
+                    f"最久 {self.look_max_s:.2f} 秒；停下来鱼影却不见了 {self.passed_fish} 次"
+                )
             self.watch.finish_stats(stopped=stopped, reason=self.stop_reason, **self._counts())
             try:
                 self.ctx.release_keys()
@@ -246,6 +276,23 @@ class PondFishing:
         if n > 0 and self.catches >= n:
             return f"已经钓到 {self.catches} 条，到了设定的条数，停下"
         return self.limits.reached(self.ctx.clock())
+
+    def _note_look(self, now: float) -> None:
+        """记下两次看鱼隔了多久：隔得太久就会走过鱼，停下时写进日志。"""
+        if self.look_at is not None:
+            gap = now - self.look_at
+            self.looks += 1
+            self.look_total_s += gap
+            self.look_max_s = max(self.look_max_s, gap)
+        self.look_at = now
+
+    def _bag_full(self, frame: np.ndarray | None) -> bool:
+        """没抛成、没钓到时看一眼中间的提示。要读字，只在站着的时候调用。"""
+        hit = self.ctx.find_any(frame if frame is not None else self.ctx.capture(), CENTER_TOAST_ROI, BAG_FULL_TEXTS)
+        if hit is None:
+            return False
+        self._stop(f"看到「{hit}」相关提示（背包满了、钓具出问题了或联机生机值用完了），停下")
+        return True
 
     def _release_all(self) -> None:
         self.patrol.stop_walk(self.adapter)
@@ -430,6 +477,8 @@ class PondFishing:
                 reason = aim.cancel_reason or "timeout"
                 if reason == "out_of_range" and not recast_used:
                     return "retry_route", reason
+                if reason != "out_of_range" and self._bag_full(None):
+                    return "stop", ""
                 ctx.log(f"没瞄准（{reason}），跳过这条接着走")
                 self._skip(target, SKIP_ZONE_OUT_OF_RANGE_TTL_S if reason == "out_of_range" else SKIP_ZONE_TTL_S)
                 return "cancelled", reason
@@ -480,6 +529,8 @@ class PondFishing:
             self.escaped += int(res.outcome == "escaped")
             self.misses += int(res.outcome != "escaped")
             self.watch.note_cast(res, **self._counts())
+            if res.outcome == "miss" and self._bag_full(res.frame):
+                return "stop", ""
             if not recast_used and res.frame is not None and not self._limit_reached():
                 missed = (target.cx, target.cy)
                 again = reacquire_nearby_fish(
@@ -517,8 +568,8 @@ class PondFishing:
             **kw,
         )
 
-    def _fish_session(self, fish: FishShadow, frame: np.ndarray) -> bool:
-        """靠岸 → 连着钓附近的鱼 → 回到白线。返回 False = 要停下（停止原因已经写好）。"""
+    def _fish_session(self, fish: FishShadow, frame: np.ndarray, *, standing: bool = False) -> bool:
+        """靠岸 → 连着钓附近的鱼 → 回到白线（standing：镜头没朝着白线，只退回原地，不接着走）。返回 False = 要停下（停止原因已经写好）。"""
         ctx, patrol = self.ctx, self.patrol
         retrying, self.range_retry = self.range_retry is not None, None
         if retrying:
@@ -550,9 +601,9 @@ class PondFishing:
         cur, cur_frame = target, approach.frame
         origin = fish  # 越界时记的是在白线上看到它的位置，不是靠岸以后的
         chained = switches = 0
-        standing: tuple[np.ndarray, PondScene | None] | None = None
+        settled: tuple[np.ndarray, PondScene | None] | None = None
         while True:
-            standing = None
+            settled = None
             status, reason = self._fish_target(cur, cur_frame, water, recast_used=retrying, at_shore=at_shore)
             retrying = False
             if status == "stop":
@@ -582,7 +633,7 @@ class PondFishing:
                     for f in self._castable(self._detect(view, water), water)
                     if is_ready_to_cast_inland(f, water_mask=water, at_shore=at_shore)
                 ]
-                standing = (view, scene if scene is not None and scene.white_line_px >= _MIN_LINE_PX else None)
+                settled = (view, scene if scene is not None and scene.white_line_px >= _MIN_LINE_PX else None)
                 if ready:
                     found = self._confirm(ready[0], **({"chain_frame_at": seen_at} if status == "caught" else {}))
             if found is None:
@@ -593,12 +644,89 @@ class PondFishing:
             cur, cur_frame = found
             origin = cur
         kw: dict[str, Any] = {"plan_line_with_seg": self._plan_scene}
-        if standing is not None:
-            kw.update(initial_frame=standing[0], initial_seg=standing[1])
-        if self._limit_reached():
+        if settled is not None:
+            kw.update(initial_frame=settled[0], initial_seg=settled[1])
+        if standing or self._limit_reached():
             self._return_to_line(approach, **kw)
         else:
             patrol.resume_from_shore(self.runtime, self.adapter, approach, self._plan, self.skip_zones, **kw)
+        return True
+
+    # ------------------------------------------------------------ 星星拐角：转身找鱼
+
+    def _px_per_deg(self) -> float:
+        """镜头转一度要多少像素。没存过的第一次用：刚才拐弯时量到几次就先按几次的算。"""
+        patrol = self.patrol
+        measured = patrol._cam_px_per_deg_samples
+        return patrol.cam_px_per_deg or (float(np.median(measured)) if measured else _SCAN_PX_PER_DEG)
+
+    def _turn_view(self, dx: int) -> None:
+        """原地转镜头；刚放弃过的鱼的位置跟着转。"""
+        self.ctx.camera(dx, 0)
+        a = math.radians(-dx / self._px_per_deg())
+        fx, fy = PLAYER_TILE_CENTER_XY
+        zones = []
+        for x, y, until in self.skip_zones:
+            gx, gy = x - fx, (y - fy) / _FORESHORTENING_Y
+            zones.append(
+                (
+                    fx + gx * math.cos(a) - gy * math.sin(a),
+                    fy + (gx * math.sin(a) + gy * math.cos(a)) * _FORESHORTENING_Y,
+                    until,
+                )
+            )
+        self.skip_zones = zones
+
+    def _at_star_corner(self, frame: np.ndarray, plan: LineContour2DPlan) -> bool:
+        """拐角刚转完、已经对着下一段白线了，而且旁边有星星。"""
+        walked = self.patrol.walk_seconds
+        if self.options.star_scan and star_nearby(frame):
+            self.star_at = walked
+        if abs(self.corner_px) < _CORNER_MIN_DEG * self._px_per_deg() or not plan.found or abs(plan.bearing_deg) > 20.0:
+            return False
+        return self.star_at is not None and walked - self.star_at <= _STAR_SEEN_S
+
+    def _scan_corner(self) -> bool:
+        """朝拐角外侧（水那边）一步步转 180 度再转回来，每一步都看有没有鱼，有就钓。返回 False = 要停下。"""
+        ctx = self.ctx
+        self._release_all()
+        away = -1 if self.corner_px > 0 else 1
+        self.corner_px, self.star_at = 0, None
+        self.star_scans += 1
+        ctx.log(f"到星星拐角了，朝{'左' if away < 0 else '右'}转 180 度再转回来找鱼影")
+        start = ctx.yaw_px
+        step = round(away * _SCAN_STEP_DEG * self._px_per_deg())
+        before = self.casts
+        for at in (*range(_SCAN_STEPS + 1), *range(_SCAN_STEPS - 1, 0, -1)):
+            self._turn_view(start + at * step - ctx.yaw_px)
+            ctx.wait(_SCAN_SETTLE_S)
+            seen_at = ctx.clock()
+            frame = ctx.capture()
+            if not ctx.is_idle_hud(frame):
+                break  # 有弹窗或界面挡着：转回去，交给主循环处理
+            water = self._water_of(self._segment_water(frame))
+            ready = [
+                f
+                for f in self._castable(self._detect(frame, water), water)
+                if is_ready_to_cast_inland(f, water_mask=water, approach_shore=True)
+            ]
+            found = self._confirm(ready[0], frame_at=seen_at, was_walking=False) if ready else None
+            if found is None:
+                continue
+            if not self._fish_session(*found, standing=True):
+                return False
+            if self.range_retry is not None:  # 沿线走近了补抛那套是按走路的朝向算的，这里用不了
+                self._skip(self.range_retry.target, SKIP_ZONE_OUT_OF_RANGE_TTL_S)
+                self.range_retry = None
+            if self._limit_reached():
+                break
+        self._turn_view(start - ctx.yaw_px)
+        ctx.wait(_SCAN_SETTLE_S)
+        self.patrol.reset_line_search()
+        self.skip_fish_until = 0.0
+        self.walk_frame = self.look_at = None
+        if self.casts == before:
+            ctx.log("这个拐角没有够得着的鱼，接着沿白线走")
         return True
 
     # ------------------------------------------------------------ 界面上的事
@@ -606,12 +734,6 @@ class PondFishing:
     def _check_hud(self, frame: np.ndarray, now: float) -> str:
         """界面上的事先处理。返回 ok 接着走 / again 重新截图 / stop 停下。"""
         ctx, patrol, watch = self.ctx, self.patrol, self.watch
-        if now - self.last_bag_check_at >= 3.0:
-            self.last_bag_check_at = now
-            hit = ctx.find_any(frame, CENTER_TOAST_ROI, BAG_FULL_TEXTS)
-            if hit is not None:
-                self._stop(f"看到「{hit}」相关提示（背包满了、钓具出问题了或联机生机值用完了），停下")
-                return "stop"
         if ctx.catch_bubble(frame):
             patrol.stop_walk(self.adapter)
             if watch.dismiss_overeat(frame):
@@ -764,12 +886,13 @@ class PondFishing:
         return False
 
     def _check_stuck(self, frame: np.ndarray) -> str:
-        """一直往前走地面却没动（坡边、木栏、家具顶住了）：先往旁边挪，挪了还不行就掉头。返回 ok / again / stop。"""
+        """一直往前走地面却没动（坡边、木栏、家具顶住了）：先冲刺半秒，还不行往旁边挪，再不行就掉头。返回 ok / again / stop。"""
         prev, self.walk_frame = self.walk_frame, None
         if prev is None:
             return "ok"
         if not stood_still(prev, frame):
             self.stuck_ticks = self.unstick_tries = 0
+            self.dashed = False
             return "ok"
         self.stuck_ticks += 1
         if self.stuck_ticks < _STUCK_TICKS:
@@ -777,6 +900,10 @@ class PondFishing:
         self.stuck_ticks = 0
         patrol = self.patrol
         patrol.stop_walk(self.adapter)
+        if not self.dashed:
+            self.dashed = True
+            if not stood_still(frame, dash_forward(self.runtime, self.adapter, patrol, frame)):
+                return "again"
         if self.unstick_tries < _UNSTICK_TRIES:
             side = "right" if self.unstick_tries else "left"
             self.ctx.log_every("pond-stuck", "走不动了，往旁边挪一点再走")
@@ -784,6 +911,7 @@ class PondFishing:
             self.unstick_tries += 1
             return "again"
         self.unstick_tries = 0
+        self.dashed = False
         if not self.options.turn_at_end:
             self._stop("前面走不过去，停下（白线上有东西挡着，或者斜坡上不去）")
             return "stop"
@@ -848,8 +976,9 @@ class PondFishing:
             if hud == "stop":
                 return
             if hud == "again":
-                self.walk_frame = None
+                self.walk_frame = self.look_at = None
                 continue
+            self._note_look(now)
             stuck = self._check_stuck(frame)
             if stuck == "stop":
                 return
@@ -858,7 +987,12 @@ class PondFishing:
 
             scene = self._segment(frame)
             water = self._water_of(scene)
-            castable = self._castable(self._detect(frame, water), water) if now >= self.skip_fish_until else []
+            seen = self._detect(frame, water) if now >= self.skip_fish_until else []
+            castable = self._castable(seen, water)
+            if seen and not castable:
+                ctx.log_every(
+                    "fish-far", f"看到鱼影（{seen[0].cx:.0f},{seen[0].cy:.0f}），太远、隔着岸或刚放弃过，先接着走"
+                )
             castable, dropped = self._track_range_retry(castable, water, now)
             plan: LineContour2DPlan | None = None
             if castable:
@@ -875,6 +1009,7 @@ class PondFishing:
                     patrol.stop_walk(self.adapter)
                     stopped_at = ctx.clock()
                     patrol.sync_sprint(self.runtime, self.adapter, frame, now, want=False)
+                    self.look_at = None
                     found = self._confirm(ready[0], frame_at=now, was_walking=was_walking, stopped_at=stopped_at)
                     if found is not None:
                         if dropped is not None:
@@ -883,11 +1018,22 @@ class PondFishing:
                         if not self._fish_session(*found):
                             return
                         continue
+                    self.passed_fish += 1
+                    ctx.log_every("fish-gone", "停下来再看，鱼影不见了，接着走", 3.0)
+                else:
+                    near = castable[0]
+                    ctx.log_every("fish-near", f"看到鱼影（{near.cx:.0f},{near.cy:.0f}），还不够近，接着走近")
             if plan is None:
                 plan = self._plan_scene(frame, scene)
+            if self._at_star_corner(frame, plan):
+                if not self._scan_corner():
+                    return
+                continue
             if self._try_slope(frame, plan):
+                self.look_at = None
                 continue
 
+            yaw_before = ctx.yaw_px
             status, moved_px = patrol.step(
                 self.runtime,
                 self.adapter,
@@ -898,7 +1044,15 @@ class PondFishing:
                 loop_at_end=self.options.turn_at_end,
                 has_fish_candidate=bool(castable) or self.range_retry is not None,
                 enable_sprint=self.options.sprint and self.range_retry is None,
+                tick_s=PATROL_TICK_S if self.options.sprint else CAREFUL_PULSE_S,
             )
+            if not self.options.sprint and patrol.walking:
+                patrol.stop_walk(self.adapter)
+                ctx.wait(_STEP_SETTLE_S)
+            if status == "pivoted" and plan.found:
+                self.corner_px += ctx.yaw_px - yaw_before
+            elif status != "pivoted":
+                self.corner_px = 0
             if status == "moved":
                 self.walk_frame = frame
                 if plan.found:

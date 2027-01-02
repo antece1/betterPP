@@ -12,6 +12,7 @@ class RapidOcrReader:
 
     def __init__(self) -> None:
         self._engine = None
+        self._last: tuple[np.ndarray, object] | None = None  # find 上次认的那一块和结果
 
     def _get(self):
         if self._engine is None:
@@ -75,7 +76,14 @@ class RapidOcrReader:
         x1, y1 = min(w, box[2]), min(h, box[3])
         if x1 <= x0 or y1 <= y0:
             return None
-        result = self._get()(np.ascontiguousarray(frame[y0:y1, x0:x1]))
+        # 同一块画面常常要连着找好几个词：只认一次，认一次要零点几秒
+        crop = frame[y0:y1, x0:x1].copy()
+        last = self._last
+        if last is not None and np.array_equal(last[0], crop):
+            result = last[1]
+        else:
+            result = self._get()(crop)
+            self._last = (crop, result)
         if isinstance(result, tuple):
             items = [(item[0], item[1]) for item in (result[0] or [])]
         else:

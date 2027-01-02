@@ -433,9 +433,12 @@ class FishConfig:
     avoid_competition: bool = True
     # 鱼塘巡逻：白线到头掉头往回走；关掉 = 到头就停
     pond_turn_at_end: bool = True
-    # 鱼塘巡逻：白线被斜坡隔断时走过去接上；直道自动跑
+    # 鱼塘巡逻：白线被斜坡隔断时走过去接上
     pond_cross_slopes: bool = True
-    pond_sprint: bool = True
+    # 鱼塘巡逻：直道上按着 W 一直跑（默认关 = 走一步、松开 W 看清楚、再走下一步，不容易漏鱼）
+    pond_run_straight: bool = False
+    # 鱼塘巡逻：拐角贴了粉色星星就停下，原地转 180 度再转回来找鱼影
+    pond_star_scan: bool = True
     # 鱼塘巡逻：听鱼碰钩的声音，落水后连着这么多秒没听到就收竿重抛（默认关，要录游戏的声音）
     pond_knock_sound: bool = False
     pond_knock_silence_s: int = 8

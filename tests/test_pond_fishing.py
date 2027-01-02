@@ -383,6 +383,40 @@ def test_blocked_slope_gives_up(make: Make) -> None:
     assert max(y for _, y in world.track) > 1800  # 真的走开了
 
 
+@pytest.mark.parametrize("gap", [260, 420])  # 短的沿线规划自己跨，长的走斜坡那段
+def test_dashes_over_what_walking_cannot_pass(make: Make, monkeypatch: pytest.MonkeyPatch, gap: int) -> None:
+    """斜坡上走着顶住了：冲刺半秒就过去，不掉头；过去以后冲刺是关着的。"""
+    world = sloped_loop(gap=gap)
+    world.cls[1440:1460, 1700:2100] = PIER
+    running = [False]
+    dashes: list[float] = []
+    down, sleep = world.key_down, world.sleep
+
+    def key_down(vk: int) -> bool:
+        if vk == 0xA0:  # 左 Shift：按一下切换
+            running[0] = not running[0]
+            dashes.append(world.t)
+        return down(vk)
+
+    def move(seconds: float) -> None:
+        if running[0] and world.keys & set(KEY_DIR):  # 冲刺时矮的坎能冲过去
+            world.cls[1440:1460, 1700:2100] = 0
+            sleep(seconds * 1.7)
+            world.cls[1440:1460, 1700:2100] = PIER
+            world.t -= seconds * 0.7
+        else:
+            sleep(seconds)
+
+    monkeypatch.setattr(world, "key_down", key_down)
+    monkeypatch.setattr(world, "sleep", move)
+    monkeypatch.setattr(lake, "_safe_is_sprinting", lambda *_a, **_k: running[0])
+    bot, logs = make(world, limit_s=14.0)
+    bot.run()
+    assert any("冲刺" in m for m in logs) and not any("挪一点" in m for m in logs), logs
+    assert min(y for _, y in world.track) < 1200 and bot.turnarounds == 0, logs
+    assert len(dashes) == 2 and 0.4 < dashes[1] - dashes[0] < 0.8 and not running[0]
+
+
 # ------------------------------------------------------------ 听碰钩声
 
 
@@ -427,3 +461,104 @@ def test_knock_sound(
     )
     assert (res.outcome, res.cause) == (outcome, cause)
     assert clock[0] > 17 if heard_until else clock[0] < 12
+
+
+# ------------------------------------------------------------ 走一步看一眼
+
+
+def test_looks_standing_still_and_never_reads_while_walking(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    """默认走法：每次截图 W 都是松开的，走路时不读字，两次看鱼隔不到半秒。"""
+    world = World(SQUARE, closed=True, water=POND)
+    bot, logs = make(world, limit_s=22.0)
+    held: list[bool] = []
+    reads: list[float] = []
+    grab = world.grab
+
+    def watched_grab() -> np.ndarray:
+        held.append(ord("W") in world.keys)
+        return grab()
+
+    def slow_read(*_a: object) -> None:
+        reads.append(world.t)
+        world.sleep(2.6)
+
+    monkeypatch.setattr(world, "grab", watched_grab)
+    bot.ctx.find_text = slow_read
+    bot.run()
+    assert len(held) > 50 and not any(held)
+    assert reads == []
+    assert bot.look_max_s < 0.6, logs
+    assert any("沿线看了" in m for m in logs)
+
+
+@pytest.mark.parametrize("status", ["cancelled", "miss"])
+def test_full_bag_is_checked_after_a_failed_cast(make: Make, monkeypatch: pytest.MonkeyPatch, status: str) -> None:
+    world = World(SQUARE, closed=True, water=POND)
+    world.fish = [(1700.0, 1500.0)]
+    caught(world, monkeypatch)
+    if status == "miss":
+        monkeypatch.setattr(pf, "finish_cast_and_reel", lambda *_a, **_k: CastOutcome("miss"))
+    else:
+        monkeypatch.setattr(
+            pf,
+            "aim_and_cast_reticle",
+            lambda *_a, **_k: AimResult("cancelled", None, cancel_reason="no_reticle"),
+        )
+    bot, logs = make(world, limit_s=40.0)
+    bot.ctx.find_text = lambda _img, _box, text: (1, 1) if text in ("", "背包") else None
+    bot.run()
+    assert "背包" in bot.stop_reason, logs
+
+
+# ------------------------------------------------------------ 星星拐角
+
+
+def near_star(world: World, *stars: tuple[int, int]) -> Callable[[np.ndarray], bool]:
+    return lambda _f: any(math.dist((world.x, world.y), s) < 260 for s in stars)
+
+
+def test_scans_half_a_turn_and_back_at_a_star_corner(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    """走到贴了星星的拐角：朝水那边（拐弯的反方向）转 180 度再转回来，接着按原来的方向绕；没贴的拐角不停。"""
+    world = World(SQUARE, closed=True, water=(200, 200, 560, 1200))
+    headings: list[float] = []
+    bot, logs = make(world, limit_s=40.0)  # 不到第二圈
+    monkeypatch.setattr(pf, "_load_saved_yaw_px_per_deg", lambda: CAM_PX_PER_DEG)
+    monkeypatch.setattr(pf, "star_nearby", near_star(world, (1800, 1000)))
+    turn = bot._turn_view
+
+    def watched(dx: int) -> None:
+        turn(dx)
+        headings.append(world.heading)
+
+    monkeypatch.setattr(bot, "_turn_view", watched)
+    bot.run()
+    assert bot.star_scans == 1 and bot.turnarounds == 0, logs
+    swing = [h - headings[0] for h in headings]
+    assert 150 < max(swing) < 215 and abs(swing[-1]) < 3  # 左拐弯，朝右边转出去再转回来
+    assert min(x for x, _ in world.track) < 760  # 转完接着往前绕
+    assert off_line(world, SQUARE, True) < 130
+
+
+def test_catches_fish_seen_only_while_turning(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    """鱼在拐角外侧，转身才看得到：钓上来，回到线上，朝向不乱。"""
+    world = World(SQUARE, closed=True, water=(2010, 500, 2500, 1100))
+    world.fish = [(2130.0, 930.0)]
+    caught(world, monkeypatch)
+    seen = world.shadows
+    monkeypatch.setattr(world, "shadows", lambda f, **k: seen(f, **k) if bot.star_scans else [])
+    monkeypatch.setattr(pf, "detect_inland_fish_shadows", lambda f, **k: world.shadows(f, **k))
+    bot, logs = make(world, limit_s=40.0)  # 不到第二圈
+    monkeypatch.setattr(pf, "detect_inland_fish_shadows", lambda f, **k: world.shadows(f, **k))
+    monkeypatch.setattr(pf, "_load_saved_yaw_px_per_deg", lambda: CAM_PX_PER_DEG)
+    monkeypatch.setattr(pf, "star_nearby", near_star(world, (1800, 1000)))
+    bot.run()
+    assert bot.catches == 1 and bot.star_scans == 1 and bot.turnarounds == 0, logs
+    assert min(x for x, _ in world.track) < 760, logs
+
+
+def test_star_scan_can_be_turned_off(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = World(SQUARE, closed=True, water=POND)
+    bot, _ = make(world, limit_s=30.0, star_scan=False)
+    monkeypatch.setattr(pf, "star_nearby", lambda _f: True)
+    bot.run()
+    assert bot.star_scans == 0

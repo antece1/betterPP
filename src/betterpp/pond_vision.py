@@ -15,6 +15,8 @@ import cv2
 import numpy as np
 
 from betterpp import fish_models
+from betterpp.coastal_vision import fish_hud_mask
+from betterpp.pond_stripe import find_white_stripe
 
 PLAYER_TILE_CENTER_XY: tuple[int, int] = (640, 450)  # 角色脚下那一格
 
@@ -247,4 +249,7 @@ def segment_pond(
             if np.any(extra):
                 line = cv2.bitwise_or(line, extra)
                 line[water > 0] = 0
+        if (h, w) == (720, 1280):
+            # 白线铺在石板这类别的地板上时模型认不出来，按「又亮又窄又长」补
+            line = cv2.bitwise_or(line, find_white_stripe(bgr, line, water | fish_hud_mask(bgr)))
     return PondScene(line, water, int(np.count_nonzero(line)), int(np.count_nonzero(water)))
