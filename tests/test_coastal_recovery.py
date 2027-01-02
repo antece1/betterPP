@@ -23,7 +23,7 @@ class NoText:
 def patrol(
     monkeypatch: pytest.MonkeyPatch, world: CoastWorld, seconds: float, **options: object
 ) -> tuple[cf.CoastalFishing, list[str]]:
-    monkeypatch.setattr(cf, "segment_coastal_scene", lambda _f: world.masks())
+    monkeypatch.setattr(cf, "segment_coastal_scene", lambda _f, **_k: world.masks())
     monkeypatch.setattr(cf, "detect_fish_shadows", lambda *_a, **_k: [])
     monkeypatch.setattr(cf.fish_models, "models_ready", lambda *_a: "")
     logs: list[str] = []
@@ -323,7 +323,7 @@ def test_map_return_walks_to_the_sea(monkeypatch: pytest.MonkeyPatch) -> None:
         game,
         ctx,
         player_name=None,
-        segment_fn=lambda _f: world.masks()[0],
+        segment_fn=lambda _f, **_k: world.masks()[0],
         surf_fn=lambda _f, oc: oc,
         side_fn=cf.detect_ocean_side,
     )

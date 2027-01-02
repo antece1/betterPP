@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # 移植自 MaaPetit（https://github.com/architect9331/MaaPetit）v0.2.6 的 agent/navigation/map_return.py、agent/navigation/beacon_nav.py（开地图那几个函数）
 # （原作者 architect9331 及贡献者，AGPL-3.0-only）。
-# 去掉了 21:9 换算和默认就关着的「追踪友邻返海」。
+# 去掉了 21:9 换算；「追踪友邻返海」默认关，寻路见 maapetit/beacon_nav.py。
 """用 M 地图走回海边：开地图找到自己 → 找最近的外海在哪个方向 → 关地图，转过去直走，看到海就停。"""
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -17,6 +18,10 @@ import numpy as np
 from betterpp.daily import VK_ESCAPE, TextLine
 from betterpp.fish_aim import VK_W, FishCtx
 from betterpp.maa_runtime import MaaRuntime
+from betterpp.maapetit import beacon_nav
+from betterpp.maapetit.runtime import FishRuntime
+
+_log = logging.getLogger(__name__)
 
 VK_M = 0x4D
 MAP_HEADER_ROI = (900, 12, 260, 72)  # 「区域负荷显示」
@@ -35,6 +40,7 @@ LOWER_COAST_START_FRAC: float = 0.48
 LOWER_COAST_MIN_RATIO: float = 0.08
 LOWER_COAST_CONFIRM_FRAMES: int = 2
 YAW_PX_PER_DEG: float = 8.0  # 与 coastal_fishing 实测 90° ≈ 720px 对齐。
+NEAR_COAST_DIRECT_MAX_PX: float = 260.0  # 开了追踪友邻时，外海比这远就不直走
 DIRECT_WALK_MAX_S: float = 3.8
 DIRECT_WALK_STEP_S: float = 0.25
 DIRECT_WALK_STALL_MAD_MIN: float = 1.5
@@ -965,9 +971,9 @@ def _walk_toward_map_bearing(
     return False
 
 
-def _format_coast_note(bearing: _MapCoastBearing | None) -> str:
+def _format_coast_note(bearing: _MapCoastBearing | None, *, allow_npc_fallback: bool = False) -> str:
     if bearing is None:
-        return "，地图上暂未见外海边缘，改走本地找海"
+        return "，地图上暂未见外海边缘" + ("" if allow_npc_fallback else "，改走本地找海")
     return (
         f"，最近环海位于{bearing['direction_cn']}侧"
         f"（方位 {bearing['bearing_deg']:.0f}°，距 {bearing['distance_px']:.0f}px）"
@@ -1015,6 +1021,24 @@ def _scan_arrival_ocean_side(
     return None
 
 
+def _navigate_npc_coast_fallback(
+    runtime: FishRuntime,
+    *,
+    target_npc: str,
+    timeout_s: float,
+    ocean_fn: Callable[[np.ndarray], np.ndarray],
+) -> bool:
+    """已经在地图上点了追踪：跟着青色信标走，路上看到近岸海面就提前停。"""
+    try:
+        return bool(
+            beacon_nav.BeaconNavigator(runtime).navigate_to(
+                target_npc, timeout_s=timeout_s, arrival_check_fn=make_coast_visible_checker(ocean_fn)
+            )
+        )
+    finally:
+        runtime.ctx.release_keys()
+
+
 def return_to_coast_via_map(
     runtime: MaaRuntime,
     ctx: FishCtx,
@@ -1023,13 +1047,25 @@ def return_to_coast_via_map(
     segment_fn: Callable[[np.ndarray], np.ndarray],
     surf_fn: Callable[[np.ndarray, np.ndarray], np.ndarray],
     side_fn: Callable[[np.ndarray], str | None],
+    nav: FishRuntime | None = None,
+    target_npc: str = "艾莎莎尼",
+    timeout_s: float = 65.0,
     max_swipes: int = 16,
     px_per_deg: float | None = None,
 ) -> tuple[str | None, bool, str | None]:
-    """多环滑图定位 + 360° 环海就近直行返海，结束必安全关图。返回（海在哪一边，成没成，角色昵称）。"""
+    """多环滑图定位 + 360° 环海就近直行返海，结束必安全关图。返回（海在哪一边，成没成，角色昵称）。
+
+    给了 nav 就开「追踪友邻返海」：就近直行不行时，在地图上追踪 target_npc 走过去（默认关，友邻可能在内陆）。
+    """
+    allow_npc = nav is not None
     ctx.release_keys()
     map_open = False
+    tracking = False
     updated_name = player_name
+    bearing: _MapCoastBearing | None = None
+    delta_deg: float | None = None
+    arrived = False
+    miss_tail = f"改为追踪「{target_npc}」返回海边" if allow_npc else "改走本地找海"
     try:
         loc = locate_player_on_map_4way(runtime, player_name=player_name, max_swipes=max_swipes, close_on_finish=False)
         map_open = loc["map_open"]
@@ -1039,28 +1075,46 @@ def return_to_coast_via_map(
             return (None, False, updated_name)
         loc_xy, map_fr = loc["xy"], loc["frame"]
         if not loc["found"] or loc_xy is None or map_fr is None:
-            runtime.log(f"地图上没找到角色（{loc['reason']}），改走本地找海。")
-            return (None, False, updated_name)
-
-        bearing = find_nearest_map_coast_bearing(map_fr, loc_xy)
-        heading_deg = estimate_map_player_heading_deg(map_fr, loc_xy)
-        path_s = "→".join(_DIR_CN.get(d, d) for d in loc["swipes"]) or "当前视口"
-        mode_cn = "昵称" if loc["mode"] == "name" else "朝向箭头"
-        where = f"地图已通过{mode_cn}定位角色（路径：{path_s}{_format_coast_note(bearing)}）"
-        if bearing is None or heading_deg is None:
-            runtime.log(f"{where}。")
-            return (None, False, updated_name)
-        delta_deg = _shortest_signed_angle_deg(bearing["bearing_deg"], heading_deg)
-        runtime.log(f"{where}，当前朝向 {heading_deg:.0f}°，转向 {delta_deg:+.0f}°，就近直行返回海岸。")
-        if map_open:
-            map_open = not _close_map_safely(runtime)
-        if map_open or not _walk_toward_map_bearing(
-            ctx,
-            delta_deg=delta_deg,
-            coast_visible_fn=make_coast_visible_checker(segment_fn),
-            px_per_deg=px_per_deg,
-        ):
-            runtime.log("就近直行探海受阻或未见近岸海面，改走本地找海。")
+            runtime.log(f"地图上没找到角色（{loc['reason']}），{miss_tail}。")
+        else:
+            bearing = find_nearest_map_coast_bearing(map_fr, loc_xy)
+            heading_deg = estimate_map_player_heading_deg(map_fr, loc_xy)
+            path_s = "→".join(_DIR_CN.get(d, d) for d in loc["swipes"]) or "当前视口"
+            mode_cn = "昵称" if loc["mode"] == "name" else "朝向箭头"
+            note = _format_coast_note(bearing, allow_npc_fallback=allow_npc)
+            where = f"地图已通过{mode_cn}定位角色（路径：{path_s}{note}）"
+            if bearing is not None and heading_deg is not None:
+                delta_deg = _shortest_signed_angle_deg(bearing["bearing_deg"], heading_deg)
+            if (
+                bearing is not None
+                and heading_deg is not None
+                and delta_deg is not None
+                and (not allow_npc or float(bearing["distance_px"]) <= NEAR_COAST_DIRECT_MAX_PX)
+            ):
+                runtime.log(f"{where}，当前朝向 {heading_deg:.0f}°，转向 {delta_deg:+.0f}°，就近直行返回海岸。")
+                if map_open:
+                    map_open = not _close_map_safely(runtime)
+                arrived = not map_open and _walk_toward_map_bearing(
+                    ctx,
+                    delta_deg=delta_deg,
+                    coast_visible_fn=make_coast_visible_checker(segment_fn),
+                    px_per_deg=px_per_deg,
+                )
+                if not arrived:
+                    runtime.log(f"就近直行探海受阻或未见近岸海面，{miss_tail}。")
+            elif allow_npc:
+                runtime.log(f"{where}，用这张地图追踪「{target_npc}」返回海边。")
+            else:
+                runtime.log(f"{where}。")
+        if not arrived:
+            if nav is None:
+                return (None, False, updated_name)
+            tracking = bool(beacon_nav.start_map_tracking(nav, target_npc, map_already_open=map_open))
+            if not tracking:
+                return (None, False, updated_name)
+            map_open = False
+            arrived = _navigate_npc_coast_fallback(nav, target_npc=target_npc, timeout_s=timeout_s, ocean_fn=segment_fn)
+        if not arrived:
             return (None, False, updated_name)
         side = _scan_arrival_ocean_side(
             ctx,
@@ -1074,5 +1128,12 @@ def return_to_coast_via_map(
         return (side, side in ("left", "right"), updated_name)
     finally:
         ctx.release_keys()
-        if map_open and not runtime.stopped:
-            _close_map_safely(runtime)
+        if not runtime.stopped:
+            if tracking and nav is not None:
+                # 见海停步、到达、超时还是出错都要取消，不然青色信标一直留在画面上
+                try:
+                    beacon_nav.cancel_map_tracking(nav, target_name=target_npc)
+                except Exception:  # noqa: BLE001 - 取消不掉不能盖住真正的结果
+                    _log.exception("取消追踪「%s」没成", target_npc)
+            elif map_open:
+                _close_map_safely(runtime)

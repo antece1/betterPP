@@ -130,13 +130,15 @@
 
 - 也在「钓鱼」页。和定点钓鱼不同，这三种会自己走、自己找鱼影、自己瞄准抛竿：
   - **海岸巡逻**：站在海边开始，沿着海岸线走，看到鱼影就停下瞄准、抛竿、收线，钓完接着走。可以选「全部都钓 / 金边优先 / 只钓金边」，「离海岸线多远」（像素，默认 45）调走的路线离水多近。挡路的码头会贴着外圈绕过去，卡住就平滑掉头。看不到海了先原地环顾，再打开 M 地图找最近的海边走回去。「走丢了自动复位」（默认关）开着时，还找不到海、或者太久没钓到鱼，就拜访一次好友（或者你填的星空码）的星球再回家，从自己家码头重新开始；钓到鱼之前只做一次。
+  - 海岸巡逻还会：看右下角饥饿条，饿到 0 了先吃东西；关掉好友互动总结、月卡、功能引导这些弹窗，挂断好友来电；按当前光线自动调认鱼的灵敏度；认鱼名、稀有度和焕彩，停下时在日志里写一共钓到什么（「渔获统计」，默认开，记录只存在本机的 `user/config/`，按账号分开）。
+  - 海岸巡逻默认关着、要自己打开的：「碰到码头怎么绕」选「精确定位」（认出码头的准确位置，照固定路线从岸上绕）、「全程冲刺」、「顺手领足迹」（也可以填每天几点领）、「追踪友邻走回海边」（走丢后在地图上追踪一位友邻，默认艾莎莎尼）。
   - **星空街市绕桥**：站在星空街市的运河边开始，按固定路线在两岸几个钓点之间走（会过桥），在每个钓点钓到 8 条或者连着 3 竿没钓到就换下一个。「避开别人的钓点」开着时，看到别的玩家的浮标在同一片水里就让开。
   - **鱼塘巡逻**：在自己星球的鱼塘边用，要先铺一条路：沿塘边铺一格宽的「耕种土路」，路中间印上「绿茵场」（就是那条白线），紧贴着塘边，中间别断、别分叉，别让树冠、家具挡住。围成一圈或者一条来回走都行。站在白线上、让线朝画面上方再点：沿白线走，急弯先走到拐点再转，看到鱼影就靠到水边抛竿，附近还有鱼就接着钓（最多连钓 5 条），钓完回到线上。白线到头默认掉头往回走，也可以选到头就停。
 - 海岸和鱼塘可以选怎么瞄准：「落点复核微调」（默认）一步步挪过去，松手前再确认一次；「甩狙」第一下直接把准星甩过去，远处的鱼更快，头几竿要先量镜头，量好的数存在本地。够不着的鱼先记着，走近了再补抛一次。
 - 「最多钓几条」「多久没钓到就停」「最多钓多久」（0 = 不限）三种都管，在一竿钓完以后才停；咬钩等多久、收线多久、没力气按 Z 吃东西沿用上面定点钓鱼的设置。拉线（防断线）也用定点钓鱼那一套。
-- 认鱼影、认海岸线、认准星、认白线和鱼塘水面用四个小的识别模型（ONNX，放在程序里，一共约 14 MB；跟 MaaPetit v0.2.6 一致），要装了文字识别（带 onnxruntime）的版本才能用。星空街市认自己在哪用一张事先拍好的街市地图做特征匹配。
+- 认鱼影、认海岸线、认准星、认白线和鱼塘水面用四个小的识别模型（ONNX，放在程序里，一共约 14 MB；跟 MaaPetit v0.2.6 一致），要装了文字识别（带 onnxruntime）的版本才能用。海岸巡逻在模型用不了时改用颜色认海和鱼影，没有模型准。星空街市认自己在哪用一张事先拍好的街市地图做特征匹配。
 - 再点一次按钮（或热键）随时停下；停下时一定松开所有按着的键和鼠标。
-- 移植自 [MaaPetit](https://github.com/architect9331/MaaPetit) v0.2.6 的海岸巡逻、星空街市绕桥和鱼塘（内陆湖）钓鱼（AGPL-3.0）。没有搬的：弹窗处理、来电、饥饿条、渔获统计、钓鱼时顺手领足迹。海岸巡逻在游戏里跑过一轮（连着钓了 9 条，卡在码头边能掉头走出来）；打开地图走回海边、自动复位，还有星空街市绕桥和鱼塘，只在假画面上测过，还没在游戏里实测。
+- 移植自 [MaaPetit](https://github.com/architect9331/MaaPetit) v0.2.6 的海岸巡逻、星空街市绕桥和鱼塘（内陆湖）钓鱼（AGPL-3.0）。没有搬的：21:9 画面换算、旧的巡逻方案；弹窗、来电、饥饿条、渔获统计、领足迹只有海岸巡逻有。海岸巡逻在游戏里跑过一轮（连着钓了 9 条，卡在码头边能掉头走出来）；弹窗、来电、饥饿条、渔获统计、领足迹、码头精确定位、打开地图走回海边、追踪友邻、自动复位，还有星空街市绕桥和鱼塘，只在假画面上测过，还没在游戏里实测。
 
 ### 快速购买星锚
 
@@ -469,4 +471,4 @@ GitHub 上已经有一个也叫 BetterPP 的项目（[Sonder9999/better-petit-pl
 
 GPL-3.0，见 LICENSE。
 
-例外：自动钓鱼的 `src/betterpp/auto_fish.py`、`src/betterpp/fishing_vision.py`、`src/betterpp/assets/fishing/` 里的图片，自动跳跃的 `src/betterpp/auto_jump.py`，去好友家放礼物的 `src/betterpp/friend_gift.py` 和 `src/betterpp/assets/gift/`，以及每日一条龙的 `src/betterpp/daily.py` 和 `src/betterpp/assets/daily/`，海岸巡逻 / 星空街市绕桥 / 鱼塘巡逻钓鱼的 `src/betterpp/fish_models.py`、`fish_aim.py`、`cast_aim.py`、`coastal_fishing.py`、`smooth_turn.py`、`map_return.py`、`position_reset.py`、`maa_runtime.py`、`bazaar_fishing.py`、`pond_fishing.py`、`pond_vision.py`，`src/betterpp/assets/fishing/models/` 里的识别模型（鱼影识别模型基于 Ultralytics YOLO，也是 AGPL-3.0）和 `bazaar_bridge_atlas.npz` 移植自 [MaaPetit](https://github.com/architect9331/MaaPetit)（architect9331 及贡献者），是 AGPL-3.0（文件开头写了）。GPL-3.0 第 13 条允许和 AGPL-3.0 的代码放在一起发布；这几个文件照 AGPL-3.0 的要求提供源码（本仓库就是）。
+例外：自动钓鱼的 `src/betterpp/auto_fish.py`、`src/betterpp/fishing_vision.py`、`src/betterpp/assets/fishing/` 里的图片，自动跳跃的 `src/betterpp/auto_jump.py`，去好友家放礼物的 `src/betterpp/friend_gift.py` 和 `src/betterpp/assets/gift/`，以及每日一条龙的 `src/betterpp/daily.py` 和 `src/betterpp/assets/daily/`，海岸巡逻 / 星空街市绕桥 / 鱼塘巡逻钓鱼的 `src/betterpp/fish_models.py`、`fish_aim.py`、`cast_aim.py`、`coastal_fishing.py`、`coastal_vision.py`、`coastal_watch.py`、`pier_pose.py`、`pier_bypass.py`、`smooth_turn.py`、`map_return.py`、`position_reset.py`、`maa_runtime.py`、`bazaar_fishing.py`、`pond_fishing.py`、`pond_vision.py`，`src/betterpp/assets/fishing/models/` 里的识别模型（鱼影识别模型基于 Ultralytics YOLO，也是 AGPL-3.0）和 `bazaar_bridge_atlas.npz`、`coastal_pier_atlas.npz`，以及 `src/betterpp/maapetit/` 和 `src/betterpp/assets/maapetit/` 移植自 [MaaPetit](https://github.com/architect9331/MaaPetit)（architect9331 及贡献者），是 AGPL-3.0（文件开头写了）。GPL-3.0 第 13 条允许和 AGPL-3.0 的代码放在一起发布；这几个文件照 AGPL-3.0 的要求提供源码（本仓库就是）。

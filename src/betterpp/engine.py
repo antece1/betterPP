@@ -175,6 +175,13 @@ def _make_patrol(
             max_minutes=fish.patrol_max_minutes,
             auto_reset=fish.coast_auto_reset,
             reset_code=fish.coast_reset_code,
+            pier_mode=fish.coast_pier_mode,
+            always_sprint=fish.coast_always_sprint,
+            record_harvest=fish.coast_record_harvest,
+            claim_footprints=fish.coast_claim_footprints,
+            footprints_time=fish.coast_footprints_time,
+            track_friend=fish.coast_track_friend,
+            track_friend_name=fish.coast_track_friend_name,
         )
         return CoastalFishing(options, io, should_stop, log, find_text=find_text, reader=reader)
     if mode == "pond":
