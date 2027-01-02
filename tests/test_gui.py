@@ -48,6 +48,7 @@ def window(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setattr(win32, "HotkeyThread", FakeHotkeyThread)
     monkeypatch.setattr(win32, "modifier_state", lambda: 0)
     monkeypatch.setattr(nettime, "check", lambda *a, **k: None)  # 测试不上网对时
+    monkeypatch.setattr("betterpp.petit.runtime_paths.user_dir", lambda: tmp_path)  # 扫描记录也不读真的
     app = QApplication.instance() or QApplication([])
     gui.apply_theme("dark")
     w = gui.App(AppConfig())
@@ -861,3 +862,126 @@ def test_flow_warns_pickup_with_blind_route(window: gui.App) -> None:
     assert window.flow_panel._hint("tree_pickup") == ""
     window.config.tree.route = "blind"
     assert "盲砍" in window.flow_panel._hint("tree_pickup")
+
+
+def test_recipe_page(window: gui.App) -> None:
+    calls: list[str] = []
+    window.engine.patrol = lambda mode: calls.append(mode)  # type: ignore[method-assign]
+    window.engine.cancel_patrol = lambda: calls.append("cancel")  # type: ignore[method-assign]
+    page = window.recipe_page
+    buttons = {mode: button for mode, button, _ in (*page.buttons, *window.hybrid_page.buttons)}
+    assert set(buttons) == {
+        "recipe_plan", "recipe_one", "recipe_explore", "value_cook", "recipe_scan", "bag_scan",
+        "flower_scan", "flower_place",
+    }  # fmt: skip
+    for button in buttons.values():
+        button.click()
+    window.engine.status.patrol = "value_cook"
+    window._poll()
+    assert buttons["value_cook"].text() == "停止" and buttons["recipe_plan"].text() == "按清单做"
+    buttons["value_cook"].click()
+    window.engine.status.patrol = ""
+    window._poll()
+    assert calls == [*buttons, "cancel"] and buttons["value_cook"].text() == "凑整做菜"
+    assert {"recipe_plan", "value_cook", "flower_place"} <= set(window._bindings())
+
+
+def test_recipe_settings_and_handbook(window: gui.App) -> None:
+    from betterpp.config import RecipeConfig
+
+    page, recipes = window.recipe_page, window.config.recipes
+    page.list_recipes()
+    assert recipes == RecipeConfig() and len(page.shown) > 150  # 打开页面不会改掉设置
+    page.search.setText("时鱼汤")
+    assert [r.name for r in page.shown] == ["时鱼汤"]
+    page.table.selectRow(0)
+    assert "时鱼汤" in page.detail.text() and "第 1 格" in page.detail.text()
+    page.to_plan.click()
+    page.to_plan.click()
+    assert recipes.plan == "时鱼汤*1"  # 已经在清单里就不重复加
+    page.fields["max_quality"].setCurrentIndex(2)
+    page.fields["value_keep"].setValue(4)
+    page.fields["reserve"].setText("鲑鱼*6")
+    page.fields["value_preview"].setChecked(True)
+    assert (recipes.max_quality, recipes.value_keep, recipes.reserve, recipes.value_preview) == (
+        "purple", 4, "鲑鱼*6", True,
+    )  # fmt: skip
+
+
+def test_recipe_page_reads_the_scan_again_when_it_ends(window: gui.App) -> None:
+    from betterpp.petit.keep import keep_recipes
+
+    window.recipe_page.search.setText("时鱼汤")
+    assert window.recipe_page.table.item(0, 5).text() == "没扫描"
+    window.engine.status.patrol = "recipe_scan"
+    window._poll()
+    keep_recipes("default", 5, {"时鱼汤": 4}, [], "2026-12-25T00:00:00Z")
+    window.engine.status.patrol = ""
+    window._poll()
+    assert window.recipe_page.table.item(0, 5).text() == "完美"
+
+
+def test_hybrid_page(window: gui.App) -> None:
+    from betterpp.config import HybridConfig
+
+    page, hybrid = window.hybrid_page, window.config.hybrid
+    assert hybrid == HybridConfig()
+    page.family.setCurrentIndex(page.family.findData("moon_rose"))
+    page.color.setCurrentIndex(page.color.findData("mauve"))
+    assert hybrid.target == "moon_rose:mauve" and "粉月季 + 蓝月季" in page.route.text()
+    page.fields["stock"].setText("粉月季*3；蓝月季*6；彩虹花*2")
+    assert "紫霞月季" in page.next.text() and "彩虹花" in page.stock_card.card.contentLabel.text()
+    page.fields["rows"].setValue(3)
+    page.fields["cols"].setValue(4)
+    page.grid.clicked.emit(5)
+    page.brush.setCurrentIndex(1)
+    page.grid.clicked.emit(6)
+    page.brush.setCurrentIndex(3)
+    page.grid.clicked.emit(0)
+    assert hybrid.layout[:7] == ["#", "", "", "", "", "粉月季", "蓝月季"]
+    assert "粉月季 1 株、蓝月季 1 株" in page.result.text()
+    page.grid.grab()  # 画得出来
+
+
+def test_hybrid_solver_keeps_parents_and_walls(window: gui.App, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    from betterpp.petit.hybrid import layout
+
+    monkeypatch.setattr(layout, "STEPS", 50)
+    monkeypatch.setattr(layout.solve, "__kwdefaults__", {**layout.solve.__kwdefaults__, "steps": 50})
+    page, hybrid = window.hybrid_page, window.config.hybrid
+    hybrid.target = "moon_rose:mauve"
+    page.fields["stock"].setText("粉月季*2；蓝月季*4")
+    page.set_layout(["#", *[""] * 48])
+    page.solve_btn.click()
+    end = time.monotonic() + 20
+    while page._solver is not None and time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert hybrid.layout[0] == "#" and hybrid.layout.count("粉月季") == 1 and 1 <= hybrid.layout.count("蓝月季") <= 3
+    assert page.solve_btn.text() == "自动排布"
+    page.fields["stock"].setText("粉月季*1；蓝月季*1")  # 各留一株就没有了
+    page.solve_btn.click()
+    while page._solver is not None and time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert "排不出来" in page.result.text()
+
+
+def test_recipe_and_hybrid_ranges_match_config(window: gui.App) -> None:
+    from betterpp.config import _CHOICES, _RANGES
+
+    for page in (window.recipe_page, window.hybrid_page):
+        for name, field in page.fields.items():
+            if name in _RANGES and hasattr(field, "maximum"):
+                assert (field.minimum(), field.maximum()) == _RANGES[name], name
+            if name in _CHOICES:
+                assert {field.itemData(i) for i in range(field.count())} == _CHOICES[name], name
+
+
+def test_flow_hints_for_cooking_from_the_plan(window: gui.App) -> None:
+    window.flow_panel.add_task("recipe_plan")
+    assert "空的" in window.flow_panel._hint("recipe_plan")
+    window.config.recipes.plan = "天然沙拉*5"
+    assert "最前面" in window.flow_panel._hint("recipe_plan")

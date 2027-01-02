@@ -1,0 +1,29 @@
+[
+  {
+    "asked": [
+      [
+        "POST /account-record",
+        {
+          "record": "ingredient_groups",
+          "accountKey": "CN:500000001",
+          "changes": { "u-soup": { "name": "一二三四五六七八九十一二三四五六七八九十一二三四", "items": [{ "id": "41001", "max_stars": 2 }, { "id": "30220" }] } }
+        }
+      ],
+      ["GET /account-record?record=ingredient_groups"]
+    ],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [],
+      "groups": [{ "id": "u-soup", "name": "一二三四五六七八九十一二三四五六七八九十一二三四", "items": [{ "id": "41001", "max_stars": 2 }, { "id": "30220" }] }]
+    },
+    "tells": ["account-record-changed"],
+    "stored": [
+      "config/cuisine/ingredient_groups.json",
+      {
+        "schema_version": 1,
+        "groups": [{ "id": "u-soup", "name": "一二三四五六七八九十一二三四五六七八九十一二三四", "items": [{ "id": "41001", "max_stars": 2 }, { "id": "30220" }] }],
+        "updated_at": "2026-12-25T00:00:00Z"
+      }
+    ]
+  }
+]

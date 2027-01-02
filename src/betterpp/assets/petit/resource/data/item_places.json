@@ -1,0 +1,9 @@
+{
+  "stove": ["aquatic", "coastal", "crop", "flower", "forage", "material"],
+  "consumables": [],
+  "planting": ["crop", "flower", "forage", "env_plant", "material"],
+  "creatures": ["aquatic", "coastal", "terrestrial"],
+  "clothing": ["clothing"],
+  "furniture": ["furniture"],
+  "others": []
+}

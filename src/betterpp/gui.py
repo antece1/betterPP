@@ -128,6 +128,9 @@ HOTKEY_ACTIONS = [
     ("fish_pond", "鱼塘巡逻钓鱼", "站在鱼塘边的白线上：沿白线走着找鱼影钓；正在跑时再按一次停下"),
     ("chop_trees", "自动砍树", "站在铺好的白线起点上：沿线走着砍两边的树；正在跑时再按一次停下"),
     ("pickup_drops", "拾取砍树掉落物", "站在砍树的白线上：沿线走一趟捡掉落物；正在跑时再按一次停下"),
+    ("recipe_plan", "按菜谱清单做菜", "先打开烹饪台：照「食谱」页的清单一道道做；正在跑时再按一次停下"),
+    ("value_cook", "凑整做菜", "先打开烹饪台、选中「完美」的菜；正在跑时再按一次停下"),
+    ("flower_place", "自动摆花", "站在空地前：照「杂交」页排好的花阵摆；正在跑时再按一次停下"),
     ("daily", "每日一条龙", "跑「每日一条龙」页上选着的那套流程；正在跑时再按一次停下"),
     ("buy_anchor", "快速购买星锚", "在售货柜旁边打开「洛米电视购」买星锚；正在买时再按一次停下"),
     ("collect_all", "一键领取（测试）", "一直点看得到的礼物角标，点完按 Esc 退回手机菜单；正在领时再按一次停下"),
@@ -440,6 +443,10 @@ class App(FluentWindow):
         self.daily_page = self._build_daily()
         self.fish_page = self._build_fish()
         self.tree_page = self._build_tree()
+        from betterpp.petit_gui import HybridPage, RecipePage  # 它要用这个文件里的卡片，得等这里加载完
+
+        self.recipe_page = RecipePage(config, self._save, self._patrol)
+        self.hybrid_page = HybridPage(config, self._save, self._patrol)
         self.hotkeys_page = self._build_hotkeys()
         self.log_page = self._build_log()
         self.music_page = self._build_music()
@@ -449,6 +456,8 @@ class App(FluentWindow):
         self.addSubInterface(self.features, FIF.ROBOT, "自动功能")
         self.addSubInterface(self.fish_page, FIF.LEAF, "钓鱼")
         self.addSubInterface(self.tree_page, FIF.CUT, "砍树")
+        self.addSubInterface(self.recipe_page, FIF.CAFE, "食谱")
+        self.addSubInterface(self.hybrid_page, FIF.PALETTE, "杂交")
         self.addSubInterface(self.hotkeys_page, FIF.COMMAND_PROMPT, "热键")
         self.addSubInterface(self.log_page, FIF.HISTORY, "日志")
         self.addSubInterface(self.music_page, FIF.MUSIC, "音乐")
@@ -687,7 +696,9 @@ class App(FluentWindow):
             card = SettingCard(FIF.SETTING, title, content)
             button = PushButton(f"去「{where}」页")
             button.clicked.connect(
-                lambda: self.switchTo({"钓鱼": self.fish_page, "砍树": self.tree_page}.get(where, self.home))
+                lambda: self.switchTo(
+                    {"钓鱼": self.fish_page, "砍树": self.tree_page, "食谱": self.recipe_page}.get(where, self.home)
+                )
             )
             _add_right(card, button)
             return card
@@ -703,6 +714,8 @@ class App(FluentWindow):
             "tree_pickup": [link("怎么走", "和自动砍树时共用", "砍树")],
             "fish": [link("最多钓几竿", "和单独钓鱼时共用", "钓鱼")],
             "cook": [link("最多做几份", "和单独烹饪时共用", "启动")],
+            "recipe_plan": [link("菜谱清单", "和单独做菜时共用", "食谱")],
+            "value_cook": [link("凑整做菜的设置", "和单独做菜时共用", "食谱")],
             "buy_anchor": [link("买几个", "和单独购买时共用", "启动")],
             "tea": [link("递几杯", "和单独递茶时共用", "启动")],
         }
@@ -1891,6 +1904,9 @@ class App(FluentWindow):
             "fish_pond": (hk.fish_pond, lambda: self.engine.toggle_patrol("pond")),
             "chop_trees": (hk.chop_trees, lambda: self.engine.toggle_patrol("tree")),
             "pickup_drops": (hk.pickup_drops, lambda: self.engine.toggle_patrol("tree_pickup")),
+            "recipe_plan": (hk.recipe_plan, lambda: self.engine.toggle_patrol("recipe_plan")),
+            "value_cook": (hk.value_cook, lambda: self.engine.toggle_patrol("value_cook")),
+            "flower_place": (hk.flower_place, lambda: self.engine.toggle_patrol("flower_place")),
             "buy_anchor": (hk.buy_anchor, self.engine.toggle_buy),
             "collect_all": (hk.collect_all, self.engine.toggle_collect),
             "share_tea": (hk.share_tea, self.engine.toggle_tea),
@@ -2081,12 +2097,16 @@ class App(FluentWindow):
             ("pond", self.pond_btn, "鱼塘巡逻"),
             ("tree", self.tree_btn, "自动砍树"),
             ("tree_pickup", self.tree_pickup_btn, "拾取掉落物"),
+            *self.recipe_page.buttons,
+            *self.hybrid_page.buttons,
         ):
             running = patrol == mode
             if btn.property("running") != running:
                 btn.setProperty("running", running)
                 btn.setText("停止" if running else idle)
                 btn.setIcon(FIF.PAUSE if running else FIF.PLAY)
+        self.recipe_page.refresh(patrol)
+        self.hybrid_page.refresh(patrol)
         self.flow_panel.refresh(st.daily, st.daily_task, st.daily_results)
         fishing = st.fishing
         if self.fish_btn.property("fishing") != fishing:

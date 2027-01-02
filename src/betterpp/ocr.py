@@ -50,6 +50,24 @@ class RapidOcrReader:
             out.append((str(line), (round(float(x0)), round(float(y0)), round(float(x1 - x0)), round(float(y1 - y0)))))
         return out
 
+    def scored_lines(self, frame: np.ndarray) -> list[tuple[str, tuple[int, int, int, int], float]]:
+        """和 lines 一样，多一个把握（0~1）：[(文字, (x, y, 宽, 高), 把握)]。"""
+        if frame.size == 0:
+            return []
+        result = self._get()(np.ascontiguousarray(frame))
+        if isinstance(result, tuple):
+            items = [(item[0], item[1], item[2]) for item in (result[0] or [])]
+        else:
+            columns = [getattr(result, name, None) for name in ("boxes", "txts", "scores")]
+            items = list(zip(*([] if c is None else c for c in columns), strict=False))
+        out: list[tuple[str, tuple[int, int, int, int], float]] = []
+        for corners, line, score in items:
+            pts = np.asarray(corners, dtype=np.float32).reshape(-1, 2)
+            (x0, y0), (x1, y1) = pts.min(axis=0), pts.max(axis=0)
+            box = (round(float(x0)), round(float(y0)), round(float(x1 - x0)), round(float(y1 - y0)))
+            out.append((str(line), box, float(score)))
+        return out
+
     def find(self, frame: np.ndarray, box: tuple[int, int, int, int], text: str) -> tuple[int, int] | None:
         """在 box（画面像素坐标 x0, y0, x1, y1）里找含 text 的一行字，返回那行字中心的画面坐标；找不到返回 None。"""
         h, w = frame.shape[:2]

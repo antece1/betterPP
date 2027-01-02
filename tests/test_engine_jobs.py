@@ -280,6 +280,33 @@ def test_tree_job_runs_in_the_patrol_slot(monkeypatch: pytest.MonkeyPatch, mode:
     assert engine.status.patrol == "" and logs[-1].startswith(f"已停止{label}")
 
 
+@pytest.mark.parametrize(("mode", "label"), list(engine_mod.PETIT_LABELS.items()))
+def test_cooking_and_flower_jobs_run_in_the_patrol_slot(monkeypatch: pytest.MonkeyPatch, mode: str, label: str) -> None:
+    """做菜、扫描、摆花也走这一套：拿到自己的设置，和别的互斥，停下时松开所有按键。"""
+    engine, cfg, logs = make_engine(monkeypatch)
+    engine._hwnd = 42
+    job = engine_mod._make_patrol(mode, cfg, object(), lambda: True, lambda _m: None, None)  # type: ignore[arg-type]
+    assert job.mode == mode and job.recipes is cfg.recipes and job.hybrid is cfg.hybrid  # type: ignore[attr-defined]
+    assert engine._grab_for(mode) == engine._daily_capture
+    monkeypatch.setattr(engine_mod, "_make_patrol", lambda m, c, io, stop, log, r: FakePatrol(stop))
+    released: list[bool] = []
+    monkeypatch.setattr(engine._patrol_sink, "release_all", lambda: released.append(True))
+    FakePatrol.hold = True
+    engine._cook = object()  # type: ignore[assignment]
+    engine._begin_patrol(mode)
+    assert engine._patrol is None and logs[-1] == f"正在半自动烹饪，先停下再{label}"
+    engine._cook = None
+    engine.patrol(mode)
+    engine._check_patrol()
+    assert engine.status.patrol == mode and logs[-1] == f"开始{label}"
+    engine._begin_cook()
+    assert engine._cook is None and logs[-1].startswith(f"正在{label}，")
+    engine.toggle_patrol(mode)
+    wait_until(lambda: finished(engine._patrol_thread))
+    engine._check_patrol()
+    assert engine.status.patrol == "" and logs[-1].startswith(f"已停止{label}") and released
+
+
 # ------------------------------------------------------------ 流程：跑哪几项、定时
 
 
@@ -317,9 +344,9 @@ def test_daily_jobs_use_their_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     jobs = engine._daily_jobs()
     assert jobs["cook"]().max_times == 3 and jobs["buy_anchor"]().count == 4 and jobs["tea"]().count == 5
     assert jobs["fish"]().config is cfg.fish
-    for key in ("coastal", "bazaar_fish", "pond", "tree", "tree_pickup"):
+    for key in ("coastal", "bazaar_fish", "pond", "tree", "tree_pickup", "recipe_plan", "value_cook"):
         jobs[key]()
-    assert modes == ["coastal", "bazaar", "pond", "tree", "tree_pickup"]
+    assert modes == ["coastal", "bazaar", "pond", "tree", "tree_pickup", "recipe_plan", "value_cook"]
     claims = {"mail", "events", "footprint", "encyclopedia", "bazaar", "redeem", "close_game"}
     assert set(jobs) | claims == set(TASKS)  # 每个任务都有人做
 

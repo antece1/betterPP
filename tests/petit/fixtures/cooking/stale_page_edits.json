@@ -1,0 +1,43 @@
+[
+  {
+    "says": "a scan found none: levels entered on two pages both stay, and the one left open is none",
+    "ingredients": { "items": {}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "coverage": "partial", "looks": [{ "place": "creatures", "at": "2026-12-22T07:00:00Z", "whole": true }] },
+    "entered": [{ "41002": [null, null, 7] }, { "41002": [null, 4, null] }],
+    "known": { "41002": [0, 4, 7] }
+  },
+  {
+    "says": "a 0 entered on the second page stays a 0",
+    "ingredients": { "items": {}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "coverage": "partial", "looks": [{ "place": "creatures", "at": "2026-12-22T07:00:00Z", "whole": true }] },
+    "entered": [{ "41002": [2, 5, 7] }, { "41002": [null, 0, null] }],
+    "known": { "41002": [2, 0, 7] }
+  },
+  {
+    "says": "the scan could not recognize a cell: the level left open is not known",
+    "ingredients": { "items": {}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "coverage": "partial", "looks": [{ "place": "creatures", "at": "2026-12-22T07:00:00Z", "whole": false }] },
+    "entered": [{ "41002": [null, null, 7] }, { "41002": [null, 4, null] }],
+    "known": { "41002": [null, 4, 7] }
+  },
+  {
+    "says": "nobody has looked for any ingredient",
+    "ingredients": null,
+    "entered": [{ "41002": [null, null, 7] }, { "41002": [null, 4, null] }],
+    "known": { "41002": [null, 4, 7] }
+  },
+  {
+    "says": "the look before is of a time when only the list at the stove was read, and says nothing of what it did not show",
+    "ingredients": { "items": {}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "coverage": "partial" },
+    "entered": [{ "41002": [null, null, 7] }, { "41002": [null, 4, null] }],
+    "known": { "41002": [null, 4, 7] }
+  },
+  {
+    "says": "a later look at the stove kept an older count and could not read a stack: these levels stay open",
+    "ingredients": {
+      "items": {}, "source": "scan", "updated_at": "2026-12-23T07:00:00Z", "coverage": "partial",
+      "unresolved": [{ "rank": 0, "stars": 1, "count": null, "material": "41002" }],
+      "carried": { "41006": [6, 0, 0] }, "carried_at": "2026-12-22T07:00:00Z",
+      "looks": [{ "place": "stove", "at": "2026-12-23T07:00:00Z", "whole": false }]
+    },
+    "entered": [{ "41002": [null, null, 7] }, { "41006": [null, 4, null] }],
+    "known": { "41002": [null, null, 7], "41006": [null, 4, null] }
+  }
+]

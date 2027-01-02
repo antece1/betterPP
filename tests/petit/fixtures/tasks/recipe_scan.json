@@ -1,0 +1,62 @@
+{
+  "entry": "MaaPetit_CookingRecipeScanNext",
+  "params": { "session": "0123456789abcdef0123456789abcdef" },
+  "file": "recipe-scan.json",
+  "read": ["GET /scan-report?report=recipe-scan&session=0123456789abcdef0123456789abcdef"],
+  "runs": [
+    {
+      "report": {
+        "session": "0123456789abcdef0123456789abcdef",
+        "status": "succeeded",
+        "lines": ["菜谱扫描完成"],
+        "account": "CN:500000001",
+        "account_certain": true,
+        "started_at": "2026-12-25T00:00:00Z",
+        "kept": null,
+        "cooking_level": 12,
+        "unlocked": { "和煦花果茶": 0, "时鱼汤": 1, "天然沙拉": 2, "菌菇汤": 3, "海鲜大铺面": 4, "绵绵麦奶": null },
+        "locked": ["烤米布丁"]
+      },
+      "kept": { "outcome": "saved", "account": "CN:500000001", "in_use": true, "unsaved": [] },
+      "host": [
+        {
+          "asked": [["GET /account-record?record=cooking"]],
+          "answers": {
+            "account_key": "CN:500000001",
+            "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+            "cooking_level": 12,
+            "recipes": {
+              "和煦花果茶": { "state": "unlocked", "proficiency": 0, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" },
+              "时鱼汤": { "state": "unlocked", "proficiency": 1, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" },
+              "天然沙拉": { "state": "unlocked", "proficiency": 2, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" },
+              "菌菇汤": { "state": "unlocked", "proficiency": 3, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" },
+              "海鲜大铺面": { "state": "unlocked", "proficiency": 4, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" },
+              "绵绵麦奶": { "state": "unlocked", "proficiency": null, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" },
+              "烤米布丁": { "state": "locked", "proficiency": null, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" }
+            },
+            "collected_recipes": null
+          },
+          "stored": [
+            "config/cuisine/CN/500000001.json",
+            {
+              "schema_version": 1,
+              "last_scan": "0123456789abcdef0123456789abcdef",
+              "cooking_level": 12,
+              "recipes": {
+                "和煦花果茶": { "state": "unlocked", "proficiency": 0, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" },
+                "时鱼汤": { "state": "unlocked", "proficiency": 1, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" },
+                "天然沙拉": { "state": "unlocked", "proficiency": 2, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" },
+                "菌菇汤": { "state": "unlocked", "proficiency": 3, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" },
+                "海鲜大铺面": { "state": "unlocked", "proficiency": 4, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" },
+                "绵绵麦奶": { "state": "unlocked", "proficiency": null, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" },
+                "烤米布丁": { "state": "locked", "proficiency": null, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" }
+              },
+              "collected": null, "collected_recipes": null,
+              "updated_at": "2026-12-25T00:00:00Z"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

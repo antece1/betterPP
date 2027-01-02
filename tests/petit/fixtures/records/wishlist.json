@@ -1,0 +1,39 @@
+[
+  {
+    "asked": [
+      [
+        "POST /account-record",
+        { "record": "wishlist", "accountKey": "CN:500000001", "changes": { "1142": { "count": 1 }, "1836": { "count": 999, "way": "glenn" } } }
+      ],
+      ["GET /account-record?record=wishlist"]
+    ],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "wishes": { "1142": { "count": 1 }, "1836": { "count": 999, "way": "glenn" } }
+    },
+    "tells": ["account-record-changed"],
+    "stored": [
+      "config/wishlist/CN/500000001.json",
+      { "schema_version": 1, "wishes": { "1142": { "count": 1 }, "1836": { "count": 999, "way": "glenn" } }, "updated_at": "2026-12-25T00:00:00Z" }
+    ]
+  },
+  {
+    "found": [
+      "config/wishlist/CN/500000001.json",
+      { "schema_version": 1, "wishes": { "1142": { "count": 1 }, "1836": { "count": 2, "way": "as a later version calls it" } }, "updated_at": "2026-12-25T00:00:00Z" }
+    ],
+    "asked": [["POST /account-record", { "record": "wishlist", "accountKey": "CN:500000001", "changes": { "1142": null } }]],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "wishes": {},
+      "left_out": 1
+    },
+    "tells": ["account-record-changed"],
+    "stored": [
+      "config/wishlist/CN/500000001.json",
+      { "schema_version": 1, "wishes": { "1836": { "count": 2, "way": "as a later version calls it" } }, "updated_at": "2026-12-25T00:00:00Z" }
+    ]
+  }
+]

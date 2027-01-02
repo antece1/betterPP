@@ -1,0 +1,456 @@
+[
+  {
+    "says": "what a look at the whole list did not show is not there",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 2, 0], "30161": [7]},
+        "knows": {"41002": ["5", "2", "0"], "30161": ["7"], "41006": ["0", "0", "0"], "50195": ["0"]}, "complete": true,
+        "stored": {"items": {"30161": [7], "41002": [5, 2, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [4, 0, 0]},
+        "knows": {"41002": ["4", "0", "0"], "30161": ["0"]}, "complete": true,
+        "stored": {"items": {"41002": [4, 0, 0]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z"} }
+    ]
+  },
+  {
+    "says": "what a look that stopped half way did not show are old numbers, each from its own time, until a whole one",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 2, 1], "30161": [7], "50195": [3]},
+        "knows": {"50195": ["3"]}, "complete": true,
+        "stored": {"items": {"30161": [7], "41002": [5, 2, 1], "50195": [3]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "look": "stove", "whole": false, "found": {"41002": [0, 4, 0], "30161": [6]},
+        "knows": {"41002": ["was 5", "4", "was 1"], "30161": ["6"], "50195": ["was 3"], "41006": ["?", "?", "?"]}, "times": {"41002": ["2026-12-01T08:00:00Z", "2026-12-02T08:00:00Z", "2026-12-01T08:00:00Z"], "50195": ["2026-12-01T08:00:00Z"]}, "complete": false,
+        "stored": {"items": {"30161": [6], "41002": [0, 4, 0]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "carried": {"41002": [5, 0, 1], "50195": [3]}, "carried_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-03T08:00:00Z", "look": "stove", "whole": false, "found": {"30161": [2]},
+        "knows": {"41002": ["was 5", "was 4", "was 1"], "30161": ["2"], "50195": ["was 3"]}, "times": {"41002": ["2026-12-01T08:00:00Z", "2026-12-02T08:00:00Z", "2026-12-01T08:00:00Z"], "30161": ["2026-12-03T08:00:00Z"], "50195": ["2026-12-01T08:00:00Z"]}, "complete": false,
+        "stored": {"items": {"30161": [2]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z", "coverage": "partial", "carried": {"41002": [5, 4, 1], "50195": [3]}, "carried_at": "2026-12-01T08:00:00Z", "read_at": {"41002": [null, "2026-12-02T08:00:00Z", null]}} },
+      { "at": "2026-12-04T08:00:00Z", "look": "stove", "whole": true, "found": {"30161": [2]},
+        "knows": {"41002": ["0", "0", "0"], "30161": ["2"], "50195": ["0"]}, "complete": true,
+        "stored": {"items": {"30161": [2]}, "source": "scan", "updated_at": "2026-12-04T08:00:00Z"} }
+    ]
+  },
+  {
+    "says": "a clean look at one tab settles what that tab shows, and leaves the rest to the look before",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 0, 0], "41006": [9, 0, 0], "50195": [18]},
+        "knows": {"41006": ["9", "0", "0"]}, "complete": true,
+        "stored": {"items": {"41002": [5, 0, 0], "41006": [9, 0, 0], "50195": [18]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "look": "creatures", "whole": true, "found": {"41002": [6, 2, 1]},
+        "knows": {"41002": ["6", "2", "1"], "41006": ["0", "0", "0"], "50195": ["18"], "50130": ["0"]}, "times": {"41002": ["2026-12-02T08:00:00Z", "2026-12-02T08:00:00Z", "2026-12-02T08:00:00Z"], "50195": ["2026-12-01T08:00:00Z"]}, "complete": true,
+        "stored": {"items": {"41002": [6, 2, 1], "50195": [18]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}, {"place": "creatures", "at": "2026-12-02T08:00:00Z", "whole": true}]} }
+    ]
+  },
+  {
+    "says": "a cell that nobody recognized may be anything its tab shows that was not seen: that is no longer known, and not used up",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 1, 0], "41006": [9, 0, 0], "50195": [18]},
+        "knows": {"41019": ["0", "0", "0"]}, "complete": true,
+        "stored": {"items": {"41002": [5, 1, 0], "41006": [9, 0, 0], "50195": [18]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "look": "creatures", "whole": false, "found": {"41002": [7, 0, 0]},
+        "knows": {"41002": ["7", "was 1", "0"], "41006": ["was 9", "?", "?"], "41019": ["?", "?", "?"], "50195": ["18"], "50130": ["0"]}, "complete": false,
+        "stored": {"items": {"41002": [7, 0, 0], "50195": [18]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "carried": {"41002": [0, 1, 0], "41006": [9, 0, 0]}, "carried_at": "2026-12-01T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}, {"place": "creatures", "at": "2026-12-02T08:00:00Z", "whole": false}]} },
+      { "at": "2026-12-03T08:00:00Z", "look": "creatures", "whole": false, "found": {"41006": [4, 0, 0]},
+        "knows": {"41002": ["was 7", "was 1", "?"], "41006": ["4", "0", "0"]}, "times": {"41002": ["2026-12-02T08:00:00Z", "2026-12-01T08:00:00Z", null]}, "complete": false,
+        "stored": {"items": {"41006": [4, 0, 0], "50195": [18]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z", "coverage": "partial", "carried": {"41002": [7, 1, 0]}, "carried_at": "2026-12-01T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}, {"place": "creatures", "at": "2026-12-03T08:00:00Z", "whole": false}], "read_at": {"41002": ["2026-12-02T08:00:00Z", null, null]}} },
+      { "at": "2026-12-04T08:00:00Z", "look": "creatures", "whole": true, "found": {"41006": [4, 0, 0]},
+        "knows": {"41002": ["0", "0", "0"], "41006": ["4", "0", "0"], "50195": ["18"]}, "complete": true,
+        "stored": {"items": {"41006": [4, 0, 0], "50195": [18]}, "source": "scan", "updated_at": "2026-12-04T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}, {"place": "creatures", "at": "2026-12-04T08:00:00Z", "whole": true}]} }
+    ]
+  },
+  {
+    "says": "clean looks at the two tabs on different days add up",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "creatures", "whole": true, "found": {"41002": [3, 0, 0]},
+        "knows": {"41002": ["3", "0", "0"], "41006": ["0", "0", "0"], "50195": ["?"]}, "complete": false,
+        "stored": {"items": {"41002": [3, 0, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z", "coverage": "partial", "looks": [{"place": "creatures", "at": "2026-12-01T08:00:00Z", "whole": true}]} },
+      { "at": "2026-12-02T08:00:00Z", "look": "planting", "whole": true, "found": {"50195": [4]},
+        "knows": {"41002": ["3", "0", "0"], "41006": ["0", "0", "0"], "50195": ["4"], "50130": ["0"]}, "times": {"41002": ["2026-12-01T08:00:00Z", "2026-12-01T08:00:00Z", "2026-12-01T08:00:00Z"], "50195": ["2026-12-02T08:00:00Z"]}, "complete": true,
+        "stored": {"items": {"41002": [3, 0, 0], "50195": [4]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "looks": [{"place": "creatures", "at": "2026-12-01T08:00:00Z", "whole": true}, {"place": "planting", "at": "2026-12-02T08:00:00Z", "whole": true}]} },
+      { "at": "2026-12-03T08:00:00Z", "look": "planting", "whole": false, "found": {},
+        "knows": {"50195": ["was 4"], "50130": ["?"], "41006": ["0", "0", "0"]}, "complete": false,
+        "stored": {"items": {"41002": [3, 0, 0]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z", "coverage": "partial", "carried": {"50195": [4]}, "carried_at": "2026-12-02T08:00:00Z", "looks": [{"place": "creatures", "at": "2026-12-01T08:00:00Z", "whole": true}, {"place": "planting", "at": "2026-12-03T08:00:00Z", "whole": false}]} }
+    ]
+  },
+  {
+    "says": "a number typed in says nothing about anything else, and a tab scanned after it nothing about the other tab",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "typed": {"50195": [5]},
+        "knows": {"50195": ["5"], "50130": ["?"], "41002": ["?", "?", "?"]}, "complete": false,
+        "stored": {"items": {"50195": [5]}, "source": "manual", "updated_at": "2026-12-01T08:00:00Z", "coverage": "partial", "looks": [], "edited": {"50195": ["2026-12-01T08:00:00Z"]}} },
+      { "at": "2026-12-02T08:00:00Z", "look": "planting", "whole": true, "found": {"50195": [5]},
+        "knows": {"50195": ["5"], "50130": ["0"], "41002": ["?", "?", "?"]}, "complete": false,
+        "stored": {"items": {"50195": [5]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "looks": [{"place": "planting", "at": "2026-12-02T08:00:00Z", "whole": true}]} }
+    ]
+  },
+  {
+    "says": "a number corrected by hand takes nothing from a whole look, and does not make the others newer",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 0, 0], "50195": [4]},
+        "knows": {"30161": ["0"]}, "complete": true,
+        "stored": {"items": {"41002": [5, 0, 0], "50195": [4]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "typed": {"50195": [6]},
+        "knows": {"50195": ["6"], "41002": ["5", "0", "0"], "30161": ["0"]}, "times": {"50195": ["2026-12-02T08:00:00Z typed"], "41002": ["2026-12-01T08:00:00Z", "2026-12-01T08:00:00Z", "2026-12-01T08:00:00Z"]}, "complete": true,
+        "stored": {"items": {"41002": [5, 0, 0], "50195": [6]}, "source": "manual", "updated_at": "2026-12-02T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}], "edited": {"50195": ["2026-12-02T08:00:00Z"]}} },
+      { "at": "2026-12-03T08:00:00Z", "used": {"50195": {"0": 2}}, "taken": {"50195": [2]},
+        "knows": {"50195": ["4"]}, "times": {"50195": ["2026-12-02T08:00:00Z typed"]}, "complete": true,
+        "stored": {"items": {"41002": [5, 0, 0], "50195": [4]}, "source": "manual", "updated_at": "2026-12-02T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}], "edited": {"50195": ["2026-12-02T08:00:00Z"]}} }
+    ]
+  },
+  {
+    "says": "only the star levels typed in change, and a typed 0 is a number",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "typed": {"41002": [8, null, null]},
+        "knows": {"41002": ["8", "?", "?"]}, "complete": false,
+        "stored": {"items": {"41002": [8, 0, 0]}, "source": "manual", "updated_at": "2026-12-01T08:00:00Z", "coverage": "partial", "unread_levels": {"41002": [2, 3]}, "looks": [], "edited": {"41002": ["2026-12-01T08:00:00Z", null, null]}} },
+      { "at": "2026-12-02T08:00:00Z", "typed": {"41002": [null, 0, null], "30161": [0]},
+        "knows": {"41002": ["8", "0", "?"], "30161": ["0"]}, "complete": false,
+        "stored": {"items": {"30161": [0], "41002": [8, 0, 0]}, "source": "manual", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "unread_levels": {"41002": [3]}, "looks": [], "edited": {"30161": ["2026-12-02T08:00:00Z"], "41002": ["2026-12-01T08:00:00Z", "2026-12-02T08:00:00Z", null]}} },
+      { "at": "2026-12-03T08:00:00Z", "typed": {"41002": [null, null, 2]},
+        "knows": {"41002": ["8", "0", "2"]}, "times": {"41002": ["2026-12-01T08:00:00Z typed", "2026-12-02T08:00:00Z typed", "2026-12-03T08:00:00Z typed"]}, "complete": false,
+        "stored": {"items": {"30161": [0], "41002": [8, 0, 2]}, "source": "manual", "updated_at": "2026-12-03T08:00:00Z", "coverage": "partial", "looks": [], "edited": {"30161": ["2026-12-02T08:00:00Z"], "41002": ["2026-12-01T08:00:00Z", "2026-12-02T08:00:00Z", "2026-12-03T08:00:00Z"]}} }
+    ]
+  },
+  {
+    "says": "a level that was not typed keeps its unread stack and its old number, a typed one loses them",
+    "start": {"items": {"41002": [7, 0, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z", "coverage": "partial", "unresolved": [{"rank": 0, "stars": 2, "count": null, "material": "41002"}, {"rank": 1, "stars": 2, "count": null}], "carried": {"41002": [0, 0, 4], "30161": [12]}, "carried_at": "2026-11-20T08:00:00Z"},
+    "steps": [
+      { "at": "2026-12-02T08:00:00Z", "typed": {"41002": [8, null, null]},
+        "knows": {"41002": ["8", "some", "was 4"], "30161": ["was 12"]}, "complete": false,
+        "stored": {"items": {"41002": [8, 0, 0]}, "source": "manual", "updated_at": "2026-12-02T08:00:00Z", "unresolved": [{"rank": 0, "stars": 2, "count": null, "material": "41002"}, {"rank": 1, "stars": 2, "count": null}], "coverage": "partial", "carried": {"30161": [12], "41002": [0, 0, 4]}, "carried_at": "2026-11-20T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": false}], "edited": {"41002": ["2026-12-02T08:00:00Z", null, null]}} },
+      { "at": "2026-12-03T08:00:00Z", "typed": {"41002": [null, 0, 4]},
+        "knows": {"41002": ["8", "0", "4"], "30161": ["was 12"]}, "complete": false,
+        "stored": {"items": {"41002": [8, 0, 4]}, "source": "manual", "updated_at": "2026-12-03T08:00:00Z", "unresolved": [{"rank": 1, "stars": 2, "count": null}], "coverage": "partial", "carried": {"30161": [12]}, "carried_at": "2026-11-20T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": false}], "edited": {"41002": ["2026-12-02T08:00:00Z", "2026-12-03T08:00:00Z", "2026-12-03T08:00:00Z"]}} }
+    ]
+  },
+  {
+    "says": "a stack whose stars were not read may be at any level that is still open",
+    "start": {"items": {"41002": [7, 0, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z", "unresolved": [{"rank": 0, "stars": 0, "count": null, "material": "41002"}]},
+    "steps": [
+      { "at": "2026-12-02T08:00:00Z", "typed": {"41002": [null, 2, null]},
+        "knows": {"41002": ["7+", "2", "some"]}, "complete": true,
+        "stored": {"items": {"41002": [7, 2, 0]}, "source": "manual", "updated_at": "2026-12-02T08:00:00Z", "unresolved": [{"rank": 0, "stars": 1, "count": null, "material": "41002"}, {"rank": 0, "stars": 3, "count": null, "material": "41002"}], "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}], "edited": {"41002": [null, "2026-12-02T08:00:00Z", null]}} },
+      { "at": "2026-12-03T08:00:00Z", "read": {"41002": {"1": 9}},
+        "knows": {"41002": ["9", "2", "some"]}, "complete": true,
+        "stored": {"items": {"41002": [9, 2, 0]}, "source": "manual", "updated_at": "2026-12-03T08:00:00Z", "unresolved": [{"rank": 0, "stars": 3, "count": null, "material": "41002"}], "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}], "read_at": {"41002": ["2026-12-03T08:00:00Z", null, null]}, "edited": {"41002": [null, "2026-12-02T08:00:00Z", null]}} }
+    ]
+  },
+  {
+    "says": "after a whole look the levels of an ingredient it did not show are none",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"30161": [3]},
+        "knows": {"41002": ["0", "0", "0"]}, "complete": true,
+        "stored": {"items": {"30161": [3]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "typed": {"41002": [null, 5, null]},
+        "knows": {"41002": ["0", "5", "0"], "30161": ["3"]}, "complete": true,
+        "stored": {"items": {"30161": [3], "41002": [0, 5, 0]}, "source": "manual", "updated_at": "2026-12-02T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}], "edited": {"41002": [null, "2026-12-02T08:00:00Z", null]}} }
+    ]
+  },
+  {
+    "says": "all levels typed in replace what was recorded with another number of them",
+    "start": {"items": {"41002": [9]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"},
+    "steps": [
+      { "at": "2026-12-02T08:00:00Z", "typed": {"41002": [1, 2, 3]},
+        "knows": {"41002": ["1", "2", "3"]}, "complete": true,
+        "stored": {"items": {"41002": [1, 2, 3]}, "source": "manual", "updated_at": "2026-12-02T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}], "edited": {"41002": ["2026-12-02T08:00:00Z", "2026-12-02T08:00:00Z", "2026-12-02T08:00:00Z"]}} }
+    ]
+  },
+  {
+    "says": "an ingredient is taken out with everything that was not certain about it",
+    "start": {"items": {"41002": [8, 0, 0], "30161": [3]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z", "coverage": "partial", "unread_levels": {"41002": [3]}, "unresolved": [{"rank": 0, "stars": 2, "count": null, "material": "41002"}], "carried": {"41002": [0, 6, 0]}, "carried_at": "2026-11-20T08:00:00Z"},
+    "steps": [
+      { "at": "2026-12-02T08:00:00Z", "typed": {"41002": null},
+        "knows": {"41002": ["?", "?", "?"], "30161": ["3"]}, "complete": false,
+        "stored": {"items": {"30161": [3]}, "source": "manual", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": false}]} }
+    ]
+  },
+  {
+    "says": "a list of one ingredient settles the levels that were read in it",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "read": {"41002": {"2": 8}, "30161": {"0": 0}},
+        "knows": {"41002": ["?", "8", "?"], "30161": ["0"], "41006": ["?", "?", "?"]}, "complete": false,
+        "stored": {"items": {"30161": [0], "41002": [0, 8, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z", "coverage": "partial", "unread_levels": {"41002": [1, 3]}, "looks": []} },
+      { "at": "2026-12-02T08:00:00Z", "read": {"41002": {"1": 0}},
+        "knows": {"41002": ["0", "8", "?"]}, "complete": false,
+        "stored": {"items": {"30161": [0], "41002": [0, 8, 0]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "unread_levels": {"41002": [3]}, "looks": [], "read_at": {"30161": ["2026-12-01T08:00:00Z"], "41002": [null, "2026-12-01T08:00:00Z", null]}} },
+      { "at": "2026-12-03T08:00:00Z", "read": {"41002": {"3": 2}},
+        "knows": {"41002": ["0", "8", "2"]}, "times": {"41002": ["2026-12-02T08:00:00Z", "2026-12-01T08:00:00Z", "2026-12-03T08:00:00Z"]}, "complete": false,
+        "stored": {"items": {"30161": [0], "41002": [0, 8, 2]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z", "coverage": "partial", "looks": [], "read_at": {"30161": ["2026-12-01T08:00:00Z"], "41002": ["2026-12-02T08:00:00Z", "2026-12-01T08:00:00Z", null]}} }
+    ]
+  },
+  {
+    "says": "and does the same after a look that stopped half way, or a whole one",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [2, 7, 16]},
+        "knows": {"41006": ["0", "0", "0"]}, "complete": true,
+        "stored": {"items": {"41002": [2, 7, 16]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "look": "stove", "whole": false, "found": {},
+        "knows": {"41002": ["was 2", "was 7", "was 16"]}, "complete": false,
+        "stored": {"items": {}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "carried": {"41002": [2, 7, 16]}, "carried_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-03T08:00:00Z", "read": {"41002": {"1": 34}},
+        "knows": {"41002": ["34", "was 7", "was 16"]}, "complete": false,
+        "stored": {"items": {"41002": [34, 0, 0]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z", "coverage": "partial", "carried": {"41002": [0, 7, 16]}, "carried_at": "2026-12-01T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-02T08:00:00Z", "whole": false}], "read_at": {"41002": ["2026-12-03T08:00:00Z", null, null]}} },
+      { "at": "2026-12-04T08:00:00Z", "read": {"41002": {"2": 0, "3": 0}},
+        "knows": {"41002": ["34", "0", "0"]}, "complete": false,
+        "stored": {"items": {"41002": [34, 0, 0]}, "source": "scan", "updated_at": "2026-12-04T08:00:00Z", "coverage": "partial", "looks": [{"place": "stove", "at": "2026-12-02T08:00:00Z", "whole": false}], "read_at": {"41002": ["2026-12-03T08:00:00Z", "2026-12-04T08:00:00Z", "2026-12-04T08:00:00Z"]}} },
+      { "at": "2026-12-05T08:00:00Z", "look": "stove", "whole": true, "found": {},
+        "knows": {"41002": ["0", "0", "0"]}, "complete": true,
+        "stored": {"items": {}, "source": "scan", "updated_at": "2026-12-05T08:00:00Z"} },
+      { "at": "2026-12-06T08:00:00Z", "read": {"41002": {"1": 3}},
+        "knows": {"41002": ["3", "0", "0"]}, "complete": true,
+        "stored": {"items": {"41002": [3, 0, 0]}, "source": "scan", "updated_at": "2026-12-06T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-05T08:00:00Z", "whole": true}], "read_at": {"41002": ["2026-12-06T08:00:00Z", null, null]}} }
+    ]
+  },
+  {
+    "says": "what is used comes off the lowest level that has some, and never more than there was",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41012": [3, 0, 5], "30161": [12]},
+        "knows": {"41012": ["3", "0", "5"]}, "complete": true,
+        "stored": {"items": {"30161": [12], "41012": [3, 0, 5]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "used": {"41012": {"0": 4}}, "taken": {"41012": [3, 0, 1]},
+        "knows": {"41012": ["0", "0", "4"], "30161": ["12"]}, "times": {"41012": ["2026-12-01T08:00:00Z", "2026-12-01T08:00:00Z", "2026-12-01T08:00:00Z"]}, "complete": true,
+        "stored": {"items": {"30161": [12], "41012": [0, 0, 4]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-03T08:00:00Z", "used": {"41012": {"3": 1}},
+        "knows": {"41012": ["0", "0", "3"]}, "complete": true,
+        "stored": {"items": {"30161": [12], "41012": [0, 0, 3]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-04T08:00:00Z", "used": {"30161": {"0": 50}, "41006": {"0": 1}}, "taken": {"30161": [12]},
+        "knows": {"30161": ["0"], "41006": ["0", "0", "0"]}, "complete": true,
+        "stored": {"items": {"30161": [0], "41012": [0, 0, 3]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} }
+    ]
+  },
+  {
+    "says": "what may have been used is no longer surely there, and nobody knows more until somebody looks again",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 2, 0], "41012": [3, 0, 5], "30161": [3]},
+        "knows": {"41002": ["5", "2", "0"], "41012": ["3", "0", "5"], "30161": ["3"]}, "complete": true,
+        "stored": {"items": {"30161": [3], "41002": [5, 2, 0], "41012": [3, 0, 5]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "perhaps_used": {"41002": {"0": 2}, "41012": {"3": 1}, "30161": {"0": 5}, "41006": {"0": 1}},
+        "knows": {"41002": ["3+", "2+", "0"], "41012": ["3", "0", "4+"], "30161": ["some"], "41006": ["0", "0", "0"]}, "complete": true,
+        "stored": {"items": {"30161": [0], "41002": [3, 2, 0], "41012": [3, 0, 4]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z",
+                   "unresolved": [{"rank": 0, "stars": 1, "count": null, "material": "41002"}, {"rank": 0, "stars": 2, "count": null, "material": "41002"},
+                                  {"rank": 0, "stars": 3, "count": null, "material": "41012"}, {"rank": 0, "stars": 0, "count": null, "material": "30161"}]} },
+      { "at": "2026-12-03T08:00:00Z", "read": {"41002": {"1": 5, "2": 1}},
+        "knows": {"41002": ["5", "1", "0"], "41012": ["3", "0", "4+"]}, "complete": true,
+        "stored": {"items": {"30161": [0], "41002": [5, 1, 0], "41012": [3, 0, 4]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z",
+                   "unresolved": [{"rank": 0, "stars": 3, "count": null, "material": "41012"}, {"rank": 0, "stars": 0, "count": null, "material": "30161"}],
+                   "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}], "read_at": {"41002": ["2026-12-03T08:00:00Z", "2026-12-03T08:00:00Z", null]}} }
+    ]
+  },
+  {
+    "says": "what is used comes off the old numbers only when none stands, and those stay old",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41012": [3, 0, 5], "41002": [2, 0, 6], "30161": [12]},
+        "knows": {"41012": ["3", "0", "5"]}, "complete": true,
+        "stored": {"items": {"30161": [12], "41002": [2, 0, 6], "41012": [3, 0, 5]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "look": "stove", "whole": false, "found": {"41012": [0, 1, 0]},
+        "knows": {"41012": ["was 3", "1", "was 5"], "41002": ["was 2", "?", "was 6"]}, "complete": false,
+        "stored": {"items": {"41012": [0, 1, 0]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "carried": {"30161": [12], "41002": [2, 0, 6], "41012": [3, 0, 5]}, "carried_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-03T08:00:00Z", "used": {"41012": {"0": 5}}, "taken": {"41012": [0, 1, 0]},
+        "knows": {"41012": ["was 3", "0", "was 5"]}, "complete": false,
+        "stored": {"items": {"41012": [0, 0, 0]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "carried": {"30161": [12], "41002": [2, 0, 6], "41012": [3, 0, 5]}, "carried_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-04T08:00:00Z", "used": {"41002": {"0": 1}, "30161": {"0": 4}}, "taken": {"41002": [1, 0, 0], "30161": [4]},
+        "knows": {"41002": ["was 1", "?", "was 6"], "30161": ["was 8"]}, "times": {"41002": ["2026-12-01T08:00:00Z", null, "2026-12-01T08:00:00Z"]}, "complete": false,
+        "stored": {"items": {"41012": [0, 0, 0]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "carried": {"30161": [8], "41002": [1, 0, 6], "41012": [3, 0, 5]}, "carried_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-05T08:00:00Z", "used": {"41002": {"1": 9, "3": 1}},
+        "knows": {"41002": ["?", "?", "was 5"]}, "complete": false,
+        "stored": {"items": {"41012": [0, 0, 0]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "carried": {"30161": [8], "41002": [0, 0, 5], "41012": [3, 0, 5]}, "carried_at": "2026-12-01T08:00:00Z"} }
+    ]
+  },
+  {
+    "says": "a stack at the stove that nobody recognized may be any ingredient of its colour and stars, or more of one that was counted",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 0, 0]}, "unread": [{"rank": 0, "stars": 1, "count": null}],
+        "knows": {"41002": ["5+", "0", "0"], "41006": ["?", "0", "0"], "41001": ["0", "0", "0"], "30161": ["0"]}, "complete": true,
+        "stored": {"items": {"41002": [5, 0, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z", "unresolved": [{"rank": 0, "stars": 1, "count": null}]} },
+      { "at": "2026-12-02T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 0, 0]}, "unread": [{"rank": null, "stars": 0, "count": null}],
+        "knows": {"41002": ["5+", "?", "?"], "41006": ["?", "?", "?"], "41001": ["?", "?", "?"], "30161": ["?"]}, "complete": true,
+        "stored": {"items": {"41002": [5, 0, 0]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "unresolved": [{"rank": null, "stars": 0, "count": null}]} },
+      { "at": "2026-12-03T08:00:00Z", "look": "creatures", "whole": true, "found": {"41002": [5, 0, 0]},
+        "knows": {"41002": ["5", "0", "0"], "41006": ["0", "0", "0"], "41001": ["0", "0", "0"], "30161": ["?"]}, "complete": true,
+        "stored": {"items": {"41002": [5, 0, 0]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z", "unresolved": [{"rank": null, "stars": 0, "count": null}], "looks": [{"place": "stove", "at": "2026-12-02T08:00:00Z", "whole": true}, {"place": "creatures", "at": "2026-12-03T08:00:00Z", "whole": true}]} },
+      { "at": "2026-12-04T08:00:00Z", "look": "planting", "whole": true, "found": {},
+        "knows": {"41006": ["0", "0", "0"], "30161": ["0"]}, "complete": true,
+        "stored": {"items": {"41002": [5, 0, 0]}, "source": "scan", "updated_at": "2026-12-04T08:00:00Z", "looks": [{"place": "creatures", "at": "2026-12-03T08:00:00Z", "whole": true}, {"place": "planting", "at": "2026-12-04T08:00:00Z", "whole": true}]} }
+    ]
+  },
+  {
+    "says": "an ingredient that was seen, but not its number, is there, as far as the last look can tell",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41006": [2, 0, 0]}, "unread": [{"rank": 0, "stars": 2, "count": null, "material": "41002"}],
+        "knows": {"41002": ["0", "some", "0"], "41006": ["2", "0", "0"]}, "complete": true,
+        "stored": {"items": {"41006": [2, 0, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z", "unresolved": [{"rank": 0, "stars": 2, "count": null, "material": "41002"}]} },
+      { "at": "2026-12-02T08:00:00Z", "read": {"41002": {"2": 3}},
+        "knows": {"41002": ["0", "3", "0"]}, "times": {"41002": ["2026-12-01T08:00:00Z", "2026-12-02T08:00:00Z", "2026-12-01T08:00:00Z"]}, "complete": true,
+        "stored": {"items": {"41002": [0, 3, 0], "41006": [2, 0, 0]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}], "read_at": {"41002": [null, "2026-12-02T08:00:00Z", null]}} },
+      { "at": "2026-12-03T08:00:00Z", "look": "creatures", "whole": false, "found": {"41006": [2, 0, 0]}, "unread": [{"rank": 0, "stars": 1, "count": null, "material": "41002"}],
+        "knows": {"41002": ["some", "was 3", "?"]}, "times": {"41002": ["2026-12-03T08:00:00Z", "2026-12-02T08:00:00Z", null]}, "complete": false,
+        "stored": {"items": {"41006": [2, 0, 0]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z", "unresolved": [{"rank": 0, "stars": 1, "count": null, "material": "41002"}], "coverage": "partial", "carried": {"41002": [0, 3, 0]}, "carried_at": "2026-12-02T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}, {"place": "creatures", "at": "2026-12-03T08:00:00Z", "whole": false}]} },
+      { "at": "2026-12-04T08:00:00Z", "look": "stove", "whole": false, "found": {"41006": [2, 0, 0]},
+        "knows": {"41002": ["?", "was 3", "?"]}, "complete": false,
+        "stored": {"items": {"41006": [2, 0, 0]}, "source": "scan", "updated_at": "2026-12-04T08:00:00Z", "coverage": "partial", "carried": {"41002": [0, 3, 0]}, "carried_at": "2026-12-02T08:00:00Z"} },
+      { "at": "2026-12-05T08:00:00Z", "look": "creatures", "whole": true, "found": {},
+        "knows": {"41002": ["0", "0", "0"], "41006": ["0", "0", "0"]}, "complete": false,
+        "stored": {"items": {}, "source": "scan", "updated_at": "2026-12-05T08:00:00Z", "coverage": "partial", "looks": [{"place": "stove", "at": "2026-12-04T08:00:00Z", "whole": false}, {"place": "creatures", "at": "2026-12-05T08:00:00Z", "whole": true}]} }
+    ]
+  },
+  {
+    "says": "a file of an older version keeps its meaning",
+    "start": {"items": {"41002": [34, 0, 0], "30161": [3]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "unread_levels": {"41002": [2]}, "carried": {"41002": [0, 0, 16], "50195": [4]}, "carried_at": "2026-12-01T08:00:00Z"},
+    "steps": [
+      { "at": "2026-12-03T08:00:00Z", "used": {"30161": {"0": 1}}, "taken": {"30161": [1]},
+        "knows": {"41002": ["34", "?", "was 16"], "30161": ["2"], "50195": ["was 4"], "41006": ["?", "?", "?"]}, "times": {"41002": ["2026-12-02T08:00:00Z", null, "2026-12-01T08:00:00Z"], "50195": ["2026-12-01T08:00:00Z"]}, "complete": false,
+        "stored": {"items": {"30161": [2], "41002": [34, 0, 0]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "unread_levels": {"41002": [2]}, "carried": {"41002": [0, 0, 16], "50195": [4]}, "carried_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-04T08:00:00Z", "look": "creatures", "whole": true, "found": {"41002": [30, 0, 0]},
+        "knows": {"41002": ["30", "0", "0"], "41006": ["0", "0", "0"], "30161": ["2"], "50195": ["was 4"], "50130": ["?"]}, "times": {"30161": ["2026-12-02T08:00:00Z"], "50195": ["2026-12-01T08:00:00Z"]}, "complete": false,
+        "stored": {"items": {"30161": [2], "41002": [30, 0, 0]}, "source": "scan", "updated_at": "2026-12-04T08:00:00Z", "coverage": "partial", "carried": {"50195": [4]}, "carried_at": "2026-12-01T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-02T08:00:00Z", "whole": false}, {"place": "creatures", "at": "2026-12-04T08:00:00Z", "whole": true}]} }
+    ]
+  },
+  {
+    "says": "and so does one without any time, also where it carries numbers it calls complete",
+    "start": {"items": {"41002": [1, 0, 2]}, "source": "manual", "updated_at": null, "carried": {"30161": [7]}},
+    "steps": [
+      { "at": "2026-12-02T08:00:00Z", "used": {"41002": {"3": 1}},
+        "knows": {"41002": ["1", "0", "1"], "30161": ["0"], "41006": ["0", "0", "0"]}, "complete": true,
+        "stored": {"items": {"41002": [1, 0, 1]}, "source": "manual", "updated_at": null} }
+    ]
+  },
+  {
+    "says": "what an older version of the agent changed in a file with looks counts, and the looks still do",
+    "start": {"items": {"41002": [7, 0, 0], "30161": [2]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z", "coverage": "partial", "unread_levels": {"41002": [2, 3]}, "looks": [{"place": "creatures", "at": "2026-12-02T08:00:00Z", "whole": true}], "read_at": {"30161": ["2026-12-01T08:00:00Z"]}},
+    "steps": [
+      { "at": "2026-12-02T08:00:00Z", "used": {"41002": {"1": 1}},
+        "knows": {"41002": ["6", "0", "0"], "41006": ["0", "0", "0"], "30161": ["2"], "50130": ["?"]}, "times": {"30161": ["2026-12-01T08:00:00Z"]}, "complete": false,
+        "stored": {"items": {"30161": [2], "41002": [6, 0, 0]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z", "coverage": "partial", "unread_levels": {"41002": [2, 3]}, "looks": [{"place": "creatures", "at": "2026-12-02T08:00:00Z", "whole": true}], "read_at": {"30161": ["2026-12-01T08:00:00Z"]}} }
+    ]
+  },
+  {
+    "says": "a number typed in while a look was under way is newer than what it read or could not read, one typed in before it is not",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 0, 0], "30161": [7], "50195": [3]},
+        "knows": {"41002": ["5", "0", "0"], "30161": ["7"], "50195": ["3"]}, "complete": true,
+        "stored": {"items": {"30161": [7], "41002": [5, 0, 0], "50195": [3]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:01:00Z", "typed": {"30161": [3], "41002": [null, 4, null], "50130": [7]},
+        "knows": {"41002": ["5", "4", "0"], "30161": ["3"], "50195": ["3"], "50130": ["7"]}, "complete": true,
+        "stored": {"items": {"30161": [3], "41002": [5, 4, 0], "50130": [7], "50195": [3]}, "source": "manual", "updated_at": "2026-12-02T08:01:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}], "edited": {"30161": ["2026-12-02T08:01:00Z"], "41002": [null, "2026-12-02T08:01:00Z", null], "50130": ["2026-12-02T08:01:00Z"]}} },
+      { "since": "2026-12-02T08:00:30Z", "at": "2026-12-02T08:02:00Z", "look": "stove", "whole": true, "found": {"41002": [6, 1, 2], "30161": [5]}, "unread": [{"rank": 0, "stars": 0, "count": null, "material": "50130"}],
+        "knows": {"41002": ["6", "4", "2"], "30161": ["3"], "50195": ["0"], "50130": ["7"]}, "times": {"41002": ["2026-12-02T08:02:00Z", "2026-12-02T08:01:00Z typed", "2026-12-02T08:02:00Z"], "30161": ["2026-12-02T08:01:00Z typed"], "50130": ["2026-12-02T08:01:00Z typed"]}, "complete": true,
+        "stored": {"items": {"30161": [3], "41002": [6, 4, 2], "50130": [7]}, "source": "scan", "updated_at": "2026-12-02T08:02:00Z", "edited": {"30161": ["2026-12-02T08:01:00Z"], "41002": [null, "2026-12-02T08:01:00Z", null], "50130": ["2026-12-02T08:01:00Z"]}} },
+      { "since": "2026-12-03T08:00:00Z", "at": "2026-12-03T08:02:00Z", "look": "stove", "whole": true, "found": {"41002": [6, 1, 2], "30161": [5]},
+        "knows": {"41002": ["6", "1", "2"], "30161": ["5"], "50130": ["0"]}, "complete": true,
+        "stored": {"items": {"30161": [5], "41002": [6, 1, 2]}, "source": "scan", "updated_at": "2026-12-03T08:02:00Z"} }
+    ]
+  },
+  {
+    "says": "what was taken out while a look was under way stays out, and keeps the time of its reading; what was taken out before it counts for nothing",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 1, 0], "30161": [7], "50195": [3]},
+        "knows": {"41002": ["5", "1", "0"], "30161": ["7"], "50195": ["3"]}, "complete": true,
+        "stored": {"items": {"30161": [7], "41002": [5, 1, 0], "50195": [3]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:01:00Z", "used": {"41002": {"0": 2}, "30161": {"0": 7}}, "taken": {"41002": [2, 0, 0], "30161": [7]},
+        "knows": {"41002": ["3", "1", "0"], "30161": ["0"], "50195": ["3"]}, "complete": true,
+        "stored": {"items": {"30161": [0], "41002": [3, 1, 0], "50195": [3]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "since": "2026-12-02T08:00:30Z", "at": "2026-12-02T08:02:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 2, 0], "30161": [7], "50195": [4]},
+        "knows": {"41002": ["3", "2", "0"], "30161": ["0"], "50195": ["4"]}, "times": {"41002": ["2026-12-01T08:00:00Z", "2026-12-02T08:02:00Z", "2026-12-02T08:02:00Z"], "30161": ["2026-12-01T08:00:00Z"]}, "complete": true,
+        "stored": {"items": {"30161": [0], "41002": [3, 2, 0], "50195": [4]}, "source": "scan", "updated_at": "2026-12-02T08:02:00Z", "read_at": {"30161": ["2026-12-01T08:00:00Z"], "41002": ["2026-12-01T08:00:00Z", null, null]}} },
+      { "since": "2026-12-03T08:00:00Z", "at": "2026-12-03T08:02:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 2, 0], "30161": [7]},
+        "knows": {"41002": ["5", "2", "0"], "30161": ["7"], "50195": ["0"]}, "complete": true,
+        "stored": {"items": {"30161": [7], "41002": [5, 2, 0]}, "source": "scan", "updated_at": "2026-12-03T08:02:00Z"} }
+    ]
+  },
+  {
+    "says": "what was taken off the list while a look was under way stays off it, and an old number says nothing against what the look read",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 0, 0], "30161": [7]},
+        "knows": {"41002": ["5", "0", "0"], "30161": ["7"]}, "complete": true,
+        "stored": {"items": {"30161": [7], "41002": [5, 0, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "look": "stove", "whole": false, "found": {"41002": [5, 0, 0]},
+        "knows": {"41002": ["5", "0", "0"], "30161": ["was 7"]}, "complete": false,
+        "stored": {"items": {"41002": [5, 0, 0]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "carried": {"30161": [7]}, "carried_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-03T08:01:00Z", "used": {"30161": {"0": 1}}, "taken": {"30161": [1]},
+        "knows": {"41002": ["5", "0", "0"], "30161": ["was 6"]}, "complete": false,
+        "stored": {"items": {"41002": [5, 0, 0]}, "source": "scan", "updated_at": "2026-12-02T08:00:00Z", "coverage": "partial", "carried": {"30161": [6]}, "carried_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-03T08:01:30Z", "typed": {"41002": null},
+        "knows": {"41002": ["?", "?", "?"], "30161": ["was 6"]}, "complete": false,
+        "stored": {"items": {}, "source": "manual", "updated_at": "2026-12-03T08:01:30Z", "coverage": "partial", "carried": {"30161": [6]}, "carried_at": "2026-12-01T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-02T08:00:00Z", "whole": false}]} },
+      { "since": "2026-12-03T08:00:30Z", "at": "2026-12-03T08:02:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 0, 0], "30161": [9]},
+        "knows": {"41002": ["0", "0", "0"], "30161": ["9"]}, "complete": true,
+        "stored": {"items": {"30161": [9]}, "source": "scan", "updated_at": "2026-12-03T08:02:00Z"} }
+    ]
+  },
+  {
+    "says": "what a gift took goes back, also after some of the rest was used and another level was read",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 1, 0], "30161": [3]},
+        "knows": {"41002": ["5", "1", "0"], "30161": ["3"]}, "complete": true,
+        "stored": {"items": {"30161": [3], "41002": [5, 1, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "gift": {"tika": {"41002": 2, "30161": 9}},
+        "knows": {"41002": ["3", "1", "0"], "30161": ["0"]}, "times": {"41002": ["2026-12-01T08:00:00Z", "2026-12-01T08:00:00Z", "2026-12-01T08:00:00Z"]}, "complete": true,
+        "stored": {"items": {"30161": [0], "41002": [3, 1, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z",
+          "given": {"30161": {"tika": {"counts": [3], "unread": 0}}, "41002": {"tika": {"counts": [2, 0, 0], "unread": 0}}}} },
+      { "at": "2026-12-03T08:00:00Z", "used": {"41002": {"1": 1}},
+        "knows": {"41002": ["2", "1", "0"], "30161": ["0"]}, "complete": true,
+        "stored": {"items": {"30161": [0], "41002": [2, 1, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z",
+          "given": {"30161": {"tika": {"counts": [3], "unread": 0}}, "41002": {"tika": {"counts": [2, 0, 0], "unread": 0}}}} },
+      { "at": "2026-12-04T08:00:00Z", "read": {"41002": {"2": 4}, "30161": {"0": 6}},
+        "knows": {"41002": ["2", "4", "0"], "30161": ["6"]}, "complete": true,
+        "stored": {"items": {"30161": [6], "41002": [2, 4, 0]}, "source": "scan", "updated_at": "2026-12-04T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}],
+          "read_at": {"30161": ["2026-12-04T08:00:00Z"], "41002": [null, "2026-12-04T08:00:00Z", null]}, "given": {"41002": {"tika": {"counts": [2, 0, 0], "unread": 0}}}} },
+      { "at": "2026-12-05T08:00:00Z", "undone": "tika",
+        "knows": {"41002": ["4", "4", "0"], "30161": ["6"]}, "complete": true,
+        "stored": {"items": {"30161": [6], "41002": [4, 4, 0]}, "source": "scan", "updated_at": "2026-12-04T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}],
+          "read_at": {"30161": ["2026-12-04T08:00:00Z"], "41002": [null, "2026-12-04T08:00:00Z", null]}} }
+    ]
+  },
+  {
+    "says": "a stack that nobody could count stays one when some of it was given away, and that is remembered until somebody counts it",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 0, 0]},
+        "unread": [{"rank": 0, "stars": 2, "count": null, "material": "41002"}, {"rank": 0, "stars": 0, "count": null, "material": "30161"}],
+        "knows": {"41002": ["5", "some", "0"], "30161": ["some"]}, "complete": true,
+        "stored": {"items": {"41002": [5, 0, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z",
+          "unresolved": [{"rank": 0, "stars": 0, "count": null, "material": "30161"}, {"rank": 0, "stars": 2, "count": null, "material": "41002"}]} },
+      { "at": "2026-12-02T08:00:00Z", "gift": {"tika": {"41002": 6, "30161": 1}},
+        "knows": {"41002": ["0", "some", "0"], "30161": ["some"]}, "complete": true,
+        "stored": {"items": {"41002": [0, 0, 0]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z",
+          "unresolved": [{"rank": 0, "stars": 0, "count": null, "material": "30161"}, {"rank": 0, "stars": 2, "count": null, "material": "41002"}],
+          "given": {"30161": {"tika": {"counts": [], "unread": 1}}, "41002": {"tika": {"counts": [5, 0, 0], "unread": 1}}}, "used": {"30161": 1, "41002": 1}} },
+      { "at": "2026-12-03T08:00:00Z", "read": {"41002": {"2": 3}},
+        "knows": {"41002": ["0", "3", "0"], "30161": ["some"]}, "complete": true,
+        "stored": {"items": {"41002": [0, 3, 0]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z",
+          "unresolved": [{"rank": 0, "stars": 0, "count": null, "material": "30161"}], "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}],
+          "read_at": {"41002": [null, "2026-12-03T08:00:00Z", null]},
+          "given": {"30161": {"tika": {"counts": [], "unread": 1}}, "41002": {"tika": {"counts": [5, 0, 0], "unread": 0}}}, "used": {"30161": 1}} },
+      { "at": "2026-12-04T08:00:00Z", "gift": {"yunguo": {"30161": 1}},
+        "knows": {"41002": ["0", "3", "0"], "30161": ["some"]}, "complete": true,
+        "stored": {"items": {"41002": [0, 3, 0]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z",
+          "unresolved": [{"rank": 0, "stars": 0, "count": null, "material": "30161"}], "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}],
+          "read_at": {"41002": [null, "2026-12-03T08:00:00Z", null]},
+          "given": {"30161": {"tika": {"counts": [], "unread": 1}, "yunguo": {"counts": [], "unread": 1}}, "41002": {"tika": {"counts": [5, 0, 0], "unread": 0}}}, "used": {"30161": 2}} },
+      { "at": "2026-12-05T08:00:00Z", "undone": "tika",
+        "knows": {"41002": ["5", "3", "0"], "30161": ["some"]}, "complete": true,
+        "stored": {"items": {"41002": [5, 3, 0]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z",
+          "unresolved": [{"rank": 0, "stars": 0, "count": null, "material": "30161"}], "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}],
+          "read_at": {"41002": [null, "2026-12-03T08:00:00Z", null]}, "given": {"30161": {"yunguo": {"counts": [], "unread": 1}}}, "used": {"30161": 1}} },
+      { "at": "2026-12-06T08:00:00Z", "read": {"30161": {"0": 4}},
+        "knows": {"41002": ["5", "3", "0"], "30161": ["4"]}, "complete": true,
+        "stored": {"items": {"30161": [4], "41002": [5, 3, 0]}, "source": "scan", "updated_at": "2026-12-06T08:00:00Z", "looks": [{"place": "stove", "at": "2026-12-01T08:00:00Z", "whole": true}],
+          "read_at": {"30161": ["2026-12-06T08:00:00Z"], "41002": [null, "2026-12-03T08:00:00Z", null]}} }
+    ]
+  },
+  {
+    "says": "what a gift took goes back to an old number as well: it is the one it was taken of, and nobody has counted it anew",
+    "steps": [
+      { "at": "2026-12-01T08:00:00Z", "look": "stove", "whole": true, "found": {"41002": [5, 0, 0], "50195": [4]},
+        "knows": {"41002": ["5", "0", "0"], "50195": ["4"]}, "complete": true,
+        "stored": {"items": {"41002": [5, 0, 0], "50195": [4]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z"} },
+      { "at": "2026-12-02T08:00:00Z", "gift": {"tika": {"41002": 2, "50195": 1}},
+        "knows": {"41002": ["3", "0", "0"], "50195": ["3"]}, "complete": true,
+        "stored": {"items": {"41002": [3, 0, 0], "50195": [3]}, "source": "scan", "updated_at": "2026-12-01T08:00:00Z",
+          "given": {"41002": {"tika": {"counts": [2, 0, 0], "unread": 0}}, "50195": {"tika": {"counts": [1], "unread": 0}}}} },
+      { "at": "2026-12-03T08:00:00Z", "look": "stove", "whole": false, "found": {"50195": [3]},
+        "knows": {"41002": ["was 3", "?", "?"], "50195": ["3"]}, "times": {"41002": ["2026-12-01T08:00:00Z", null, null]}, "complete": false,
+        "stored": {"items": {"50195": [3]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z", "coverage": "partial", "carried": {"41002": [3, 0, 0]}, "carried_at": "2026-12-01T08:00:00Z",
+          "given": {"41002": {"tika": {"counts": [2, 0, 0], "unread": 0}}}} },
+      { "at": "2026-12-04T08:00:00Z", "undone": "tika",
+        "knows": {"41002": ["was 5", "?", "?"], "50195": ["3"]}, "times": {"41002": ["2026-12-01T08:00:00Z", null, null]}, "complete": false,
+        "stored": {"items": {"50195": [3]}, "source": "scan", "updated_at": "2026-12-03T08:00:00Z", "coverage": "partial", "carried": {"41002": [5, 0, 0]}, "carried_at": "2026-12-01T08:00:00Z"} }
+    ]
+  }
+]

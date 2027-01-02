@@ -1,0 +1,136 @@
+{
+  "entry": "MaaPetit_AlbumScanNext",
+  "params": {
+    "session": "0123456789abcdef0123456789abcdef",
+    "speed": 1,
+    "tabs": [
+      "fish", "land", "star", "crop", "flower", "dishes",
+      "furniture-living", "furniture-functional", "furniture-interior", "furniture-decor", "furniture-plants", "furniture-outdoor", "furniture-other",
+      "clothing-one-pieces", "clothing-tops", "clothing-bottoms", "clothing-socks", "clothing-shoes", "clothing-accessories", "clothing-hair",
+      "clothing-brows", "clothing-eyes", "clothing-tools"
+    ],
+    "known_counts": { "fish": { "owned": 1, "total": 139 }, "land": { "owned": 0, "total": 96 }, "star": { "owned": 0, "total": 82 } }
+  },
+  "file": "album-sync.json",
+  "read": ["GET /scan-report?report=album-sync&session=0123456789abcdef0123456789abcdef"],
+  "runs": [
+    {
+      "report": {
+        "session": "0123456789abcdef0123456789abcdef",
+        "status": "succeeded",
+        "lines": ["扫描完成，正在匹配手册。"],
+        "account": "CN:500000001",
+        "account_certain": true,
+        "started_at": "2026-12-25T00:00:00Z",
+        "results": {
+          "fish": { "count": 2, "total": 139, "names": ["草鱼", "三色锦鲤"], "whole": true },
+          "star": { "count": 1, "total": 82, "names": ["豆形拳蟹"], "whole": true },
+          "crop": { "count": 1, "total": 90, "names": ["番茄"], "whole": true },
+          "flower": { "count": 1, "total": 90, "names": ["白百合"], "whole": true },
+          "dishes": { "count": 0, "total": 165, "names": [], "whole": true },
+          "furniture-living": { "count": 1, "total": 90, "names": ["灿烂月亮椅"], "whole": true },
+          "furniture-functional": { "count": 0, "total": 90, "names": [], "whole": true },
+          "furniture-interior": { "count": 0, "total": 90, "names": [], "whole": true },
+          "furniture-decor": { "count": 0, "total": 90, "names": [], "whole": true },
+          "furniture-plants": { "count": 0, "total": 90, "names": [], "whole": true },
+          "furniture-outdoor": { "count": 0, "total": 90, "names": [], "whole": true },
+          "furniture-other": { "count": 0, "total": 90, "names": [], "whole": true },
+          "clothing-one-pieces": { "count": 0, "total": 90, "names": [], "whole": true },
+          "clothing-tops": { "count": 0, "total": 90, "names": [], "whole": true },
+          "clothing-bottoms": { "count": 0, "total": 90, "names": [], "whole": true },
+          "clothing-socks": { "count": 0, "total": 90, "names": [], "whole": true },
+          "clothing-shoes": { "count": 0, "total": 90, "names": [], "whole": true },
+          "clothing-accessories": { "count": 1, "total": 90, "names": ["露草斗笠"], "whole": true },
+          "clothing-hair": { "count": 0, "total": 90, "names": [], "whole": true },
+          "clothing-brows": { "count": 0, "total": 90, "names": [], "whole": true },
+          "clothing-eyes": { "count": 0, "total": 90, "names": [], "whole": true },
+          "clothing-tools": { "count": 0, "total": 90, "names": [], "whole": true }
+        },
+        "skipped": { "land": 0 }
+      },
+      "host": [
+        {
+          "found": [
+            "config/marks/CN/500000001.json",
+            { "schema_version": 1, "marks": { "creature": { "41003": "2026-12-24T00:00:00Z" } }, "whole": { "creature": true }, "updated_at": "2026-12-24T00:00:00Z" }
+          ],
+          "asked": [
+            ["GET /account-record?record=marks"],
+            ["GET /account-record?record=marks&accountKey=CN%3A500000001&toChange=true"]
+          ],
+          "answers": {
+            "account_key": "CN:500000001",
+            "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+            "marks": { "creature": { "41003": "2026-12-24T00:00:00Z" } },
+            "whole": { "creature": true },
+            "old_lists": {}
+          }
+        },
+        {
+          "asked": [["GET /account-record?record=cooking&accountKey=CN%3A500000001&toChange=true"]],
+          "answers": {
+            "account_key": "CN:500000001",
+            "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+            "cooking_level": null, "recipes": {}, "collected_recipes": null
+          }
+        },
+        {
+          "asked": [
+            [
+              "POST /account-record",
+              {
+                "record": "marks",
+                "accountKey": "CN:500000001",
+                "changes": {
+                  "seen": { "creature": ["41001", "41002", "43001"], "crop": ["30220"], "furniture": ["1383"], "clothing": ["60313"] },
+                  "whole": { "crop": true }
+                }
+              }
+            ]
+          ],
+          "answers": {
+            "account_key": "CN:500000001",
+            "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+            "marks": {
+              "creature": { "41001": "2026-12-25T00:00:00Z", "41002": "2026-12-25T00:00:00Z", "41003": "2026-12-24T00:00:00Z", "43001": "2026-12-25T00:00:00Z" },
+              "crop": { "30220": "2026-12-25T00:00:00Z" },
+              "furniture": { "1383": "2026-12-25T00:00:00Z" },
+              "clothing": { "60313": "2026-12-25T00:00:00Z" }
+            },
+            "whole": { "creature": true, "crop": true, "furniture": false, "clothing": false },
+            "old_lists": {}
+          },
+          "tells": ["account-record-changed"]
+        }
+      ]
+    },
+    {
+      "report": {
+        "session": "0123456789abcdef0123456789abcdef",
+        "status": "succeeded",
+        "lines": ["扫描完成，正在匹配手册。"],
+        "account": "CN:500000001",
+        "account_certain": true,
+        "started_at": "2026-12-25T00:00:00Z",
+        "results": {},
+        "skipped": { "fish": 1, "land": 0, "star": 0 }
+      },
+      "host": [
+        {
+          "found": [
+            "config/marks/CN/500000001.json",
+            { "schema_version": 1, "marks": { "creature": { "41003": "2026-12-24T00:00:00Z" } }, "whole": { "creature": true }, "updated_at": "2026-12-24T00:00:00Z" }
+          ],
+          "asked": [["GET /account-record?record=marks"]],
+          "answers": {
+            "account_key": "CN:500000001",
+            "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+            "marks": { "creature": { "41003": "2026-12-24T00:00:00Z" } },
+            "whole": { "creature": true },
+            "old_lists": {}
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "entry": "MaaPetit_NeighborScan",
+  "params": { "session": "0123456789abcdef0123456789abcdef" },
+  "file": "neighbor-scan.json",
+  "read": ["GET /scan-report?report=neighbor-scan&session=0123456789abcdef0123456789abcdef"],
+  "runs": [
+    {
+      "report": {
+        "session": "0123456789abcdef0123456789abcdef",
+        "status": "succeeded",
+        "lines": ["友邻喜好扫描完成"],
+        "account": "CN:500000001",
+        "account_certain": true,
+        "started_at": "2026-12-25T00:00:00Z",
+        "kept": null,
+        "results": {
+          "heyu": { "love": { "2010075": false, "2289": true }, "like": { "#白色": true }, "dislike": { "#荤菜": false } },
+          "yunguo": { "love": { "30109": true } }
+        },
+        "settled": { "heyu": true, "harpeno": false }
+      },
+      "kept": { "outcome": "saved", "account": "CN:500000001", "in_use": true, "unsaved": [] },
+      "host": [
+        {
+          "asked": [
+            ["GET /account-record?record=neighbors"]
+          ],
+          "answers": {
+            "account_key": "CN:500000001",
+            "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+            "found": {
+              "heyu": { "love": { "2010075": false, "2289": true }, "like": { "#白色": true }, "dislike": { "#荤菜": false } },
+              "yunguo": { "love": { "30109": true } }
+            },
+            "settled": { "heyu": true, "harpeno": false },
+            "sent": {}
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -419,3 +419,25 @@ def test_tree_settings_round_trip_and_clamp(tmp_path: Path) -> None:
 def test_tree_hotkeys_default_empty() -> None:
     hk = AppConfig().hotkeys
     assert hk.chop_trees == "" and hk.pickup_drops == ""
+
+
+def test_recipe_and_hybrid_settings_round_trip_and_clamp(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    cfg = AppConfig()
+    cfg.recipes.plan, cfg.recipes.value_fruit, cfg.recipes.max_stars = "天然沙拉*5\n时鱼汤*0", "bred", 2
+    cfg.hybrid.layout, cfg.hybrid.layout_rows, cfg.hybrid.layout_cols = ["粉月季", "", "#", ""], 2, 2
+    cfg.save(path)
+    loaded = AppConfig.load(path)
+    assert loaded.recipes == cfg.recipes and loaded.hybrid == cfg.hybrid
+    path.write_text(
+        '{"recipes": {"max_quality": "rainbow", "max_stars": 9, "plan": 3}, "hybrid": {"rows": 99, "model": "m9"}}',
+        encoding="utf-8",
+    )
+    loaded = AppConfig.load(path)
+    assert (loaded.recipes.max_quality, loaded.recipes.max_stars, loaded.recipes.plan) == ("blue", 3, "")
+    assert (loaded.hybrid.rows, loaded.hybrid.model) == (15, "m3")
+
+
+def test_recipe_and_hybrid_hotkeys_default_empty() -> None:
+    hk = AppConfig().hotkeys
+    assert hk.recipe_plan == hk.value_cook == hk.flower_place == ""

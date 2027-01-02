@@ -79,7 +79,20 @@ class EngineStatus:
 
 # 自动砍树和边走边钓一样在自己的线程里跑、同时只能跑一个，共用一套开始 / 停下
 TREE_LABELS = {"tree": "自动砍树", "tree_pickup": "拾取砍树掉落物"}
-PATROL_LABELS = {"coastal": "海岸巡逻钓鱼", "bazaar": "星空街市绕桥钓鱼", "pond": "鱼塘巡逻钓鱼"} | TREE_LABELS
+# 做菜、扫描、摆花（petit/jobs.py）也走这一套
+PETIT_LABELS = {
+    "recipe_plan": "按菜谱清单做菜",
+    "recipe_one": "做选中的菜",
+    "recipe_explore": "自动探索菜谱",
+    "value_cook": "凑整做菜",
+    "recipe_scan": "扫描菜谱",
+    "bag_scan": "扫描食材库存",
+    "flower_scan": "扫描花卉库存",
+    "flower_place": "自动摆花",
+}
+PATROL_LABELS = (
+    {"coastal": "海岸巡逻钓鱼", "bazaar": "星空街市绕桥钓鱼", "pond": "鱼塘巡逻钓鱼"} | TREE_LABELS | PETIT_LABELS
+)
 
 
 class _PatrolIO:
@@ -113,6 +126,21 @@ class _PatrolIO:
     def left_up(self) -> None:
         self.sink.left_up()
 
+    def right_down(self) -> bool:
+        return self.sink.right_down()
+
+    def right_up(self) -> None:
+        self.sink.right_up()
+
+    def wheel(self, delta: int) -> bool:
+        return self.sink.wheel(delta)
+
+    def cursor(self) -> tuple[int, int] | None:
+        return self.sink.cursor()
+
+    def press_cancel(self, vk: int) -> bool:
+        return self.sink.press_cancel(vk)
+
     def click(self, x: int, y: int) -> bool:
         return self.sink.click(x, y)
 
@@ -141,6 +169,10 @@ def _make_patrol(
         from betterpp.tree.job import CHOP, PICKUP, TreeJob
 
         return TreeJob(config.tree, io, should_stop, log, reader, mode=CHOP if mode == "tree" else PICKUP)
+    if mode in PETIT_LABELS:
+        from betterpp.petit.jobs import PetitJob
+
+        return PetitJob(mode, config.recipes, config.hybrid, io, should_stop, log, reader)
     fish = config.fish
     find_text = reader.find if reader is not None else None
     if mode == "coastal":
@@ -1005,8 +1037,8 @@ class Engine(threading.Thread):
         self._patrol_thread.start()
 
     def _grab_for(self, mode: str) -> Callable[[], np.ndarray | None]:
-        """砍树要一帧接一帧地看脚下的路，不顺便找焕彩（钓不到鱼，只会拖慢）。"""
-        return self._daily_capture if mode in TREE_LABELS else self._patrol_capture
+        """砍树要一帧接一帧地看脚下的路，不顺便找焕彩（钓不到鱼，只会拖慢）；做菜、摆花也用不着。"""
+        return self._daily_capture if mode in TREE_LABELS or mode in PETIT_LABELS else self._patrol_capture
 
     def _patrol_name(self) -> str:
         """正在跑的那一种的名字（提示「正在…，先停下」用）。"""
@@ -1127,6 +1159,8 @@ class Engine(threading.Thread):
             "pond": patrol("pond"),
             "tree": patrol("tree"),
             "tree_pickup": patrol("tree_pickup"),
+            "recipe_plan": patrol("recipe_plan"),
+            "value_cook": patrol("value_cook"),
             "fish": lambda: AutoFish(
                 cfg.fish,
                 sink,

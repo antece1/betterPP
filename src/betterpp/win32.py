@@ -330,6 +330,8 @@ KEYEVENTF_UNICODE = 0x0004
 MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
 MOUSEEVENTF_WHEEL = 0x0800
 WHEEL_DELTA = 120
 
@@ -394,6 +396,7 @@ class SendInputSink:
         self._can_send = can_send
         self.can_send = can_send  # 现在发得出按键吗（游戏在前台、没叫停）
         self._left_held = False  # left_down 按下了还没 left_up
+        self._right_held = False  # right_down 按下了还没 right_up
         self._keys_held: set[int] = set()  # key_down 按下了还没 key_up 的键
 
     def press_key(self, vk: int) -> bool:
@@ -435,10 +438,11 @@ class SendInputSink:
             _send(_key(vk, True))
 
     def release_all(self) -> None:
-        """松开所有 key_down 按着的键和左键：停下 / 出错时调，不留按死的键。"""
+        """松开所有 key_down 按着的键和左键、右键：停下 / 出错时调，不留按死的键。"""
         for vk in list(self._keys_held):
             self.key_up(vk)
         self.left_up()
+        self.right_up()
 
     def move_relative(self, dx: int, dy: int) -> bool:
         """鼠标相对移动（转视角、按住左键时挪准星）：dx 正 = 往右，dy 正 = 往下。"""
@@ -493,6 +497,50 @@ class SendInputSink:
         if self._left_held:
             self._left_held = False
             _send(_mouse(MOUSEEVENTF_LEFTUP))
+
+    def right_down(self) -> bool:
+        """按下右键不松开（建造时拖着转镜头用），条件和 left_down 一样。一定要配 right_up / release_all。"""
+        win = self._get_window()
+        if win is None or not self._can_send() or self.input_busy() or not cursor_over(win.hwnd):
+            return False
+        if not self._right_held:
+            _send(_mouse(MOUSEEVENTF_RIGHTDOWN))
+            self._right_held = True
+        return True
+
+    def right_up(self) -> None:
+        """松开 right_down 按下的右键（没按着就什么都不发）。"""
+        if self._right_held:
+            self._right_held = False
+            _send(_mouse(MOUSEEVENTF_RIGHTUP))
+
+    def wheel(self, delta: int) -> bool:
+        """在鼠标现在的位置滚一下（一格 = 120，负 = 往下）。滚轮会落到鼠标下面的窗口上，不在游戏上就不滚。"""
+        win = self._get_window()
+        if win is None or not self._can_send() or not cursor_over(win.hwnd):
+            return False
+        _send(_mouse(MOUSEEVENTF_WHEEL, int(delta)))
+        return True
+
+    def cursor(self) -> tuple[int, int] | None:
+        """鼠标在游戏画面里的位置；不在画面里返回 None。"""
+        win = self._get_window()
+        if win is None:
+            return None
+        at = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(at))
+        x, y = at.x - win.left, at.y - win.top
+        return (x, y) if 0 <= x < win.width and 0 <= y < win.height else None
+
+    def press_cancel(self, vk: int) -> bool:
+        """按一下「取消」键。叫停以后也发（手上拖着的花要先收回，直接松开左键就种下去了），但游戏一定要在前台。"""
+        win = self._get_window()
+        if win is None or not is_foreground(win.hwnd):
+            return False
+        _send(_key(vk, False))
+        time.sleep(0.03)
+        _send(_key(vk, True))
+        return True
 
     def hold_left(self, seconds: float) -> bool:
         """按住左键 seconds 秒再松开（抛竿蓄力用）。中途不能发了马上松开，返回 False。"""

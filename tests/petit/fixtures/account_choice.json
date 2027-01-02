@@ -1,0 +1,22 @@
+[
+  {"about": "nothing is known yet", "files": [], "opened": "default", "certain": "default"},
+  {"about": "only a cooking record made without an account", "files": ["cuisine/default"], "opened": "default", "certain": "default"},
+  {"about": "a recipe scan makes the account known", "files": ["cuisine/default", "cuisine/CN/100000001"], "opened": "CN:100000001", "certain": "CN:100000001"},
+  {"about": "also when there was none without an account", "files": ["cuisine/CN/100000001"], "opened": "CN:100000001", "certain": "CN:100000001"},
+  {"about": "a backpack alone does too", "files": ["backpack/CN/100000001"], "opened": "CN:100000001", "certain": "CN:100000001"},
+  {"about": "so does what the tasks have noted", "files": ["accounts/CN/100000001"], "opened": "CN:100000001", "certain": "CN:100000001"},
+  {"about": "so does what is known about the neighbors", "files": ["neighbors/CN/100000001"], "opened": "CN:100000001", "certain": "CN:100000001"},
+  {"about": "and what is marked in the handbooks", "files": ["marks/CN/100000001"], "opened": "CN:100000001", "certain": "CN:100000001"},
+  {"about": "that does not hide a cooking record made without an account", "files": ["cuisine/default", "neighbors/CN/100000001"], "opened": "default", "certain": "CN:100000001"},
+  {"about": "nor a backpack", "files": ["backpack/default", "neighbors/CN/100000001"], "opened": "default", "certain": "CN:100000001"},
+  {"about": "a wishlist makes no account known", "files": ["wishlist/CN/100000001"], "opened": "default", "certain": "default"},
+  {"about": "two accounts, each known from another record", "files": ["neighbors/CN/100000001", "backpack/CN/100000002"], "opened": "CN:100000002", "certain": null, "several": true},
+  {"about": "two accounts with a backpack", "files": ["backpack/CN/100000001", "backpack/CN/100000002"], "opened": "CN:100000001", "certain": null, "several": true},
+  {"about": "two accounts, one of them active", "files": ["backpack/CN/100000001", "backpack/CN/100000002"], "current_uid": "100000002", "opened": "CN:100000002", "certain": "CN:100000002", "several": true},
+  {"about": "an active account beside the record of another one", "files": ["backpack/CN/100000001"], "current_uid": "100000002", "opened": "CN:100000002", "certain": "CN:100000002", "several": true},
+  {"about": "beside what another one has cooked", "files": ["cuisine/CN/100000001"], "current_uid": "100000002", "opened": "CN:100000002", "certain": "CN:100000002", "several": true},
+  {"about": "beside what another one has marked", "files": ["marks/CN/100000001"], "current_uid": "100000002", "opened": "CN:100000002", "certain": "CN:100000002", "several": true},
+  {"about": "beside what another one knows about the neighbors", "files": ["neighbors/CN/100000001"], "current_uid": "100000002", "opened": "CN:100000002", "certain": "CN:100000002", "several": true},
+  {"about": "beside the wishlist of another one, which cannot be chosen for that", "files": ["wishlist/CN/100000001"], "current_uid": "100000002", "opened": "CN:100000002", "certain": "CN:100000002", "several": true},
+  {"about": "an active account without any record", "files": ["cuisine/default"], "current_uid": "CN:100000003", "opened": "CN:100000003", "certain": "CN:100000003"}
+]

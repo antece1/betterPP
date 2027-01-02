@@ -1,0 +1,143 @@
+{
+  "entry": "MaaPetit_CookingInventoryScanNext",
+  "params": { "session": "0123456789abcdef0123456789abcdef" },
+  "file": "inventory-scan.json",
+  "read": ["GET /scan-report?report=inventory-scan&session=0123456789abcdef0123456789abcdef"],
+  "runs": [
+    {
+      "report": {
+        "session": "0123456789abcdef0123456789abcdef",
+        "status": "succeeded",
+        "lines": ["库存扫描完成"],
+        "account": "CN:500000001",
+        "account_certain": true,
+        "started_at": "2026-12-25T00:00:00Z",
+        "kept": null,
+        "whole": true,
+        "items": { "30220": [12], "41001": [4, 0, 0], "41002": [5, 0, 2] },
+        "unresolved": [
+          { "rank": 1, "stars": 2, "count": null },
+          { "rank": 2, "stars": 0, "count": 5, "name": "怪鱼" },
+          { "rank": 0, "stars": 0, "count": null, "material": "50130" },
+          { "rank": 2, "stars": 0, "count": 3, "material": "41001" },
+          { "rank": null, "stars": 0, "count": null }
+        ]
+      },
+      "kept": { "outcome": "saved", "account": "CN:500000001", "in_use": true, "unsaved": [] },
+      "host": [
+        {
+          "asked": [["GET /account-record?record=backpack"]],
+          "answers": {
+            "account_key": "CN:500000001",
+            "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+            "before_account": false,
+            "inventory": {
+              "items": {
+                "30220": { "levels": [{ "count": 12, "sure": true, "maybe": true, "at": "2026-12-25T00:00:00Z" }] },
+                "41001": {
+                  "levels": [
+                    { "count": 4, "sure": true, "maybe": true, "at": "2026-12-25T00:00:00Z" },
+                    { "count": 0, "sure": true, "maybe": true, "at": "2026-12-25T00:00:00Z" },
+                    { "count": 0, "sure": true, "maybe": true, "at": "2026-12-25T00:00:00Z" }
+                  ],
+                  "starless": true
+                },
+                "41002": {
+                  "levels": [
+                    { "count": 5, "sure": true, "maybe": true, "at": "2026-12-25T00:00:00Z" },
+                    { "count": 0, "sure": true, "maybe": true, "at": "2026-12-25T00:00:00Z" },
+                    { "count": 2, "sure": true, "maybe": true, "at": "2026-12-25T00:00:00Z" }
+                  ]
+                },
+                "50130": { "levels": [{ "count": 0, "sure": false, "unread": true, "maybe": true, "at": "2026-12-25T00:00:00Z" }] }
+              },
+              "unknown": { "30161": [0], "41003": [1, 2, 3] },
+              "unrecognized": [
+                { "rank": 1, "stars": 2, "count": null },
+                { "rank": 2, "stars": 0, "count": 5, "name": "怪鱼" },
+                { "rank": null, "stars": 0, "count": null }
+              ],
+              "unread_stacks": 5,
+              "complete": true,
+              "source": "scan",
+              "updated_at": "2026-12-25T00:00:00Z",
+              "looks": { "ingredients": { "at": "2026-12-25T00:00:00Z", "found": 4, "old": 0, "unknown": 3, "unread": 2 } },
+              "unreadable": []
+            }
+          },
+          "some_of": ["unknown"],
+          "stored": [
+            "config/backpack/CN/500000001.json",
+            {
+              "schema_version": 1,
+              "last_scan": "0123456789abcdef0123456789abcdef",
+              "sections": {
+                "ingredients": {
+                  "items": { "30220": [12], "41001": [4, 0, 0], "41002": [5, 0, 2] },
+                  "unresolved": [
+                    { "rank": 2, "stars": 0, "count": 3, "material": "41001" },
+                    { "rank": 0, "stars": 0, "count": null, "material": "50130" },
+                    { "rank": 1, "stars": 2, "count": null },
+                    { "rank": 2, "stars": 0, "count": 5, "name": "怪鱼" },
+                    { "rank": null, "stars": 0, "count": null }
+                  ],
+                  "source": "scan", "updated_at": "2026-12-25T00:00:00Z"
+                }
+              },
+              "updated_at": "2026-12-25T00:00:00Z"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "about": "the end of the list was not seen: of what it did not show nobody knows whether it is there",
+      "report": {
+        "session": "0123456789abcdef0123456789abcdef",
+        "status": "succeeded",
+        "lines": ["库存扫描只覆盖了列表的一部分"],
+        "account": "CN:500000001",
+        "account_certain": true,
+        "started_at": "2026-12-25T00:00:00Z",
+        "kept": null,
+        "whole": false,
+        "items": { "30220": [12] },
+        "unresolved": []
+      },
+      "kept": { "outcome": "saved", "account": "CN:500000001", "in_use": true, "unsaved": [] },
+      "host": [
+        {
+          "asked": [["GET /account-record?record=backpack"]],
+          "answers": {
+            "account_key": "CN:500000001",
+            "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+            "before_account": false,
+            "inventory": {
+              "items": { "30220": { "levels": [{ "count": 12, "sure": true, "at": "2026-12-25T00:00:00Z" }] } },
+              "unknown": { "41002": [1, 2, 3], "50130": [0] },
+              "unrecognized": [],
+              "unread_stacks": 0,
+              "complete": false,
+              "source": "scan",
+              "updated_at": "2026-12-25T00:00:00Z",
+              "looks": { "ingredients": { "at": "2026-12-25T00:00:00Z", "found": 1, "old": 0, "unknown": 0, "unread": 0 } },
+              "unreadable": []
+            }
+          },
+          "some_of": ["unknown"],
+          "stored": [
+            "config/backpack/CN/500000001.json",
+            {
+              "schema_version": 1,
+              "last_scan": "0123456789abcdef0123456789abcdef",
+              "sections": {
+                "ingredients": { "items": { "30220": [12] }, "coverage": "partial", "source": "scan", "updated_at": "2026-12-25T00:00:00Z" }
+              },
+              "updated_at": "2026-12-25T00:00:00Z"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

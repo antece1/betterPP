@@ -1,0 +1,114 @@
+[
+  {
+    "asked": [
+      ["POST /account-record", { "record": "backpack", "accountKey": "CN:500000001", "changes": { "30104": [120] } }],
+      ["GET /account-record?record=backpack"]
+    ],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "before_account": false,
+      "inventory": {
+        "items": { "30104": { "levels": [{ "count": 120, "sure": true, "at": "2026-12-25T00:00:00Z", "typed": true }] } },
+        "unknown": { "30220": [0], "41002": [1, 2, 3] },
+        "unrecognized": [],
+        "unread_stacks": 0,
+        "complete": false,
+        "source": "scan",
+        "updated_at": null,
+        "looks": {},
+        "unreadable": []
+      }
+    },
+    "some_of": ["unknown"],
+    "tells": ["account-record-changed"]
+  },
+  {
+    "asked": [["POST /account-record", { "record": "backpack", "accountKey": "CN:500000001", "changes": { "41001": [12, null, 4] } }]],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "before_account": false,
+      "inventory": {
+        "items": {
+          "30104": { "levels": [{ "count": 120, "sure": true, "at": "2026-12-25T00:00:00Z", "typed": true }] },
+          "41001": {
+            "levels": [
+              { "count": 12, "sure": true, "at": "2026-12-25T00:00:00Z", "typed": true },
+              { "count": 0, "sure": false },
+              { "count": 4, "sure": true, "at": "2026-12-25T00:00:00Z", "typed": true }
+            ]
+          }
+        },
+        "unknown": { "30220": [0], "41002": [1, 2, 3] },
+        "unrecognized": [],
+        "unread_stacks": 0,
+        "complete": false,
+        "source": "manual",
+        "updated_at": "2026-12-25T00:00:00Z",
+        "looks": { "ingredients": { "at": "2026-12-25T00:00:00Z", "found": 1, "old": 0, "unknown": 0, "unread": 1 } },
+        "unreadable": []
+      }
+    },
+    "some_of": ["unknown"],
+    "tells": ["account-record-changed"],
+    "stored": [
+      "config/backpack/CN/500000001.json",
+      {
+        "schema_version": 1,
+        "sections": {
+          "ingredients": {
+            "items": { "41001": [12, 0, 4] }, "coverage": "partial", "unread_levels": { "41001": [2] }, "looks": [],
+            "edited": { "41001": ["2026-12-25T00:00:00Z", null, "2026-12-25T00:00:00Z"] }, "source": "manual", "updated_at": "2026-12-25T00:00:00Z"
+          },
+          "planting": {
+            "items": { "30104": 120 }, "unknown": 0, "edited": { "30104": "2026-12-25T00:00:00Z" }, "source": "manual", "updated_at": "2026-12-25T00:00:00Z"
+          }
+        },
+        "touched": { "30104": { "1": "2026-12-25T00:00:00Z" }, "41001": { "1": "2026-12-25T00:00:00Z", "3": "2026-12-25T00:00:00Z" } },
+        "updated_at": "2026-12-25T00:00:00Z"
+      }
+    ]
+  },
+  {
+    "found": [
+      "config/backpack/CN/500000001.json",
+      {
+        "schema_version": 1,
+        "sections": {
+          "ingredients": {
+            "items": { "41002": [5, 0, 2] }, "source": "scan", "updated_at": "2026-12-25T00:00:00Z",
+            "coverage": "partial", "unread_levels": { "41002": [2] }, "looks": []
+          }
+        },
+        "updated_at": "2026-12-25T00:00:00Z"
+      }
+    ],
+    "asked": [["GET /account-record?record=backpack&accountKey=CN%3A500000001"]],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "before_account": false,
+      "inventory": {
+        "items": {
+          "41002": {
+            "levels": [
+              { "count": 5, "sure": true, "at": "2026-12-25T00:00:00Z" },
+              { "count": 0, "sure": false },
+              { "count": 2, "sure": true, "at": "2026-12-25T00:00:00Z" }
+            ]
+          }
+        },
+        "unknown": { "30220": [0], "41001": [1, 2, 3] },
+        "unrecognized": [],
+        "unread_stacks": 0,
+        "complete": false,
+        "source": "scan",
+        "updated_at": "2026-12-25T00:00:00Z",
+        "looks": { "ingredients": { "at": "2026-12-25T00:00:00Z", "found": 1, "old": 0, "unknown": 0, "unread": 1 } },
+        "unreadable": []
+      }
+    },
+    "some_of": ["unknown"]
+  }
+]

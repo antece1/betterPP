@@ -42,7 +42,7 @@
 ### 每日一条龙
 
 - 左边栏「每日一条龙」页：上面一排是流程，左边是这套流程的任务。勾上的从上到下一项项做，点「开始」（或按热键）就跑选着的那套；哪项出错就跳过、接着做后面的；再点一次随时停下。
-- 能排进去的任务：领取飞件箱、活动中心签到与领奖、络米足迹、万象收藏、星空街市每日交游、兑换码、海岸巡逻 / 星空街市绕桥 / 鱼塘巡逻 / 定点钓鱼、自动砍树、拾取砍树掉落物、半自动烹饪、快速购买星锚、递茶、关闭游戏。「添加任务」加，点选一项后在右边上移、下移、去掉，也可以「只做这项」「从这项往下做」。
+- 能排进去的任务：领取飞件箱、活动中心签到与领奖、络米足迹、万象收藏、星空街市每日交游、兑换码、海岸巡逻 / 星空街市绕桥 / 鱼塘巡逻 / 定点钓鱼、自动砍树、拾取砍树掉落物、半自动烹饪、按菜谱清单做菜、凑整做菜、快速购买星锚、递茶、关闭游戏。「添加任务」加，点选一项后在右边上移、下移、去掉，也可以「只做这项」「从这项往下做」。
 - 可以存好几套流程：点「+」从内置的几套（日常领奖、三种巡逻钓鱼、自动砍树、半自动烹饪）或者空白的新建，双击页签改名，点页签上的 × 删掉。每套的任务、顺序、勾选、定时各存各的；任务自己的设置（钓几条、买几个、等几秒）所有流程和单独用时共用。
 - 每天定时开始：每套流程可以设一个时间。BetterPP 要一直开着；错过了（没开、电脑睡眠）不补，几套定在同一分钟只跑第一套。
 - 钓鱼、买星锚、半自动烹饪不会自己走到地方：要先站好（烹饪要先打开菜谱界面、点好菜，放在最前面）。钓鱼没设「最多钓几条 / 最多钓多久」的话会一直钓，后面的任务要等它停。
@@ -155,6 +155,28 @@
 - 会自己停下的情况：走到白线尽头、砍够棵数、没力气又没食物、联机生机值用完、白线看不见了、走了很多步都没遇到树（多半被挡住了）。
 - 认白线和砍树点用两个小的识别模型（ONNX，放在程序里，一共约 8 MB），要装了文字识别（带 onnxruntime）的版本才能用。
 - 移植自 [MaaPetit](https://github.com/architect9331/MaaPetit) v0.3.0-beta.6 之后的开发版（AGPL-3.0，见下面「许可」）。没有搬的：地图选树（实验）、间隔通知、旧版彩色地砖路线、断线重连后接着砍、看饱腹值提前吃东西（BetterPP 等「没有力气」提示出来再吃）。只在模拟地图和合成画面上测过，还没在游戏里实测。
+
+### 食谱（测试中）
+
+左边栏「食谱」页。除了速查，都要先走到灶台打开烹饪界面再点；要装了文字识别的版本。再点一次随时停下。
+
+- **按菜谱清单做菜**：清单一行一道，「天然沙拉*5」「时鱼汤*3（鲑鱼，自动）」，份数 0 = 做到食材用完。自动翻菜谱找到菜、加份数、开火、跳过动画和结算，做够了换下一道。可以限制食材最高用到什么品质、几星，超出就停；「留着不用的食材」写「鲑鱼*6；香菇*3」。
+- **做选中的菜**：在菜谱里点好一道再点，品质和份数照上面的设置。启动页的「半自动烹饪」还在：它不看食材，只反复按「开始烹饪」，没有文字识别也能用。
+- **自动探索菜谱**：用自由烹饪把还没学会的菜各做一份，做出来就学会了。会用掉食材。
+- **凑整做菜**：「完美」熟练度的菜卖食材价加两成、四舍五入，搭配得好每份最多多卖 0.4 碎钱。先选中一道「完美」的菜，自动读库存、挑搭配。「只算不做」只把搭配写进日志。
+- **扫描菜谱 / 扫描食材库存**：翻一遍列表，记下学会了哪些菜、熟练度、每种食材几个，存在 `user/petit`。
+- **菜谱速查**：165 道菜要什么食材、恢复多少力气、最便宜花多少、卖多少，能搜能排序。
+- 移植自 [MaaPetit](https://github.com/architect9331/MaaPetit) v0.3.0-beta.6 之后的开发版（AGPL-3.0，见下面「许可」）。没有搬的：食材组、多个账号分开记、库存手动修改、旧版的菜谱探索浮窗、多语言。
+
+### 花卉杂交（测试中）
+
+左边栏「杂交」页。
+
+- **配方**：14 个花系、51 条配方，选一种花就列出从基础色一代代怎么配；填了（或扫描了）手头的花，会列出下一步能配出什么。
+- **自动排布**：按手头的花、花田大小（最多 15×15）、障碍物、浇水次数找开花最多的摆法，也可以自己点格子改。下面显示要几株、第二天平均开几朵。数字照社区实测的规则估算，游戏没公布过，更新后可能不准。
+- **扫描花卉库存**：自己打开星球建设的花卉栏，数每种花有几株。
+- **自动摆花**：站在空地前点，照花阵一株株拖过去，每株放下前先看清楚位置；认不准、库存不够就停下。摆的时候别动镜头。中途停了，下次在「怎么开始」里选接着摆，或者清空场地重摆。
+- 移植自 [MaaPetit](https://github.com/architect9331/MaaPetit)（AGPL-3.0）。自动排布没有照搬上游的求解器，是自己写的简化版，结果可能比上游的少一点；没有搬的：同时配几种花色、染发颜色查询、花田手账。
 
 ### 快速购买星锚
 
@@ -288,6 +310,7 @@
 | 自动钓鱼 | 不设 | 正在钓时再按一次 = 停下 |
 | 海岸巡逻钓鱼 / 星空街市绕桥钓鱼 / 鱼塘巡逻钓鱼 | 不设 | 正在钓时再按一次 = 停下 |
 | 自动砍树 / 拾取砍树掉落物 | 不设 | 正在跑时再按一次 = 停下 |
+| 按菜谱清单做菜 / 凑整做菜 / 自动摆花 | 不设 | 正在跑时再按一次 = 停下 |
 | 每日一条龙 | 不设 | 正在跑时（或在等进游戏时）再按一次 = 停下 |
 | 快速购买星锚 | 不设 | 正在买时再按一次 = 停下 |
 | 一键领取（测试） | 不设 | 正在领时再按一次 = 停下 |
@@ -347,6 +370,8 @@ powershell -ExecutionPolicy Bypass -File tools\make_shortcut.ps1
 半自动烹饪在 `cook` 里：`max_times`（最多做几份，0 = 做到做不了为止）。
 
 自动砍树在 `tree` 里：`route`（怎么走：forward / side_left / side_right / low_angle / blind，默认 forward）、`sunrise` / `sunset`（默认 07:00 / 16:00）、`pitch_u`（低俯角的镜头，默认 0.55）、`auto_pickup`（默认开）、`pickup_on_move`（默认关）、`auto_eat`（默认开）、`chop_hold_s`（每棵挥斧几秒，1~15，默认 3.5）、`max_trees`（0 = 不限）、`collect_after`（砍完往回捡，默认关）；`blind_` 开头的都是盲砍的：`side`、`rows`、`columns`、`spacing`、`across`、`bridge`、各种按键时长（毫秒）和 `chop_hold_s`。窗口里「砍树」页都能改。
+
+食谱在 `recipes` 里：`plan`（菜谱清单）、`explore`（要探索的菜）、`reserve`（留着不用的食材）、`max_quality`（white / blue / purple / gold，默认 blue）、`max_stars`（1~3，默认 3）、`max_portions`（0 = 做到食材用完）、`auto_max_batch`（默认开）、`stop_when_daily_full`（默认关）；`value_` 开头的是凑整做菜的。杂交在 `hybrid` 里：`target`（想配的花）、`rows` / `cols`、`open_grass`、`guest_water` / `npc_water`、`model`、`avoid_byproducts`、`stock`、`layout`（排好的花阵）、`keep_parents`（每种留几株，默认 1）、`place_mode`（new / resume / restart）。窗口里都能改。
 
 快速购买星锚在 `shop` 里：`anchor_count`（买几个，默认 3；今天库存不够就买到库存那么多）。
 
@@ -453,6 +478,7 @@ uv run python tools/build_installer.py
 - 半自动烹饪只用一张菜谱界面的截图调过：做菜动画放多久、放完是不是直接回到菜谱界面、材料不够时按钮是不是变灰，都还没在游戏里实测。
 - 自动钓鱼还没在游戏里实测过：识别和拉线时序来自 MaaPetit（它在游戏里实测过），但 BetterPP 截图和发键的方式不一样。咬钩图标和红线只用合成画面测过，右下角「Tab」标记用现有的大世界截图测过。只在 16:9 下用（画面先缩到 1280x720 再认）。
 - 自动砍树（测试中）还没在游戏里实测过：认路、走位、挥斧的时长都来自 MaaPetit（它在游戏里实测过），但 BetterPP 截图、按键、转镜头的方式不一样，一步走多远、镜头转多少可能要调。弹窗只会关掉写着「点击空白处」的那种；断线的弹窗没有处理：认不出路就停下，不会自己重连。
+- 食谱和杂交（测试中）还没在游戏里实测过：认画面、点哪里来自 MaaPetit（它在游戏里实测过），但 BetterPP 截图、按键、拖动、文字识别的方式不一样。扫描只记一份，游戏里换了账号要重新扫。
 - 自动吃饭只用一张截图调过；快捷栏里放的不是食物时按 Z 会做什么没试过。
 - 自动跳跃没有跳跃按钮的真截图，大小和位置是照 MaaPetit 的数据画出来测的，还没在游戏里实测。
 - 快速购买星锚只用商城整屏和购买窗口的截图调过：「F 洛米电视购」提示长什么样、购买窗口在画面上的位置（测试里按正中间拼的）、点了「购买」以后还有没有确认窗口 / 获得物品的弹窗，都还没在游戏里实测。
@@ -480,4 +506,4 @@ GitHub 上已经有一个也叫 BetterPP 的项目（[Sonder9999/better-petit-pl
 
 GPL-3.0，见 LICENSE。
 
-例外：自动钓鱼的 `src/betterpp/auto_fish.py`、`src/betterpp/fishing_vision.py`、`src/betterpp/assets/fishing/` 里的图片，自动跳跃的 `src/betterpp/auto_jump.py`，以及每日一条龙的 `src/betterpp/daily.py` 和 `src/betterpp/assets/daily/`，海岸巡逻 / 星空街市绕桥 / 鱼塘巡逻钓鱼的 `src/betterpp/fish_models.py`、`fish_aim.py`、`cast_aim.py`、`coastal_fishing.py`、`bazaar_fishing.py`、`pond_fishing.py`、`pond_vision.py`，`src/betterpp/assets/fishing/models/` 里的识别模型（鱼影识别模型基于 Ultralytics YOLO，也是 AGPL-3.0）和 `bazaar_bridge_atlas.npz`，以及自动砍树的 `src/betterpp/tree/`、`src/betterpp/assets/tree/`（图片和识别模型）和 `tests/tree/` 里的 `test_tree_chopping*.py` 移植自 [MaaPetit](https://github.com/architect9331/MaaPetit)（architect9331 及贡献者），是 AGPL-3.0（文件开头写了）。GPL-3.0 第 13 条允许和 AGPL-3.0 的代码放在一起发布；这几个文件照 AGPL-3.0 的要求提供源码（本仓库就是）。
+例外：自动钓鱼的 `src/betterpp/auto_fish.py`、`src/betterpp/fishing_vision.py`、`src/betterpp/assets/fishing/` 里的图片，自动跳跃的 `src/betterpp/auto_jump.py`，以及每日一条龙的 `src/betterpp/daily.py` 和 `src/betterpp/assets/daily/`，海岸巡逻 / 星空街市绕桥 / 鱼塘巡逻钓鱼的 `src/betterpp/fish_models.py`、`fish_aim.py`、`cast_aim.py`、`coastal_fishing.py`、`bazaar_fishing.py`、`pond_fishing.py`、`pond_vision.py`，`src/betterpp/assets/fishing/models/` 里的识别模型（鱼影识别模型基于 Ultralytics YOLO，也是 AGPL-3.0）和 `bazaar_bridge_atlas.npz`，以及自动砍树的 `src/betterpp/tree/`、`src/betterpp/assets/tree/`（图片和识别模型）和 `tests/tree/` 里的 `test_tree_chopping*.py`，食谱和杂交的 `src/betterpp/petit/`（文件开头写着「实现是 BetterPP 自己的」的那些只照了接口）、`src/betterpp/assets/petit/` 和 `tests/petit/` 移植自 [MaaPetit](https://github.com/architect9331/MaaPetit)（architect9331 及贡献者），是 AGPL-3.0（文件开头写了）。GPL-3.0 第 13 条允许和 AGPL-3.0 的代码放在一起发布；这几个文件照 AGPL-3.0 的要求提供源码（本仓库就是）。

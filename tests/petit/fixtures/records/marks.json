@@ -1,0 +1,240 @@
+[
+  {
+    "signed_in": null,
+    "asked": [
+      [
+        "POST /account-record",
+        { "record": "marks", "accountKey": "default", "changes": { "ticked": { "creature": { "41002": true, "41006": true } } } }
+      ],
+      ["GET /account-record?record=marks"]
+    ],
+    "answers": {
+      "account_key": "default",
+      "accounts": [{ "key": "default", "uid": null, "is_active": false }],
+      "marks": { "creature": { "41002": "2026-12-25T00:00:00Z", "41006": "2026-12-25T00:00:00Z" } },
+      "whole": { "creature": true },
+      "old_lists": {}
+    },
+    "tells": ["account-record-changed"]
+  },
+  {
+    "asked": [
+      ["GET /account-record?record=marks&accountKey=CN%3A500000001&toChange=true"]
+    ],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "default", "uid": null, "is_active": false }],
+      "marks": { "creature": { "41002": "2026-12-25T00:00:00Z", "41006": "2026-12-25T00:00:00Z" } },
+      "whole": { "creature": true },
+      "old_lists": {}
+    }
+  },
+  {
+    "signed_in": "CN:500000001",
+    "asked": [
+      ["GET /account-record?record=marks&accountKey=CN%3A500000002&toChange=true"]
+    ],
+    "answers": {
+      "account_key": "CN:500000002",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }, { "key": "default", "uid": null, "is_active": false }],
+      "marks": {},
+      "whole": {},
+      "old_lists": {}
+    }
+  },
+  {
+    "asked": [["GET /account-record?record=marks&accountKey=CN%3A500000001"]],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "marks": { "creature": { "41002": "2026-12-25T00:00:00Z", "41006": "2026-12-25T00:00:00Z" } },
+      "whole": { "creature": true },
+      "old_lists": {}
+    }
+  },
+  {
+    "asked": [
+      [
+        "POST /account-record",
+        {
+          "record": "marks",
+          "accountKey": "CN:500000001",
+          "changes": { "seen": { "crop": ["30214"], "flower": ["daisy:yellow"], "furniture": ["1128"] }, "whole": { "crop": true, "flower": true } }
+        }
+      ]
+    ],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "marks": {
+        "creature": { "41002": "2026-12-25T00:00:00Z", "41006": "2026-12-25T00:00:00Z" },
+        "crop": { "30214": "2026-12-25T00:00:00Z" },
+        "flower": { "daisy:yellow": "2026-12-25T00:00:00Z" },
+        "furniture": { "1128": "2026-12-25T00:00:00Z" }
+      },
+      "whole": { "creature": true, "crop": true, "flower": true, "furniture": false },
+      "old_lists": {}
+    },
+    "tells": ["account-record-changed"]
+  },
+  {
+    "asked": [
+      [
+        "POST /account-record",
+        { "record": "marks", "accountKey": "CN:500000001", "changes": { "ticked": { "flower": { "daisy:yellow": false } } } }
+      ],
+      ["GET /account-record?record=marks&accountKey=CN%3A500000002"]
+    ],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "marks": {
+        "creature": { "41002": "2026-12-25T00:00:00Z", "41006": "2026-12-25T00:00:00Z" },
+        "crop": { "30214": "2026-12-25T00:00:00Z" },
+        "furniture": { "1128": "2026-12-25T00:00:00Z" }
+      },
+      "whole": { "creature": true, "crop": true, "flower": true, "furniture": false },
+      "old_lists": { "flower": ["daisy:yellow"] }
+    },
+    "tells": ["account-record-changed"],
+    "stored": [
+      "config/marks/CN/500000001.json",
+      {
+        "schema_version": 1,
+        "marks": {
+          "creature": { "41002": "2026-12-25T00:00:00Z", "41006": "2026-12-25T00:00:00Z" },
+          "crop": { "30214": "2026-12-25T00:00:00Z" },
+          "furniture": { "1128": "2026-12-25T00:00:00Z" }
+        },
+        "whole": { "creature": true, "crop": true, "flower": true, "furniture": false },
+        "old_lists": { "flower": ["daisy:yellow"] },
+        "touched": { "marks": { "flower": { "daisy:yellow": "2026-12-25T00:00:00Z" } } },
+        "updated_at": "2026-12-25T00:00:00Z"
+      }
+    ]
+  },
+  {
+    "asked": [
+      [
+        "POST /account-record",
+        { "record": "marks", "accountKey": "CN:500000001", "changes": { "whole": { "creature/fish": false } } }
+      ]
+    ],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "marks": {
+        "creature": { "41002": "2026-12-25T00:00:00Z", "41006": "2026-12-25T00:00:00Z" },
+        "crop": { "30214": "2026-12-25T00:00:00Z" },
+        "furniture": { "1128": "2026-12-25T00:00:00Z" }
+      },
+      "whole": { "creature": true, "creature/fish": false, "crop": true, "flower": true, "furniture": false },
+      "old_lists": { "flower": ["daisy:yellow"] }
+    },
+    "tells": ["account-record-changed"],
+    "stored": [
+      "config/marks/CN/500000001.json",
+      {
+        "schema_version": 1,
+        "marks": {
+          "creature": { "41002": "2026-12-25T00:00:00Z", "41006": "2026-12-25T00:00:00Z" },
+          "crop": { "30214": "2026-12-25T00:00:00Z" },
+          "furniture": { "1128": "2026-12-25T00:00:00Z" }
+        },
+        "whole": { "creature": true, "creature/fish": false, "crop": true, "flower": true, "furniture": false },
+        "old_lists": { "flower": ["daisy:yellow"] },
+        "touched": { "marks": { "flower": { "daisy:yellow": "2026-12-25T00:00:00Z" } } },
+        "updated_at": "2026-12-25T00:00:00Z"
+      }
+    ]
+  },
+  {
+    "asked": [
+      [
+        "POST /account-record",
+        {
+          "record": "marks",
+          "accountKey": "CN:500000001",
+          "changes": {
+            "old": {
+              "creature": { "things": ["41006", "41009"], "whole": true },
+              "crop": { "things": [], "whole": true },
+              "flower": { "things": ["daisy:white", "daisy:yellow"], "whole": true },
+              "islet": { "things": ["heartsea"], "whole": false }
+            }
+          }
+        }
+      ],
+      [
+        "POST /account-record",
+        { "record": "marks", "accountKey": "CN:500000001", "changes": { "old": { "islet": { "things": ["glasswater"], "whole": false } } } }
+      ]
+    ],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "marks": {
+        "creature": { "41002": "2026-12-25T00:00:00Z", "41006": "2026-12-25T00:00:00Z", "41009": "2026-12-25T00:00:00Z" },
+        "crop": { "30214": "2026-12-25T00:00:00Z" },
+        "flower": { "daisy:white": "2026-12-25T00:00:00Z" },
+        "furniture": { "1128": "2026-12-25T00:00:00Z" },
+        "islet": { "heartsea": "2026-12-25T00:00:00Z" }
+      },
+      "whole": { "creature": true, "creature/fish": false, "crop": true, "flower": true, "furniture": false, "islet": false },
+      "old_lists": { "creature": "2026-12-25T00:00:00Z", "crop": "2026-12-25T00:00:00Z", "flower": "2026-12-25T00:00:00Z", "islet": "2026-12-25T00:00:00Z" }
+    },
+    "tells": ["account-record-changed", "account-record-changed"],
+    "stored": [
+      "config/marks/CN/500000001.json",
+      {
+        "schema_version": 1,
+        "marks": {
+          "creature": { "41002": "2026-12-25T00:00:00Z", "41006": "2026-12-25T00:00:00Z", "41009": "2026-12-25T00:00:00Z" },
+          "crop": { "30214": "2026-12-25T00:00:00Z" },
+          "flower": { "daisy:white": "2026-12-25T00:00:00Z" },
+          "furniture": { "1128": "2026-12-25T00:00:00Z" },
+          "islet": { "heartsea": "2026-12-25T00:00:00Z" }
+        },
+        "whole": { "creature": true, "creature/fish": false, "crop": true, "flower": true, "furniture": false, "islet": false },
+        "old_lists": { "creature": "2026-12-25T00:00:00Z", "crop": "2026-12-25T00:00:00Z", "flower": "2026-12-25T00:00:00Z", "islet": "2026-12-25T00:00:00Z" },
+        "touched": { "marks": { "flower": { "daisy:yellow": "2026-12-25T00:00:00Z" } } },
+        "updated_at": "2026-12-25T00:00:00Z"
+      }
+    ]
+  },
+  {
+    "found": [
+      "config/marks/CN/500000001.json",
+      {
+        "schema_version": 1,
+        "marks": { "creature": { "41002": { "since": "as a later version says it" }, "of a later version": "2026-12-25T00:00:00Z" } },
+        "whole": { "creature": true },
+        "updated_at": "2026-12-25T00:00:00Z"
+      }
+    ],
+    "asked": [
+      ["POST /account-record", { "record": "marks", "accountKey": "CN:500000001", "changes": { "ticked": { "creature": { "41010": true } } } }]
+    ],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "marks": { "creature": { "41010": "2026-12-25T00:00:00Z", "of a later version": "2026-12-25T00:00:00Z" } },
+      "whole": { "creature": true },
+      "old_lists": {},
+      "left_out": 1
+    },
+    "tells": ["account-record-changed"],
+    "stored": [
+      "config/marks/CN/500000001.json",
+      {
+        "schema_version": 1,
+        "marks": {
+          "creature": { "41002": { "since": "as a later version says it" }, "41010": "2026-12-25T00:00:00Z", "of a later version": "2026-12-25T00:00:00Z" }
+        },
+        "whole": { "creature": true },
+        "old_lists": {},
+        "updated_at": "2026-12-25T00:00:00Z"
+      }
+    ]
+  }
+]

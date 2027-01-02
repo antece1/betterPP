@@ -1,0 +1,76 @@
+{
+  "entry": "MaaPetit_CraftQueue",
+  "most": { "kinds": 100, "count": 999 },
+  "params": {
+    "session": "0123456789abcdef0123456789abcdef",
+    "queue": [
+      { "id": "1383", "name": "灿烂月亮椅", "count": 2 },
+      { "id": "2098", "name": "灿烂星双人椅", "count": 999 },
+      { "id": "1977", "name": "鱼形沙包", "count": 1 },
+      { "id": "1742", "name": "百合盆栽", "count": 2 },
+      { "id": "1600", "name": "野风床", "count": 3 },
+      { "id": "145000", "name": "绿意铁桥", "count": 4 },
+      { "id": "2519", "name": "人和家顺红包塔", "count": 1 }
+    ]
+  },
+  "file": "craft-queue.json",
+  "read": ["GET /scan-report?report=craft-queue&session=0123456789abcdef0123456789abcdef"],
+  "runs": [
+    {
+      "report": {
+        "session": "0123456789abcdef0123456789abcdef",
+        "status": "succeeded",
+        "lines": ["家具制作结束"],
+        "account": "CN:500000001",
+        "queue": [
+          { "id": "1383", "name": "灿烂月亮椅", "count": 2, "made": 2, "state": "done", "lacking": {} },
+          { "id": "2098", "name": "灿烂星双人椅", "count": 999, "made": 3, "state": "short", "lacking": { "陨星矿石": 9960 } },
+          { "id": "1977", "name": "鱼形沙包", "count": 1, "made": 0, "state": "missing", "lacking": {} },
+          { "id": "1742", "name": "百合盆栽", "count": 2, "made": 1, "state": "failed", "lacking": {} },
+          { "id": "1600", "name": "野风床", "count": 3, "made": 1, "state": "unknown", "lacking": {} },
+          { "id": "145000", "name": "绿意铁桥", "count": 4, "made": 1, "state": "working", "lacking": {} },
+          { "id": "2519", "name": "人和家顺红包塔", "count": 1, "made": 0, "state": "waiting", "lacking": {} }
+        ],
+        "crafted": ["灿烂月亮椅", "红橡木软垫单人椅"],
+        "carried": ["灿烂月亮椅"]
+      },
+      "host": [
+        {
+          "asked": [["GET /account-record?record=marks&accountKey=CN%3A500000001&toChange=true"]],
+          "answers": {
+            "account_key": "CN:500000001",
+            "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+            "marks": {},
+            "whole": {},
+            "old_lists": {}
+          }
+        },
+        {
+          "asked": [
+            [
+              "POST /account-record",
+              {
+                "record": "marks",
+                "accountKey": "CN:500000001",
+                "changes": { "seen": { "furniture": ["1383", "1501", "1600", "1742", "2098", "145000"] } }
+              }
+            ]
+          ],
+          "answers": {
+            "account_key": "CN:500000001",
+            "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+            "marks": {
+              "furniture": {
+                "1383": "2026-12-25T00:00:00Z", "1501": "2026-12-25T00:00:00Z", "1600": "2026-12-25T00:00:00Z",
+                "1742": "2026-12-25T00:00:00Z", "2098": "2026-12-25T00:00:00Z", "145000": "2026-12-25T00:00:00Z"
+              }
+            },
+            "whole": { "furniture": false },
+            "old_lists": {}
+          },
+          "tells": ["account-record-changed"]
+        }
+      ]
+    }
+  ]
+}

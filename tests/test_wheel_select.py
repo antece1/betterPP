@@ -93,3 +93,28 @@ def test_move_to_only_when_it_can_send(sent: list) -> None:
     assert win32.SendInputSink(lambda: WIN, lambda: False).move_to(1, 1) is False
     assert win32.SendInputSink(lambda: None, lambda: True).move_to(1, 1) is False
     assert len(sent) == 1
+
+
+def test_right_button_wheel_and_release(sent: list, monkeypatch: pytest.MonkeyPatch) -> None:
+    """做菜翻列表、摆花转镜头用：右键停下时一定松开，鼠标不在游戏上就不滚。"""
+    monkeypatch.setattr(win32, "cursor_over", lambda _hwnd: True)
+    monkeypatch.setattr(win32.SendInputSink, "input_busy", lambda _self: False)
+    sink = win32.SendInputSink(lambda: WIN, lambda: True)
+    assert sink.right_down() and sink.right_down() and sink.wheel(-120)
+    assert len(sent) == 2
+    sink.release_all()
+    sink.release_all()
+    assert len(sent) == 3 and not sink._right_held
+    monkeypatch.setattr(win32, "cursor_over", lambda _hwnd: False)
+    assert not sink.right_down() and not sink.wheel(120) and len(sent) == 3
+
+
+def test_cancel_key_still_goes_out_after_a_stop_but_only_to_the_game(
+    sent: list, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """叫停时手上还拖着花：取消键照样发，可是游戏不在前台就不能发给别的程序。"""
+    stopped = win32.SendInputSink(lambda: WIN, lambda: False)
+    monkeypatch.setattr(win32, "is_foreground", lambda hwnd: hwnd == WIN.hwnd)
+    assert not stopped.press_key(0x52) and stopped.press_cancel(0x52) and len(sent) == 2
+    monkeypatch.setattr(win32, "is_foreground", lambda _hwnd: False)
+    assert not stopped.press_cancel(0x52) and len(sent) == 2

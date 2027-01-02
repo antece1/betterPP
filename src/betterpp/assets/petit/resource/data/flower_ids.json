@@ -1,0 +1,16 @@
+{
+  "daisy:white": 50199, "daisy:yellow": 50203, "daisy:teal": 50306, "daisy:pastel_pink": 56203, "daisy:lime": 56204, "daisy:deep_violet": 56205, "daisy:champagne": 56203,
+  "moon_rose:pink": 50201, "moon_rose:blue": 50205, "moon_rose:teal": 50308, "moon_rose:mauve": 56206, "moon_rose:cream": 56207, "moon_rose:black_velvet": 56208,
+  "lily:yellow": 50197, "lily:white": 50195, "lily:teal": 50304, "lily:golden_yellow": 56200, "lily:mauve": 56201, "lily:black_velvet": 56202,
+  "sunflower:yellow": 52004, "sunflower:red": 52001, "sunflower:green": 52007, "sunflower:tangerine": 56222, "sunflower:cream": 56223, "sunflower:pastel_pink": 56224,
+  "king_protea:purple": 52010, "king_protea:white": 52013, "king_protea:red": 52016, "king_protea:blush": 56225, "king_protea:russet": 56226, "king_protea:sunset": 56227,
+  "amaryllis:red": 52022, "amaryllis:white": 52025, "amaryllis:orange": 52019, "amaryllis:blush": 56229, "amaryllis:canary": 56228, "amaryllis:lime": 56230,
+  "dahlia:yellow": 50207, "dahlia:teal": 52055, "dahlia:orange": 50209, "dahlia:cream": 56210, "dahlia:pastel_pink": 56209, "dahlia:blush": 56212, "dahlia:amethyst": 56211,
+  "bellflower:white": 50215, "bellflower:yellow": 52061, "bellflower:teal": 50217, "bellflower:coral": 56213, "bellflower:sky_blue": 56214, "bellflower:rose_pink": 56215, "bellflower:starlace": 56216,
+  "violet:purple": 50211, "violet:pink": 50213, "violet:teal": 52058, "violet:fuchsia": 56217, "violet:primrose": 56218, "violet:twilight": 56219, "violet:black_velvet": 56220, "violet:night_star": 56221,
+  "canna:red": 52034, "canna:orange": 52028, "canna:yellow": 52031, "canna:blush": 56236, "canna:saffron": 56235, "canna:jade_gold": 56237, "canna:champagne": 56238,
+  "portulaca:purple": 52040, "portulaca:white": 52037, "portulaca:yellow": 52043, "portulaca:fuchsia": 56239, "portulaca:tangerine": 56240, "portulaca:blush": 56241, "portulaca:sunset": 56243, "portulaca:pink_sunset": 56242,
+  "agapanthus:blue": 52046, "agapanthus:white": 52052, "agapanthus:purple": 52049, "agapanthus:blue_and_white": 56231, "agapanthus:blush": 56232, "agapanthus:baby_blue": 56233, "agapanthus:black_velvet": 56234,
+  "petunia:white": 52073, "petunia:red": 52076, "petunia:purple": 52079, "petunia:light_purple": 56248, "petunia:morning_glory": 56249, "petunia:light_blue": 56250,
+  "winter_adonis:orange": 52064, "winter_adonis:white": 52070, "winter_adonis:red": 52067, "winter_adonis:cream": 56244, "winter_adonis:blush": 56245, "winter_adonis:sky_blue": 56246, "winter_adonis:frostwhite": 56247
+}

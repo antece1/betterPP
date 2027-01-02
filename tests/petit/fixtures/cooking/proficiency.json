@@ -1,0 +1,6 @@
+[
+  {"dish": "和煦花果茶", "daily": 5, "portions": 8, "rounds": 6, "bound": "about"},
+  {"dish": "梦幻双色升鱼筵", "daily": 3, "portions": 8, "rounds": 4, "bound": "about"},
+  {"dish": "梦幻双色升鱼筵", "daily": 3, "portions": 3, "rounds": 3, "bound": "most"},
+  {"dish": "四时蔬果汤", "daily": null, "portions": 8, "rounds": 8, "bound": "about"}
+]

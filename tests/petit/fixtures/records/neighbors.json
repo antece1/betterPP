@@ -1,0 +1,78 @@
+[
+  {
+    "found": [
+      "config/backpack/CN/500000001.json",
+      {
+        "schema_version": 1,
+        "sections": { "planting": { "items": { "30109": 2 }, "unknown": 0, "source": "scan", "updated_at": "2026-12-25T00:00:00Z" } },
+        "updated_at": "2026-12-25T00:00:00Z"
+      }
+    ],
+    "asked": [
+      [
+        "POST /account-record",
+        {
+          "record": "neighbors",
+          "accountKey": "CN:500000001",
+          "changes": {
+            "sent": {
+              "yunguo": { "day": "2026-12-25", "gift": "30109", "learned": { "kind": "love", "key": "30109" }, "bought": true, "uses": { "30109": 1 } }
+            }
+          }
+        }
+      ],
+      ["GET /account-record?record=neighbors"]
+    ],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "found": { "yunguo": { "love": { "30109": true } } },
+      "settled": {},
+      "sent": {
+        "yunguo": { "day": "2026-12-25", "gift": "30109", "learned": { "kind": "love", "key": "30109" }, "bought": true, "taken": { "from": "CN:500000001" } }
+      }
+    },
+    "tells": ["account-record-changed"]
+  },
+  {
+    "asked": [
+      [
+        "POST /account-record",
+        {
+          "record": "neighbors",
+          "accountKey": "CN:500000001",
+          "changes": {
+            "found": { "heyu": { "love": { "2010075": false }, "like": { "#白色": true } } },
+            "settled": { "heyu": true, "harpeno": false }
+          }
+        }
+      ]
+    ],
+    "answers": {
+      "account_key": "CN:500000001",
+      "accounts": [{ "key": "CN:500000001", "uid": "500000001", "is_active": true }],
+      "found": { "heyu": { "love": { "2010075": false }, "like": { "#白色": true } }, "yunguo": { "love": { "30109": true } } },
+      "settled": { "heyu": true, "harpeno": false },
+      "sent": {
+        "yunguo": { "day": "2026-12-25", "gift": "30109", "learned": { "kind": "love", "key": "30109" }, "bought": true, "taken": { "from": "CN:500000001" } }
+      }
+    },
+    "tells": ["account-record-changed"],
+    "stored": [
+      "config/neighbors/CN/500000001.json",
+      {
+        "schema_version": 1,
+        "found": { "heyu": { "love": { "2010075": false }, "like": { "#白色": true } }, "yunguo": { "love": { "30109": true } } },
+        "settled": { "heyu": true, "harpeno": false },
+        "sent": {
+          "yunguo": { "day": "2026-12-25", "gift": "30109", "learned": { "kind": "love", "key": "30109" }, "bought": true, "taken": { "from": "CN:500000001" } }
+        },
+        "touched": {
+          "found": { "heyu": { "love": { "2010075": "2026-12-25T00:00:00Z" }, "like": { "#白色": "2026-12-25T00:00:00Z" } }, "yunguo": { "love": { "30109": "2026-12-25T00:00:00Z" } } },
+          "settled": { "heyu": "2026-12-25T00:00:00Z", "harpeno": "2026-12-25T00:00:00Z" }
+        },
+        "updated_at": "2026-12-25T00:00:00Z"
+      }
+    ]
+  }
+]

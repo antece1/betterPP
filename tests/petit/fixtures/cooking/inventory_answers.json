@@ -1,0 +1,383 @@
+[
+  {
+    "says": "a record of the time before partial scans is complete, with nothing unread",
+    "backpack": {
+      "ingredients": {"items": {"41002": [1, 0, 2], "30161": [4]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"}
+    },
+    "answers": {
+      "41002": {"told": {"levels": [{"count": 1, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 2, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [3, 3], "fields": [1, 0, 2], "entry": {"count": 3, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "41006": {"told": null, "held": [0, 0], "fields": [0, 0, 0], "entry": null}
+    }
+  },
+  {
+    "says": "a stack that nobody recognized may be anything of its colour and stars, and a named one is nothing else",
+    "backpack": {
+      "ingredients": {"items": {"41002": [1, 0, 2], "30161": [4]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "unresolved": [{"rank": 0, "stars": 1, "count": 2}, {"rank": 0, "stars": 0, "count": null, "material": "30161"}]}
+    },
+    "answers": {
+      "41002": {"told": {"levels": [{"count": 1, "sure": true, "at": "2026-12-22T07:00:00Z", "maybe": true}, {"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 2, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [3, 3], "fields": [1, 0, 2], "entry": {"count": 3, "at": "2026-12-22T07:00:00Z", "old": false}, "dish": [3, null]},
+      "30161": {"told": {"levels": [{"count": 4, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [4, null], "fields": [4], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "41006": {"told": [1], "held": [0, null], "fields": [null, 0, 0], "entry": null},
+      "41001": {"told": null, "held": [0, 0], "fields": [0, 0, 0], "entry": null},
+      "30220": {"told": null, "held": [0, 0], "fields": [0], "entry": null}
+    }
+  },
+  {
+    "says": "a cell that was missed may be anything",
+    "backpack": {
+      "ingredients": {"items": {"41002": [1, 0, 0]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "unresolved": [{"rank": null, "stars": 0, "count": null}]}
+    },
+    "answers": {
+      "41002": {"told": {"levels": [{"count": 1, "sure": true, "at": "2026-12-22T07:00:00Z", "maybe": true}, {"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z", "maybe": true}, {"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z", "maybe": true}]}, "held": [1, 1], "fields": [1, 0, 0], "entry": {"count": 1, "at": "2026-12-22T07:00:00Z", "old": false}, "dish": [1, null]},
+      "41001": {"told": [1, 2, 3], "held": [0, null], "fields": [null, null, null], "entry": null},
+      "30161": {"told": [0], "held": [0, null], "fields": [null], "entry": null}
+    }
+  },
+  {
+    "says": "what a scan that stopped half way did not show has an old number or none, and nobody looked at the other levels of something that was only seen",
+    "backpack": {
+      "ingredients": {"items": {"41002": [1, 0, 2]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "coverage": "partial", "carried": {"41002": [0, 5, 0], "41006": [7]}, "carried_at": "2026-12-01T07:00:00Z", "unresolved": [{"rank": 2, "stars": 2, "count": null, "material": "41003"}, {"rank": 0, "stars": 0, "count": 1, "material": "41002"}]}
+    },
+    "answers": {
+      "41002": {"told": {"levels": [{"count": 1, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": false, "old": 5, "at": "2026-12-01T07:00:00Z"}, {"count": 2, "sure": true, "at": "2026-12-22T07:00:00Z"}], "starless": true}, "held": [3, null], "fields": [1, null, 2], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "41006": {"told": {"levels": [{"count": 0, "sure": false, "old": 7, "at": "2026-12-01T07:00:00Z"}]}, "held": [0, null], "fields": [null], "entry": {"count": 7, "at": "2026-12-01T07:00:00Z", "old": true}},
+      "41003": {"told": {"levels": [{"count": 0, "sure": false}, {"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": false}]}, "held": [1, null], "dish": [0, null], "fields": [null, null, null], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "41019": {"told": [1, 2, 3], "held": [0, null], "fields": [null, null, null], "entry": null}
+    }
+  },
+  {
+    "says": "a complete inventory has no old numbers",
+    "backpack": {
+      "ingredients": {"items": {"41002": [1, 0, 2]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "carried": {"41006": [7]}}
+    },
+    "answers": {
+      "41006": {"told": null, "held": [0, 0], "fields": [0, 0, 0], "entry": null}
+    }
+  },
+  {
+    "says": "a level that nobody looked at is not known",
+    "backpack": {
+      "ingredients": {"items": {"41002": [8, 0, 0]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "coverage": "partial", "unread_levels": {"41002": [2, 3]}}
+    },
+    "answers": {
+      "41002": {"told": {"levels": [{"count": 8, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": false}, {"count": 0, "sure": false}]}, "held": [8, null], "fields": [8, null, null], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "nor is one with only an old number",
+    "backpack": {
+      "ingredients": {"items": {"41002": [1, 0, 2]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "coverage": "partial", "carried": {"41002": [0, 5, 0]}, "carried_at": "2026-12-01T07:00:00Z"}
+    },
+    "answers": {
+      "41002": {"told": {"levels": [{"count": 1, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": false, "old": 5, "at": "2026-12-01T07:00:00Z"}, {"count": 2, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [3, null], "fields": [1, null, 2], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "nor one with a stack whose number was not read",
+    "backpack": {
+      "ingredients": {"items": {"41002": [1, 0, 2]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "unresolved": [{"rank": 0, "stars": 2, "count": null, "material": "41002"}]}
+    },
+    "answers": {
+      "41002": {"told": {"levels": [{"count": 1, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}, {"count": 2, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [3, null], "fields": [1, null, 2], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "a stack without its stars may be at any level",
+    "backpack": {
+      "ingredients": {"items": {"41002": [1, 0, 0]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "unresolved": [{"rank": 0, "stars": 0, "count": 3, "material": "41002"}]}
+    },
+    "answers": {
+      "41002": {"told": {"levels": [{"count": 1, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z"}], "starless": true}, "held": [1, null], "fields": [1, null, null], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "something seen only without its stars has its star levels all the same",
+    "backpack": {
+      "ingredients": {"items": {}, "source": "scan", "updated_at": null, "unresolved": [{"rank": 2, "stars": 0, "count": null, "material": "41001"}]}
+    },
+    "answers": {
+      "41001": {"told": {"levels": [{"count": 0, "sure": true}, {"count": 0, "sure": true}, {"count": 0, "sure": true}], "starless": true}, "held": [1, null], "dish": [0, null], "fields": [null, null, null], "entry": {"count": null, "at": null, "old": false}}
+    }
+  },
+  {
+    "says": "enough was read of a material although another cell of it was not",
+    "backpack": {
+      "ingredients": {"items": {"50195": [9]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "unresolved": [{"rank": 0, "stars": 0, "count": null, "material": "50195"}]}
+    },
+    "answers": {
+      "50195": {"told": {"levels": [{"count": 9, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [9, null], "fields": [9], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "a number set to 0 by hand says that there is none",
+    "backpack": {
+      "ingredients": {"items": {"50195": [0], "41019": [0, 0, 0]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "coverage": "partial", "unread_levels": {"41019": [2, 3]}}
+    },
+    "answers": {
+      "50195": {"told": {"levels": [{"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [0, 0], "fields": [0], "entry": null},
+      "41019": {"told": {"levels": [{"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": false}, {"count": 0, "sure": false}]}, "held": [0, null], "fields": [0, null, null], "entry": null},
+      "120110": {"told": [0], "held": [0, null], "fields": [null], "entry": null}
+    }
+  },
+  {
+    "says": "unless there was one before a scan that could not tell",
+    "backpack": {
+      "ingredients": {"items": {"50195": [0], "41019": [0, 0, 0]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "coverage": "partial", "carried": {"50195": [4]}, "carried_at": "2026-12-01T07:00:00Z"}
+    },
+    "answers": {
+      "50195": {"told": {"levels": [{"count": 0, "sure": false, "old": 4, "at": "2026-12-01T07:00:00Z"}]}, "held": [0, null], "fields": [null], "entry": {"count": 4, "at": "2026-12-01T07:00:00Z", "old": true}},
+      "41019": {"told": {"levels": [{"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [0, 0], "fields": [0, 0, 0], "entry": null}
+    }
+  },
+  {
+    "says": "nobody knows about anything before the first look",
+    "backpack": {},
+    "answers": {
+      "30104": {"told": [0], "held": [0, null], "fields": [null], "entry": null},
+      "50195": {"told": [0], "held": [0, null], "fields": [null], "entry": null},
+      "41019": {"told": [1, 2, 3], "held": [0, null], "fields": [null, null, null], "entry": null}
+    }
+  },
+  {
+    "says": "a clean look at a tab says that what it did not show is not there, and nothing about the other tab",
+    "backpack": {
+      "planting": {"items": {"30104": 7}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"},
+      "ingredients": {"items": {}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "coverage": "partial", "looks": [{"place": "planting", "at": "2026-12-22T07:00:00Z", "whole": true}]}
+    },
+    "answers": {
+      "30104": {"told": {"levels": [{"count": 7, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [7, 7], "fields": [7], "entry": {"count": 7, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "30136": {"told": null, "held": [0, 0], "fields": [0], "entry": null},
+      "50195": {"told": null, "held": [0, 0], "fields": [0], "entry": null},
+      "44053": {"told": [0], "held": [0, null], "fields": [null], "entry": null},
+      "41019": {"told": [1, 2, 3], "held": [0, null], "fields": [null, null, null], "entry": null}
+    }
+  },
+  {
+    "says": "something whose number was not read is there at least once",
+    "backpack": {
+      "planting": {"items": {"30104": null}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"},
+      "creatures": {"items": {"44053": null}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"}
+    },
+    "answers": {
+      "30104": {"told": {"levels": [{"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [1, null], "dish": [0, null], "fields": [null], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "44053": {"told": {"levels": [{"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [1, null], "dish": [0, null], "fields": [null], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "a cell that was not recognized may be anything of its tab, and a number from before is no longer one",
+    "backpack": {
+      "planting": {"items": {"30104": 1}, "unknown": 1, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "carried": {"30136": 4}, "carried_at": "2026-12-01T07:00:00Z", "edited": {"30031": "2026-12-22T09:00:00Z"}}
+    },
+    "answers": {
+      "30104": {"told": {"levels": [{"count": 1, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [1, 1], "fields": [1], "entry": {"count": 1, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "30136": {"told": {"levels": [{"count": 0, "sure": false, "old": 4, "at": "2026-12-01T07:00:00Z"}]}, "held": [0, null], "fields": [null], "entry": {"count": 4, "at": "2026-12-01T07:00:00Z", "old": true}},
+      "30031": {"told": {"levels": [{"count": 0, "sure": true, "at": "2026-12-22T09:00:00Z", "typed": true}]}, "held": [0, 0], "fields": [0], "entry": null},
+      "30108": {"told": [0], "held": [0, null], "fields": [null], "entry": null}
+    }
+  },
+  {
+    "says": "a number typed in has its own time and says nothing about the rest",
+    "backpack": {
+      "planting": {"items": {"30104": 1}, "unknown": 0, "source": "manual", "updated_at": "2026-12-22T07:00:00Z", "edited": {"30104": "2026-12-22T09:00:00Z", "30031": "2026-12-22T09:00:00Z"}}
+    },
+    "answers": {
+      "30104": {"told": {"levels": [{"count": 1, "sure": true, "at": "2026-12-22T09:00:00Z", "typed": true}]}, "held": [1, 1], "fields": [1], "entry": {"count": 1, "at": "2026-12-22T09:00:00Z", "old": false, "typed": true}},
+      "30031": {"told": {"levels": [{"count": 0, "sure": true, "at": "2026-12-22T09:00:00Z", "typed": true}]}, "held": [0, 0], "fields": [0], "entry": null},
+      "30136": {"told": [0], "held": [0, null], "fields": [null], "entry": null}
+    }
+  },
+  {
+    "says": "and is told from a scanned one",
+    "backpack": {
+      "planting": {"items": {"30104": 5, "30136": 3}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "edited": {"30104": "2026-12-22T09:00:00Z"}}
+    },
+    "answers": {
+      "30104": {"told": {"levels": [{"count": 5, "sure": true, "at": "2026-12-22T09:00:00Z", "typed": true}]}, "held": [5, 5], "fields": [5], "entry": {"count": 5, "at": "2026-12-22T09:00:00Z", "old": false, "typed": true}},
+      "30136": {"told": {"levels": [{"count": 3, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [3, 3], "fields": [3], "entry": {"count": 3, "at": "2026-12-22T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "of something on two tabs the number read last counts",
+    "backpack": {
+      "consumables": {"items": {"50000": 1}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"},
+      "planting": {"items": {"50000": 2}, "unknown": 0, "source": "scan", "updated_at": "2026-12-01T07:00:00Z"}
+    },
+    "answers": {
+      "50000": {"told": {"levels": [{"count": 1, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [1, 1], "fields": [1], "entry": {"count": 1, "at": "2026-12-22T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "of two from one scan the one that was read, and of two that were the one on the tab that shows all of its kind",
+    "backpack": {
+      "consumables": {"items": {"30104": 118, "30107": 4, "30109": null}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"},
+      "planting": {"items": {"30104": 120, "30107": null, "30109": 9}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"}
+    },
+    "answers": {
+      "30104": {"told": {"levels": [{"count": 120, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [120, 120], "fields": [120], "entry": {"count": 120, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "30107": {"told": {"levels": [{"count": 4, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [4, 4], "fields": [4], "entry": {"count": 4, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "30109": {"told": {"levels": [{"count": 9, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [9, 9], "fields": [9], "entry": {"count": 9, "at": "2026-12-22T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "a number that was read goes before one that nobody could read, on whatever tab and whenever that was",
+    "backpack": {
+      "consumables": {"items": {"30104": null, "30109": 9, "2010024": null}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"},
+      "planting": {"items": {"30104": 120, "30109": null, "2010024": 3}, "unknown": 0, "source": "scan", "updated_at": "2026-12-01T07:00:00Z"}
+    },
+    "answers": {
+      "30104": {"told": {"levels": [{"count": 120, "sure": true, "at": "2026-12-01T07:00:00Z"}]}, "held": [120, 120], "fields": [120], "entry": {"count": 120, "at": "2026-12-01T07:00:00Z", "old": false}},
+      "30109": {"told": {"levels": [{"count": 9, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [9, 9], "fields": [9], "entry": {"count": 9, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "2010024": {"told": {"levels": [{"count": 3, "sure": true, "at": "2026-12-01T07:00:00Z"}]}, "held": [3, 3], "fields": [3], "entry": {"count": 3, "at": "2026-12-01T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "but where there was none, or only an old number, and it was seen since, there are some",
+    "backpack": {
+      "consumables": {"items": {"30104": null, "30107": null}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"},
+      "planting": {"items": {}, "unknown": 2, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "carried": {"30107": 5}, "carried_at": "2026-12-01T07:00:00Z", "edited": {"30104": "2026-12-01T07:00:00Z"}}
+    },
+    "answers": {
+      "30104": {"told": {"levels": [{"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [1, null], "dish": [0, null], "fields": [null], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "30107": {"told": {"levels": [{"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [1, null], "dish": [0, null], "fields": [null], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "and the last number counts whether it stands or not",
+    "backpack": {
+      "consumables": {"items": {"30107": 7, "30104": null}, "unknown": 0, "source": "scan", "updated_at": "2026-12-01T07:00:00Z"},
+      "planting": {"items": {}, "unknown": 2, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "carried": {"30107": 5}, "carried_at": "2026-12-20T07:00:00Z", "edited": {"30104": "2026-12-20T07:00:00Z"}}
+    },
+    "answers": {
+      "30107": {"told": {"levels": [{"count": 0, "sure": false, "old": 5, "at": "2026-12-20T07:00:00Z"}]}, "held": [0, null], "fields": [null], "entry": {"count": 5, "at": "2026-12-20T07:00:00Z", "old": true}},
+      "30104": {"told": {"levels": [{"count": 0, "sure": true, "at": "2026-12-20T07:00:00Z", "typed": true}]}, "held": [0, 0], "fields": [0], "entry": null}
+    }
+  },
+  {
+    "says": "what a clean look at the tab that shows all of its kind did not show is gone, whatever another tab had before",
+    "backpack": {
+      "consumables": {"items": {"30104": 5, "2010024": 5}, "unknown": 0, "source": "scan", "updated_at": "2026-12-01T07:00:00Z"},
+      "planting": {"items": {"30109": 9}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"}
+    },
+    "answers": {
+      "30104": {"told": null, "held": [0, 0], "fields": [0], "entry": null},
+      "2010024": {"told": {"levels": [{"count": 5, "sure": true, "at": "2026-12-01T07:00:00Z"}]}, "held": [5, 5], "fields": [5], "entry": {"count": 5, "at": "2026-12-01T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "a cell that was not recognized may be any piece of furniture, and what a look did not get to may be any outfit",
+    "backpack": {
+      "furniture": {"items": {"1101": null}, "unknown": 3, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "carried": {"1102": 28, "1104": null}, "carried_at": "2026-12-01T07:00:00Z"},
+      "clothing": {"items": {"60342": 1}, "unknown": 0, "whole": false, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"}
+    },
+    "looks": {
+      "furniture": {"at": "2026-12-22T07:00:00Z", "unknown": 3, "found": 1, "unread": 1, "old": 2},
+      "clothing": {"at": "2026-12-22T07:00:00Z", "unknown": 0, "whole": false, "found": 1, "unread": 0, "old": 0}
+    },
+    "answers": {
+      "1101": {"told": {"levels": [{"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [1, null], "dish": [0, null], "fields": [null], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "1102": {"told": {"levels": [{"count": 0, "sure": false, "old": 28, "at": "2026-12-01T07:00:00Z"}]}, "held": [0, null], "fields": [null], "entry": {"count": 28, "at": "2026-12-01T07:00:00Z", "old": true}},
+      "1104": {"told": {"levels": [{"count": 0, "sure": false, "old": null, "at": "2026-12-01T07:00:00Z"}]}, "held": [0, null], "fields": [null], "entry": {"count": null, "at": "2026-12-01T07:00:00Z", "old": true}},
+      "1128": {"told": null, "held": [0, null], "fields": [null], "entry": null},
+      "60459": {"told": null, "held": [0, null], "fields": [null], "entry": null}
+    }
+  },
+  {
+    "says": "a look at all of the furniture and the clothing says that what it did not show is not there, but for a hairstyle, which no tab shows",
+    "backpack": {
+      "furniture": {"items": {"1101": 2}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"},
+      "clothing": {"items": {"60342": 1}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"}
+    },
+    "looks": {
+      "furniture": {"at": "2026-12-22T07:00:00Z", "unknown": 0, "found": 1, "unread": 0, "old": 0},
+      "clothing": {"at": "2026-12-22T07:00:00Z", "unknown": 0, "found": 1, "unread": 0, "old": 0}
+    },
+    "answers": {
+      "1101": {"told": {"levels": [{"count": 2, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [2, 2], "fields": [2], "entry": {"count": 2, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "1128": {"told": null, "held": [0, 0], "fields": [0], "entry": null},
+      "60459": {"told": null, "held": [0, 0], "fields": [0], "entry": null},
+      "1160274": {"told": null, "held": [0, 0], "fields": [0], "entry": null},
+      "60204": {"told": null, "held": [0, null], "fields": [null], "entry": null}
+    }
+  },
+  {
+    "says": "and it says nothing about a tab that nobody scanned",
+    "backpack": {
+      "furniture": {"items": {"1101": 2}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"}
+    },
+    "looks": {
+      "furniture": {"at": "2026-12-22T07:00:00Z", "unknown": 0, "found": 1, "unread": 0, "old": 0}
+    },
+    "answers": {
+      "1128": {"told": null, "held": [0, 0], "fields": [0], "entry": null},
+      "60459": {"told": null, "held": [0, null], "fields": [null], "entry": null}
+    }
+  },
+  {
+    "says": "where an outfit is listed the one for neighbors may be among them: a scan of v0.3.0-beta.5 took one for the other",
+    "backpack": {
+      "clothing": {"items": {"60342": 2, "1160274": 1}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"}
+    },
+    "looks": {
+      "clothing": {"at": "2026-12-22T07:00:00Z", "unknown": 0, "found": 2, "unread": 0, "old": 0}
+    },
+    "answers": {
+      "60342": {"told": {"levels": [{"count": 2, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [2, 2], "fields": [2], "entry": {"count": 2, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "1160342": {"told": null, "held": [0, null], "fields": [null], "entry": null},
+      "60274": {"told": null, "held": [0, 0], "fields": [0], "entry": null}
+    }
+  },
+  {
+    "says": "ingredients and everything else are asked for in one way",
+    "backpack": {
+      "creatures": {"items": {"44062": 3}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"},
+      "ingredients": {"items": {"41001": [111, 0, 4], "50130": [0]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "coverage": "partial", "carried": {"120110": [32]}, "carried_at": "2026-12-01T07:00:00Z", "unresolved": [{"rank": 2, "stars": 1, "count": null, "material": "41011"}]}
+    },
+    "answers": {
+      "44062": {"told": {"levels": [{"count": 3, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [3, 3], "fields": [3], "entry": {"count": 3, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "41001": {"told": {"levels": [{"count": 111, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 4, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [115, 115], "fields": [111, 0, 4], "entry": {"count": 115, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "41011": {"told": {"levels": [{"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": false}, {"count": 0, "sure": false}]}, "held": [1, null], "dish": [0, null], "fields": [null, null, null], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "120110": {"told": {"levels": [{"count": 0, "sure": false, "old": 32, "at": "2026-12-01T07:00:00Z"}]}, "held": [0, null], "fields": [null], "entry": {"count": 32, "at": "2026-12-01T07:00:00Z", "old": true}},
+      "50130": {"told": {"levels": [{"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [0, 0], "fields": [0], "entry": null}
+    }
+  },
+  {
+    "says": "one cell that does not read is like one that nobody recognized, and costs no other",
+    "backpack": {
+      "planting": {"items": {"30104": 120, "30109": "many"}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"}
+    },
+    "answers": {
+      "30104": {"told": {"levels": [{"count": 120, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [120, 120], "fields": [120], "entry": {"count": 120, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "30109": {"told": [0], "held": [0, null], "fields": [null], "entry": null},
+      "30107": {"told": [0], "held": [0, null], "fields": [null], "entry": null}
+    }
+  },
+  {
+    "says": "a tab that makes no sense says nothing of what is on it",
+    "backpack": {
+      "planting": {"items": ["30104"], "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"},
+      "creatures": {"items": {"44062": 3}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z"}
+    },
+    "answers": {
+      "30104": {"told": [0], "held": [0, null], "fields": [null], "entry": null},
+      "44062": {"told": {"levels": [{"count": 3, "sure": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [3, 3], "fields": [3], "entry": {"count": 3, "at": "2026-12-22T07:00:00Z", "old": false}}
+    }
+  },
+  {
+    "says": "of what nobody could count one is there, until one was given away",
+    "backpack": {
+      "planting": {"items": {"30104": null, "30109": null}, "unknown": 0, "source": "scan", "updated_at": "2026-12-22T07:00:00Z", "given": {"30104": {"tika": {"counts": [], "unread": 1}}}, "used": {"30104": 1}},
+      "ingredients": {
+        "items": {"41001": [2, 0, 0]}, "source": "scan", "updated_at": "2026-12-22T07:00:00Z",
+        "unresolved": [{"rank": 2, "stars": 2, "count": null, "material": "41001"}, {"rank": 0, "stars": 0, "count": null, "material": "120110"}, {"rank": 2, "stars": 1, "count": null, "material": "41011"}],
+        "used": {"41001": 1, "120110": 2}
+      }
+    },
+    "answers": {
+      "30104": {"told": {"levels": [{"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}], "given": true}, "held": [0, null], "fields": [null], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "30109": {"told": {"levels": [{"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}]}, "held": [1, null], "dish": [0, null], "fields": [null], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "41001": {"told": {"levels": [{"count": 2, "sure": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": true, "at": "2026-12-22T07:00:00Z"}], "given": true}, "held": [2, null], "fields": [2, null, 0], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "120110": {"told": {"levels": [{"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}], "given": true}, "held": [0, null], "fields": [null], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}},
+      "41011": {"told": {"levels": [{"count": 0, "sure": false, "unread": true, "at": "2026-12-22T07:00:00Z"}, {"count": 0, "sure": true}, {"count": 0, "sure": true}]}, "held": [1, null], "dish": [0, null], "fields": [null, 0, 0], "entry": {"count": null, "at": "2026-12-22T07:00:00Z", "old": false}}
+    }
+  }
+]

@@ -1,0 +1,8 @@
+{
+  "reference_size": [1280, 720],
+  "uid_roi": [1140, 700, 140, 20],
+  "phone_uid_roi": [96, 148, 184, 48],
+  "pillarbox_shapes": [[16, 10], [16, 9], [12, 5]],
+  "letterbox_shapes": [[16, 10], [16, 9]],
+  "cover_roi": [1140, 705, 140, 15]
+}

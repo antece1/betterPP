@@ -265,6 +265,69 @@ class CookConfig:
 
 
 @dataclass
+class RecipeConfig:
+    """食谱：按清单做菜、探索新菜、凑整做菜（petit/jobs.py）。"""
+
+    # 菜谱清单，一行一道：「天然沙拉*5」「时鱼汤*3（鲑鱼，自动）」。份数 0 = 做到食材用完
+    plan: str = ""
+    # 要探索（还没学会）的菜，顿号或换行隔开
+    explore: str = ""
+    # 留着不用的食材：「鲑鱼*6；香菇*3」
+    reserve: str = ""
+    # 最高用到哪种品质、几星的食材
+    max_quality: str = "blue"
+    max_stars: int = 3
+    # 清单里没写份数的菜、做选中的菜时做几份，0 = 做到食材用完
+    max_portions: int = 0
+    # 每轮自动把份数加到最多
+    auto_max_batch: bool = True
+    # 当天熟练度加满了就换下一道
+    stop_when_daily_full: bool = False
+    # 凑整做菜：四舍五入后每份至少多卖多少才做（best = 0.4、good = 0.2、even = 不少卖就行）
+    value_least: str = "best"
+    value_portions: int = 0
+    # 凑整做菜：每类食材最难得的用到哪一档
+    value_fruit: str = "tree"
+    value_vegetable: str = "crop"
+    value_fish: str = "home"
+    value_flower: str = "shop"
+    value_quality: str = "white"
+    value_stars: int = 2
+    # 每种食材每个星级留几个
+    value_keep: int = 0
+    # 只算搭配写进日志，不做菜
+    value_preview: bool = False
+
+
+@dataclass
+class HybridConfig:
+    """杂交：想要的花色、花田多大、排好的花阵、自动摆花（petit/hybrid、petit/jobs.py）。"""
+
+    # 想配的花：花系:花色（petit/hybrid/data.py）
+    target: str = "daisy:pastel_pink"
+    rows: int = 7
+    cols: int = 7
+    # 花田四周是空草地，苗可以出到外面
+    open_grass: bool = True
+    # 好友、友邻来浇了几次水（0~4）
+    guest_water: int = 0
+    npc_water: int = 0
+    # 没成功时锁定谁：m3 = 只锁自己，m1 = 两株都锁
+    model: str = "m3"
+    avoid_byproducts: bool = False
+    # 手头有几株：「粉月季*5；蓝月季*3」。空的 = 用扫描到的
+    stock: str = ""
+    # 排好的花阵，从左上角一行行排：花的名字、空字符串 = 空着、# = 障碍物
+    layout: list[str] = field(default_factory=list)
+    layout_rows: int = 0
+    layout_cols: int = 0
+    # 摆花时每种花至少留几株在包里
+    keep_parents: int = 1
+    # 摆花：new = 新摆、resume = 接着上次没摆完的、restart = 清空场地重摆
+    place_mode: str = "new"
+
+
+@dataclass
 class DailyConfig:
     """每日一条龙里几项任务自己的设置。做哪几项、什么顺序在 flows 里（见 flow.py）。"""
 
@@ -403,6 +466,10 @@ class HotkeyConfig:
     # 自动砍树、只捡砍树的掉落物（正在跑的时候再按一次 = 停下）
     chop_trees: str = ""
     pickup_drops: str = ""
+    # 按菜谱清单做菜、凑整做菜、自动摆花（正在跑的时候再按一次 = 停下）
+    recipe_plan: str = ""
+    value_cook: str = ""
+    flower_place: str = ""
     # 快速购买星锚（正在买的时候再按一次 = 停下）
     buy_anchor: str = ""
     # 一键领取（测试中；正在领的时候再按一次 = 停下）
@@ -437,6 +504,8 @@ class AppConfig:
     quick_start: QuickStartConfig = field(default_factory=QuickStartConfig)
     footprint: FootprintConfig = field(default_factory=FootprintConfig)
     cook: CookConfig = field(default_factory=CookConfig)
+    recipes: RecipeConfig = field(default_factory=RecipeConfig)
+    hybrid: HybridConfig = field(default_factory=HybridConfig)
     fish: FishConfig = field(default_factory=FishConfig)
     tree: TreeConfig = field(default_factory=TreeConfig)
     daily: DailyConfig = field(default_factory=DailyConfig)
@@ -547,6 +616,8 @@ _SECTIONS: dict[str, type] = {
     "quick_start": QuickStartConfig,
     "footprint": FootprintConfig,
     "cook": CookConfig,
+    "recipes": RecipeConfig,
+    "hybrid": HybridConfig,
     "fish": FishConfig,
     "tree": TreeConfig,
     "daily": DailyConfig,
@@ -565,6 +636,15 @@ _CHOICES = {
     "route": {"forward", "side_left", "side_right", "low_angle", "blind"},
     "blind_side": {"left", "right"},
     "target_quality": {"all", "gold_priority", "gold_only"},
+    "max_quality": {"white", "blue", "purple", "gold"},
+    "value_quality": {"white", "blue", "purple", "gold"},
+    "value_least": {"best", "good", "even"},
+    "value_fruit": {"tree", "islet_tree", "crop", "bred", "limited"},
+    "value_vegetable": {"bamboo", "crop", "mushroom", "bred"},
+    "value_fish": {"home", "beach", "islet", "limited"},
+    "value_flower": {"shop", "islet", "bred", "limited"},
+    "model": {"m3", "m1"},
+    "place_mode": {"new", "resume", "restart"},
     "instrument": {"竖笛", "吉他", "沙锤", "架子鼓"},
 }
 # 数值字段的范围
@@ -610,6 +690,18 @@ _RANGES = {
     "blind_pickup_ms": (200, 5000),
     "blind_pickup_wait_ms": (0, 5000),
     "blind_chop_hold_s": (1, 15),
+    "max_stars": (1, 3),
+    "max_portions": (0, 999),
+    "value_portions": (0, 999),
+    "value_stars": (1, 3),
+    "value_keep": (0, 999),
+    "rows": (1, 15),
+    "cols": (1, 15),
+    "guest_water": (0, 4),
+    "npc_water": (0, 4),
+    "layout_rows": (0, 15),
+    "layout_cols": (0, 15),
+    "keep_parents": (0, 99),
     "open_wait_s": (1, 30),
     "card_wait_s": (1, 30),
     "daily_wait_s": (1, 30),

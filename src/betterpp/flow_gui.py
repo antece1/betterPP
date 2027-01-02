@@ -49,6 +49,8 @@ ICONS = {
     "tree_pickup": FIF.LEAF,
     "fish": FIF.LEAF,
     "cook": FIF.CAFE,
+    "recipe_plan": FIF.MENU,
+    "value_cook": FIF.CAFE,
     "buy_anchor": FIF.SHOPPING_CART,
     "tea": FIF.CAFE,
     "close_game": FIF.POWER_BUTTON,
@@ -324,7 +326,9 @@ class FlowPanel(QWidget):
             return "盲砍没有白线，没法沿路捡"
         if key in ENDLESS and not limited:
             return "没设上限：会一直钓，后面的要等它停"
-        if key == "cook" and self.rows and self.rows[0].key != key:
+        if key == "recipe_plan" and not self.config.recipes.plan.strip():
+            return "「食谱」页的菜谱清单还是空的"
+        if key in ("cook", "recipe_plan", "value_cook") and self.rows and self.rows[0].key != key:
             return "要先打开菜谱界面，建议移到最前面"
         if key == "close_game":
             return "最后才关"
