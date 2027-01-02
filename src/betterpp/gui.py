@@ -736,6 +736,26 @@ class App(FluentWindow):
             "沿着离水边这么多像素（1280x720 画面）的地方走，越大离水越远",
             self.coast_offset,
         )
+        self.coast_reset = _switch(fish.coast_auto_reset)
+        self.coast_reset.checkedChanged.connect(self._save_fish)
+        self.coastal_card.addGroup(
+            FIF.SYNC,
+            "走丢了自动复位",
+            "找不到海、或太久没钓到鱼（按下面「多久没钓到就停」）时，拜访一次好友的星球再回家，从自己家码头重新开始；"
+            "钓到鱼之前只做一次。要从自己的星球开始",
+            self.coast_reset,
+        )
+        self.coast_reset_code = LineEdit()
+        self.coast_reset_code.setMinimumWidth(180)
+        self.coast_reset_code.setPlaceholderText("空着 = 去好友家")
+        self.coast_reset_code.setText(fish.coast_reset_code)
+        self.coast_reset_code.editingFinished.connect(self._save_fish)
+        self.coastal_card.addGroup(
+            FIF.LINK,
+            "复位时去哪",
+            "填星空码（像 USA-ABCD1234）就去那个星球；空着就从好友名单最上面往下试，谁让进去谁家",
+            self.coast_reset_code,
+        )
         patrol.addSettingCard(self.coastal_card)
 
         self.bazaar_card = ExpandGroupSettingCard(
@@ -1329,6 +1349,8 @@ class App(FluentWindow):
         fish.hdr_safe = bool(self.fish_hdr.isChecked())
         fish.target_quality = self.fish_quality.currentData()
         fish.coast_offset_px = int(self.coast_offset.value())
+        fish.coast_auto_reset = bool(self.coast_reset.isChecked())
+        fish.coast_reset_code = self.coast_reset_code.text().strip()
         fish.avoid_competition = bool(self.fish_avoid.isChecked())
         fish.patrol_max_catches = int(self.patrol_catches.value())
         fish.cast_strategy = self.cast_strategy.currentData()

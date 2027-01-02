@@ -247,6 +247,7 @@ def test_patrol_options_come_from_config(monkeypatch: pytest.MonkeyPatch, mode: 
     fish = engine.config.fish
     fish.patrol_max_catches, fish.no_catch_stop_min, fish.patrol_max_minutes = 7, 15, 90
     fish.cast_strategy, fish.target_quality, fish.pond_turn_at_end = "flick_cast", "gold_only", False
+    fish.coast_auto_reset, fish.coast_reset_code = True, "USA-ABCD1234"
     job = engine_mod._make_patrol(mode, engine.config, object(), lambda: True, lambda _m: None, None)  # type: ignore[arg-type]
     o = job.options  # type: ignore[attr-defined]
     assert (o.max_catches, o.no_catch_stop_min, o.max_minutes) == (7, 15, 90)
@@ -254,6 +255,8 @@ def test_patrol_options_come_from_config(monkeypatch: pytest.MonkeyPatch, mode: 
         assert job.strategy.key == "flick_cast" and o.target_quality == "gold_only"  # type: ignore[attr-defined]
     if mode == "pond":
         assert not o.turn_at_end
+    if mode == "coastal":
+        assert o.auto_reset and o.reset_code == "USA-ABCD1234"
 
 
 # ------------------------------------------------------------ 流程：跑哪几项、定时

@@ -6,11 +6,14 @@
 # - agent/action/coastal_fishing.py：CoastalFishingAction.run（只留默认的 contour_2d 巡逻方案）、_walk_guarded、
 #   _scan_360_in_place、_reacquire_lost_coast、_verify_fish_multi_angle、_finish_cast_and_reel、_turn_around、
 #   _try_inland_edge_nudge、_return_seaward_after_bypass，以及
-#   _contour_2d_steer_step、_should_contour_2d_sprint、_ensure_patrol_sprint 等小函数
-# 没搬的（都在对应位置留了 TODO）：码头 3-DOF 位姿、M 地图返海、平滑掉头 SmoothTurnServo、ORB 视觉里程计卡住判断、
+#   _contour_2d_steer_step、_should_contour_2d_sprint、_ensure_patrol_sprint、_curved_forward_progress_px 等小函数，
+#   _smooth_turn_around、_try_smooth_turn_with_streak（伺服见 smooth_turn.py）、_recover_from_pier（见 position_reset.py）
+# - agent/coastal_vision.py：extract_shore_features、match_shore_progress（岸上地标判断有没有在往前走）
+# 没搬的（都在对应位置留了 TODO）：码头 3-DOF 位姿、
 # 旧的巡逻方案和测试模式、OpenCV 非模型兜底、识鱼灵敏度在线自适应、样本 / 统计 / 渔获 OCR / 足迹 / 来电挂断。
 """海边巡逻钓鱼：镜头压到最俯视，沿海岸线走，看到鱼影就停下、换个角度确认、按住左键瞄准抛竿、等咬钩拉线，
 钓完接着沿岸走；走到尽头 / 卡住就掉头沿反方向走，木码头挡路就从内陆绕过去。
+看不到海了先原地找，再用 M 地图走回海边（map_return）；开了「自动复位」还不行就去一趟别人家再回来（position_reset）。
 
 画面坐标都按 1280x720。海面 / 码头靠海边分割模型（coastal_seg.onnx），鱼影靠鱼影检测模型（fish_det.onnx），
 抛竿落点（准星）的实线 / 虚线 / 红圈见 fish_aim。
@@ -29,7 +32,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from betterpp import fish_models
+from betterpp import daily, fish_models
 from betterpp.cast_aim import (
     DEFAULT_CAST_STRATEGY,
     AimTracker,
@@ -61,6 +64,11 @@ from betterpp.fish_aim import (
     reacquire_nearby_fish,
     select_fish_shadows,
 )
+from betterpp.maa_runtime import MaaRuntime
+from betterpp.map_return import return_to_coast_via_map
+from betterpp.position_reset import recover_position
+from betterpp.smooth_turn import SmoothTurnConfig, SmoothTurnServo
+from betterpp.visit import find_code
 
 COAST_RED_LINE_ROI = (80, 100, 1120, 480)
 COASTAL_FISH_MAX_Y = 665
@@ -69,6 +77,7 @@ _BEACON_THETAS = np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False, dtype=np.floa
 _BEACON_COS = np.cos(_BEACON_THETAS)
 _BEACON_SIN = np.sin(_BEACON_THETAS)
 
+_SMOOTH_TURN_BACKOFF_S = 0.48
 _INLAND_NUDGE_COOLDOWN_S = 20.0
 _INLAND_NUDGE_MIN_OCEAN_RATIO = 0.12
 _CONTOUR_2D_NUDGE_MIN_OCEAN_RATIO = 0.14
@@ -87,6 +96,8 @@ class CoastalOptions:
     cast_strategy: str = DEFAULT_CAST_STRATEGY  # center_recheck 落点复核微调 | flick_cast 甩狙
     no_catch_stop_min: int = 0  # 连续这么多分钟没钓到就停（0 = 不限）
     max_minutes: int = 0  # 最多钓这么多分钟（0 = 不限）
+    auto_reset: bool = False  # 找不到海 / 太久没钓到时去一趟别人的星球再回家，从码头重新开始
+    reset_code: str = ""  # 复位去哪个星球（星空码）；空着 = 从好友名单最上面往下试
 
 
 # ====================================================================== 海面 / 海岸线
@@ -938,6 +949,113 @@ class PatrolSprint:
         return self.sync(self.ctx.capture(), self.ctx.clock(), want=False)
 
 
+# ------------------------------------------------------------ 岸上地标：有没有在往前走
+
+_SHORE_ORB = cv2.ORB.create(nfeatures=500)
+_SHORE_BF = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=False)
+
+
+@dataclass(frozen=True)
+class ShoreFeatures:
+    keypoints: tuple[cv2.KeyPoint, ...]
+    descriptors: np.ndarray | None
+
+
+def extract_shore_features(frame: np.ndarray, *, ocean_mask: np.ndarray) -> ShoreFeatures:
+    """岸上不动的景物的 ORB 特征：去掉界面、海和浪花、角色；每 32x32 格最多留 3 个，免得一个飘着的图标占满。"""
+    gray = cv2.cvtColor(cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+    ocean_s = cv2.resize(ocean_mask, (640, 360), interpolation=cv2.INTER_NEAREST)
+    if np.any(ocean_s > 0):
+        ocean_s = cv2.dilate(ocean_s, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25)))
+    hud_s = cv2.resize(build_hud_mask(*frame.shape[:2]), (640, 360), interpolation=cv2.INTER_NEAREST)
+    mask = np.full((360, 640), 255, dtype=np.uint8)
+    mask[ocean_s > 0] = 0
+    mask[hud_s > 0] = 0
+    mask[:65, :] = 0
+    mask[300:, :] = 0
+    mask[:165, :185] = 0
+    mask[235:, 555:] = 0
+    cv2.circle(mask, (320, 205), 75, (0,), -1)
+    kps, desc = _SHORE_ORB.detectAndCompute(gray, mask)
+    if not kps or desc is None:
+        return ShoreFeatures((), None)
+    buckets: dict[tuple[int, int], list[tuple[float, int]]] = {}
+    for idx, kp in enumerate(kps):
+        buckets.setdefault((int(kp.pt[0] // 32), int(kp.pt[1] // 32)), []).append((float(kp.response), idx))
+    keep = sorted(i for items in buckets.values() for _, i in sorted(items, key=lambda it: it[0], reverse=True)[:3])
+    return ShoreFeatures(tuple(kps[i] for i in keep), np.ascontiguousarray(desc[keep]))
+
+
+def match_shore_progress(old: ShoreFeatures, curr: ShoreFeatures) -> tuple[bool, int, float, float, float]:
+    """两帧之间角色脚下的地面移了多少：(对上了没, 对上几处, 往前 dy, 横着 dx, 转了几度)，像素按 1280x720。
+
+    转镜头、沿墙斜着滑也量得准。对上的点要分散，免得一个飘着的图标让人以为没动。
+    """
+    none = (False, 0, 0.0, 0.0, 0.0)
+    if old.descriptors is None or curr.descriptors is None or min(len(old.keypoints), len(curr.keypoints)) < 12:
+        return none
+    pairs = _SHORE_BF.knnMatch(old.descriptors, curr.descriptors, k=2)
+    good = [m[0] for m in pairs if len(m) == 2 and m[0].distance < 0.78 * m[1].distance]
+    if len(good) < 10:
+        return none
+    pts1 = np.asarray([old.keypoints[m.queryIdx].pt for m in good], dtype=np.float32).reshape(-1, 1, 2)
+    pts2 = np.asarray([curr.keypoints[m.trainIdx].pt for m in good], dtype=np.float32).reshape(-1, 1, 2)
+    m, inliers = cv2.estimateAffinePartial2D(pts1, pts2, method=cv2.RANSAC, ransacReprojThreshold=4.0, maxIters=500)
+    if m is None or inliers is None:
+        return none
+    in_mask = inliers.ravel() > 0
+    n_in = int(np.sum(in_mask))
+    angle_deg = float(np.degrees(np.arctan2(m[1, 0], m[0, 0])))
+    if n_in < 14 or not 0.85 <= float(np.hypot(m[0, 0], m[0, 1])) <= 1.18:
+        return (False, n_in, 0.0, 0.0, angle_deg)
+    in_pts = pts1[in_mask].reshape(-1, 2)
+    n_cells = len({(int(x // 48), int(y // 48)) for x, y in in_pts})
+    if n_cells < 4 or math.hypot(*(float(v) for v in np.ptp(in_pts, axis=0))) < 120.0:
+        return (False, n_in, 0.0, 0.0, angle_deg)
+    px, py = (float(row[0] * 320.0 + row[1] * 210.0 + row[2]) for row in m)
+    return (True, n_in, (py - 210.0) * 2.0, (px - 320.0) * 2.0, angle_deg)
+
+
+def curved_forward_progress_px(dy_px: float, dx_px: float, angle_deg: float) -> float:
+    """边走边转时按转角的一半还原往前走了多少，免得沿弯岸走被当成没动。"""
+    half = math.radians(float(angle_deg)) * 0.5
+    return float(dy_px) * math.cos(half) - float(dx_px) * math.sin(half)
+
+
+class ProgressWatch:
+    """边走边记岸上地标：走了 1.8 秒以上，地面却几乎没往后退 = 卡住了（顶着栏杆斜滑、来回摆也认得）。"""
+
+    def __init__(self) -> None:
+        self.history: list[tuple[float, ShoreFeatures]] = []
+        self.last_walk = 0.0
+        self.warned = False
+
+    def clear(self, walk_time: float = 0.0) -> None:
+        self.history.clear()
+        self.last_walk = walk_time
+        self.warned = False
+
+    def stuck(self, frame: np.ndarray, ocean_mask: np.ndarray, walk_time: float) -> bool:
+        if self.history and walk_time - self.last_walk < 0.65:
+            return False
+        feat = extract_shore_features(frame, ocean_mask=ocean_mask)
+        pinned: bool | None = None  # None = 在往前走（或认不出来）
+        for old_walk, old in self.history:
+            dt = walk_time - old_walk
+            if dt < 1.8:
+                continue
+            matched, n_in, dy, dx, angle = match_shore_progress(old, feat)
+            if matched and curved_forward_progress_px(dy, dx, angle) / dt <= 20.0:
+                pinned = n_in >= 20 and dy <= 12.0 and abs(dx) <= 18.0
+                break
+        result = pinned is not None and (self.warned or pinned)
+        self.warned = pinned is not None
+        self.history.append((walk_time, feat))
+        self.history = [it for it in self.history if walk_time - it[0] <= 7.5]
+        self.last_walk = walk_time
+        return result
+
+
 # ====================================================================== 主流程
 
 
@@ -953,8 +1071,15 @@ class CoastalFishing:
         find_text: FindText | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        reader: daily.TextReader | None = None,
     ) -> None:
         self.options = options
+        # 开地图、复位要认字；没装文字识别就没有这两样
+        self.maa = MaaRuntime(io, reader, should_stop, log, sleep, clock) if reader is not None else None  # type: ignore[arg-type]
+        self.player_name: str | None = None  # 地图上认自己用，认到一次就记住
+        self.reset_used = False  # 每钓到一条鱼之前只复位一次
+        self.resets = 0
+        self.progress = ProgressWatch()
         self.io = io
         self.ctx = FishCtx(io, should_stop, log, find_text, sleep, clock)
         self.reticle = ReticleVision()
@@ -964,6 +1089,8 @@ class CoastalFishing:
         self.range_retry: RouteRecast | None = None  # 够不着的那条鱼：沿岸走近一点再补抛一次
         self.contour_pier_active = False  # 正在贴着码头外圈绕
         self.contour_pier_seen_beside = False
+        self.last_pier_mask: np.ndarray | None = None
+        self.pier_mask_hold_ticks = 0
         self.sprint = PatrolSprint(self.ctx)
         self.stop_reason = ""
         self.casts = 0
@@ -1002,6 +1129,8 @@ class CoastalFishing:
             extra += f"，掉头 {self.turnarounds} 次"
         if self.pier_bypasses:
             extra += f"，绕过码头 {self.pier_bypasses} 次"
+        if self.resets:
+            extra += f"，复位 {self.resets} 次"
         if self.eats:
             extra += f"，吃了 {self.eats} 次东西"
         return f"钓到 {self.catches} 条{gold}，抛了 {self.casts} 竿{extra}"
@@ -1009,7 +1138,7 @@ class CoastalFishing:
     def run(self) -> None:
         try:
             self._run()
-        except Stopped:
+        except (Stopped, daily.Stopped):
             self.stop_reason = ""
         finally:
             self.walking = False
@@ -1036,8 +1165,11 @@ class CoastalFishing:
             self._stop_walking()
             self._stop(f"已经钓到 {self.catches} 条，到了设定的条数，停下")
             return True
-        reason = self.limits.reached(self.ctx.clock())
-        if reason:
+        now = self.ctx.clock()
+        reason = self.limits.reached(now)
+        if reason and not (
+            self.auto_reset and not self.reset_used and self.limits.only_no_catch(now)
+        ):  # 太久没钓到：先复位再说（主循环里做）
             self._stop_walking()
             self._stop(reason)
             return True
@@ -1275,7 +1407,12 @@ class CoastalFishing:
         found_side, ok, _ = self.scan_360_in_place(scan_sign=scan_sign, fallback_side=last_ocean_side, raised=True)
         if ok:
             return (found_side, ok)
-        # TODO(MaaPetit return_to_coast_via_map)：原地找不到海时打开 M 地图找最近的海边走回去，没搬
+        map_side = self._return_via_map()
+        if map_side is not None:
+            return (map_side, True)
+        if self.auto_reset:
+            side = self._recover_from_pier()
+            return (side, side is not None)
         for probe_idx in range(4):
             for _ in range(3):
                 ctx.camera(scan_sign * 240, 0)
@@ -1785,6 +1922,7 @@ class CoastalFishing:
             return f"cancelled:{aim_cancel_reason or 'timeout'}"
         if outcome == "caught":
             self.catches += 1
+            self.reset_used = False
             self.limits.note_catch(ctx.clock())
             if cast_was_gold:
                 self.gold_catches += 1
@@ -1826,17 +1964,240 @@ class CoastalFishing:
                 self.quick_stall_streak = 0
                 self.stall_grace_until = ctx.clock() + 2.0
                 return rec_side
-            self._stop("掉头后还是看不到海，为了不卡在障碍物那里，停下")
+            if self._time_up():
+                return ocean_side  # 到时间了：回主循环停下
+            if not self.stop_reason:
+                self._stop("掉头后还是看不到海，为了不卡在障碍物那里，停下")
             return None
         return ocean_side
 
-    def _turn_with_smooth_fallback(self, ocean_side: str) -> str | None:
-        # TODO(MaaPetit _try_smooth_turn_with_streak / SmoothTurnServo)：平滑转弯掉头没搬，直接用老的原地掉头
-        return self._do_turnaround(ocean_side)
+    # ------------------------------------------------------------ 复位
+
+    @property
+    def auto_reset(self) -> bool:
+        return self.options.auto_reset and self.maa is not None
+
+    def _time_up(self) -> bool:
+        return bool(self.limits.reached(self.ctx.clock()))
+
+    def _out_of_time(self) -> bool:
+        """总时长到了（没钓到鱼那个上限不算：复位就是为它做的）。"""
+        now = self.ctx.clock()
+        return bool(self.limits.reached(now)) and not self.limits.only_no_catch(now)
+
+    def _return_via_map(self) -> str | None:
+        """用 M 地图走回海边，返回海在哪一边；没走到返回 None。"""
+        if self.maa is None:
+            return None
+        side, ok, name = return_to_coast_via_map(
+            self.maa,
+            self.ctx,
+            player_name=self.player_name,
+            segment_fn=lambda f: self._segment(f)[0],
+            surf_fn=extend_ocean_with_surf,
+            side_fn=detect_ocean_side,
+        )
+        self.player_name = name or self.player_name
+        return side if ok else None
+
+    def _recover_from_pier(self, trigger: str = "没能找到海岸") -> str | None:
+        """码头自动脱离：拜访一次再回家，走下码头重新找海。返回海在哪一边，不成返回 None（并写好停止原因）。"""
+        ctx = self.ctx
+        assert self.maa is not None
+        if self._out_of_time():
+            return None
+        if self.reset_used:
+            self._stop("钓到鱼之前已经复位过一次，又找不到海岸了，停下")
+            return None
+        self.reset_used = True
+        self.sprint.brake_live()
+        self._stop_walking()
+        ctx.release_keys()
+        self._reset_contour_pier()
+        code = find_code(self.options.reset_code)
+        ctx.log(f"{trigger}，开始自动复位：{'用星空码拜访' if code else '拜访好友'}后回家")
+        recovered = recover_position(self.maa, expired=self._out_of_time, for_fishing=True, star_code=code)
+        ctx.check()
+        if self._out_of_time():
+            return None
+        if not recovered:
+            self._stop("自动复位没成，停下")
+            return None
+        ctx.log("已经走出码头，重新找海岸")
+        self.player_name = None
+        self._reset_patrol_state()
+        self.range_retry = None
+        self.last_turnaround_walk = -999.0
+        self.quick_stall_streak = 0
+        if not self._ready_to_walk():
+            self._stop("复位以后没能拿出鱼竿，停下")
+            return None
+        side = self._find_coast(after_pier=True)
+        if self._out_of_time():
+            return None
+        if side is None:
+            self._stop("复位以后环视和地图返岸都没找到海，停下")
+            return None
+        now = ctx.clock()
+        self.last_fish_seen_at = self.last_no_fish_hint_at = now
+        if self.limits.only_no_catch(now):
+            self.limits.note_catch(now)
+            ctx.log("重新到岸了，没钓到鱼的时间从头算；再超时还没钓到就停")
+        self.resets += 1
+        self.stall_grace_until = now + 2.0
+        ctx.log(f"复位好了（海在{'左侧' if side == 'left' else '右侧'}），接着沿海岸走")
+        return side
+
+    # ------------------------------------------------------------ 平滑掉头
+
+    def smooth_turn_around(
+        self, old_ocean_side: str, *, label: str, config: SmoothTurnConfig | None = None, step_sleep_s: float = 0.035
+    ) -> tuple[str, bool]:
+        """基于 SmoothTurnServo 的 S 形平滑 180° 掉头，返回（新的海在哪一边，成没成）。没成时先把转出去的角度转回来。"""
+        ctx = self.ctx
+        cfg = config or SmoothTurnConfig()
+        servo = SmoothTurnServo(old_ocean_side, config=cfg)
+        new_side = servo.new_side
+        offset = self.desired_offset_px
+        t0 = ctx.clock()
+        sent = 0
+        reason = ""
+        locked = succeeded = False
+        ctx.release_keys()
+
+        def send_yaw(dx: int) -> None:
+            nonlocal sent
+            if dx:
+                ctx.camera(dx, 0)
+                sent += dx
+
+        def look() -> tuple[np.ndarray, int]:
+            frame = ctx.capture()
+            raw, pier = self._segment(frame)
+            oc = extend_ocean_with_surf(frame, raw, pier_mask=pier)
+            return oc, int(np.count_nonzero(oc))
+
+        try:
+            for _ in range(64):
+                if servo.stage == "rollback":
+                    rb = servo.step(now=ctx.clock())
+                    reason = rb.reason
+                    if rb.action == "rollback" and rb.yaw_dx != 0:
+                        send_yaw(rb.yaw_dx)
+                        ctx.wait(step_sleep_s)
+                        continue
+                    locked = rb.action == "locked"
+                    break
+                obs_side: str | None = None
+                oc_px = 0
+                ahead_w = inland_r = 0.0
+                has_ahead = False
+                err_x: float | None = None
+                any_ahead: bool | None = None
+                any_err: float | None = None
+                if servo.progress_yaw_dx >= min(cfg.converge_start_dx, cfg.min_turn_dx):
+                    oc, oc_px = look()
+                    ahead_w = ahead_corridor_water_ratio(oc)
+                    if oc_px >= cfg.min_ocean_px:
+                        obs_side = detect_ocean_side(oc)
+                    target = analyze_coastline(oc, new_side, desired_offset_px=offset)
+                    has_ahead = bool(target.has_ahead_coast)
+                    err_x = target.steer_err_x
+                    inland_r = float(target.inland_ocean_ratio)
+                    if obs_side is not None and obs_side != new_side:
+                        other = analyze_coastline(oc, obs_side, desired_offset_px=offset)
+                        any_ahead = bool(other.has_ahead_coast)
+                        any_err = other.steer_err_x
+                st = servo.step(
+                    now=ctx.clock(),
+                    obs_side=obs_side,
+                    oc_px=oc_px,
+                    has_ahead_coast=has_ahead,
+                    steer_err_x=err_x,
+                    ahead_w=ahead_w,
+                    inland_ocean_ratio=inland_r,
+                    any_has_ahead_coast=any_ahead,
+                    any_steer_err_x=any_err,
+                )
+                reason = st.reason
+                if st.action in ("yaw", "rollback"):
+                    send_yaw(st.yaw_dx)
+                    ctx.wait(step_sleep_s)
+                    continue
+                locked = st.action == "locked"
+                break
+            if not locked:
+                return (old_ocean_side, False)
+
+            # 压回最俯视再严格复核一次，免得面朝深海或湾口也算成功；偏一点的最多微调 3 下
+            ctx.pitch_to_top_down(steps=2, dy_step=150)
+            inland_trim = 120 if new_side == "left" else -120
+            for trim_try in range(4):
+                oc, oc_px = look()
+                if oc_px < cfg.min_ocean_px or oc_px / float(max(1, oc.size)) < cfg.min_verify_ocean_ratio:
+                    break
+                if detect_ocean_side(oc) != new_side:
+                    break
+                ahead_w = ahead_corridor_water_ratio(oc)
+                post = analyze_coastline(oc, new_side, desired_offset_px=offset)
+                err = post.steer_err_x
+                seaward = ahead_w > cfg.max_ahead_water or post.inland_ocean_ratio >= cfg.max_inland_ocean_ratio
+                if (
+                    post.has_ahead_coast
+                    and err is not None
+                    and abs(err) <= 215.0
+                    and post.ocean_ratio >= 0.06
+                    and not seaward
+                ):
+                    succeeded = True
+                    break
+                off_lane = err is not None and abs(err) > 215.0
+                if trim_try >= 3 or post.ocean_ratio < 0.06 or not (seaward or off_lane or not post.has_ahead_coast):
+                    break
+                if not seaward and err is not None and abs(err) > 80.0:
+                    send_yaw(120 if err > 0.0 else -120)
+                else:
+                    send_yaw(inland_trim)
+                ctx.wait(0.06)
+            if not succeeded:
+                return (old_ocean_side, False)
+        finally:
+            if not succeeded and not ctx.stopped and sent:
+                ctx.unwind_yaw(sent)
+            ctx.release_keys()
+        side_cn = "右侧" if new_side == "right" else "左侧"
+        ctx.log(f"{label}：平滑掉头沿反方向接着走（{reason}，海在{side_cn}，用了 {ctx.clock() - t0:.1f} 秒）")
+        return (new_side, True)
+
+    def _turn_with_smooth_fallback(self, ocean_side: str, label: str = "海岸尽头障碍") -> str | None:
+        """先退一步平滑掉头；9 秒内连续卡住、或平滑掉头没成，就用老的原地掉头。"""
+        ctx = self.ctx
+        self._reset_contour_pier()
+        if self._time_up():
+            return ocean_side
+        self.sprint.brake_live()
+        self._stop_walking()
+        self.turn_in_place_ticks = 0
+        self.turn_in_place_yaw_accum = 0
+        self.quick_stall_streak = next_quick_stall_streak(
+            self.walk_time, self.last_turnaround_walk, self.quick_stall_streak
+        )
+        self.last_turnaround_walk = self.walk_time
+        if self.quick_stall_streak == 0:
+            self.walk_guarded(("backward",), _SMOOTH_TURN_BACKOFF_S, ocean_side=ocean_side)
+            new_side, ok = self.smooth_turn_around(ocean_side, label=label)
+            if ok:
+                self.turnarounds += 1
+                self._reset_patrol_state()
+                self.stall_grace_until = ctx.clock() + 2.0
+                return new_side
+        return self._do_turnaround(ocean_side, streak_updated=True)
 
     def _reset_contour_pier(self) -> None:
         self.contour_pier_active = False
         self.contour_pier_seen_beside = False
+        self.last_pier_mask = None
+        self.pier_mask_hold_ticks = 0
 
     def _back_off_pier_deck(self) -> None:
         """直着往后退，脚下不是码头木板了就停（最多 1.2 秒）。"""
@@ -1857,6 +2218,7 @@ class CoastalFishing:
         self.turn_in_place_ticks = 0
         self.turn_in_place_yaw_accum = 0
         self.prev_motion_frame = None
+        self.progress.clear(self.walk_time)
 
     def _start(self) -> str | None:
         """拿出鱼竿、压到最俯视、找海在哪一边。找不到返回 None（并写好停止原因）。"""
@@ -1871,24 +2233,25 @@ class CoastalFishing:
         if not self.reticle.ready:
             self._stop("缺少抛竿落点模板（assets/fishing/cast_bobber_*.png），没法开始")
             return None
+        if self.options.auto_reset:
+            if self.maa is None:
+                ctx.log("自动复位要用文字识别（OCR），这个版本没有，走丢了只能停下")
+            elif self.options.reset_code.strip() and find_code(self.options.reset_code) is None:
+                self._stop("自动复位的星空码不对（要像 USA-ABCD1234 这样，空着就是去好友家），没法开始")
+                return None
         quality = {"gold_only": "，只钓金边鱼", "gold_priority": "，优先钓金边鱼"}.get(self.target_quality, "")
         target = f"钓 {self.options.max_catches} 条" if self.options.max_catches > 0 else "不限条数"
         ctx.log(f"开始海边巡逻钓鱼（{target}{quality}{'，没力气自动吃东西' if self.options.auto_eat else ''}）")
-        if not ctx.ensure_rod_equipped():
+        if not self._ready_to_walk():
             self.stop_reason = "手上不是鱼竿，切换失败"
             return None
-        ctx.pitch_to_top_down(steps=12, dy_step=240)
-        # TODO(MaaPetit dismiss_fishing_blocking_popup)：开局有好友总结弹窗就先关掉，没搬
-        init_frame = ctx.capture()
-        ocean_side = detect_ocean_side(self._segment(init_frame)[0])
-        if ocean_side is None:
-            ctx.log("画面里没看到海：原地转一圈找海")
-            for raised in (False, True):
-                scan_side, scan_ok, _ = self.scan_360_in_place(scan_sign=1, fallback_side="right", raised=raised)
-                if scan_ok and scan_side is not None:
-                    ocean_side = scan_side
-                    break
-        # TODO(MaaPetit allow_start_map_return)：开局找不到海时用 M 地图走回海边，没搬
+        ocean_side = self._find_coast()
+        if ocean_side is None and self.auto_reset:
+            ocean_side = self._recover_from_pier()
+            if ocean_side is None:
+                if not self.stop_reason:
+                    self._target_reached()
+                return None
         if ocean_side is None:
             self._stop(
                 "附近没找到海岸：在城里或淡水钓点的话先走到海边再开始（河塘用定点钓鱼，星空街市用星空街市绕桥钓鱼）"
@@ -1897,13 +2260,40 @@ class CoastalFishing:
         ctx.log(f"镜头压到最俯视了，海在画面{'左侧' if ocean_side == 'left' else '右侧'}，开始沿海岸走")
         return ocean_side
 
+    def _ready_to_walk(self) -> bool:
+        """拿好鱼竿、镜头压到最俯视。"""
+        if not self.ctx.ensure_rod_equipped():
+            return False
+        self.ctx.pitch_to_top_down(steps=12, dy_step=240)
+        # TODO(MaaPetit dismiss_fishing_blocking_popup)：开局有好友总结弹窗就先关掉，没搬
+        return True
+
+    def _find_coast(self, *, after_pier: bool = False) -> str | None:
+        """海在画面哪一边；看不到就原地转一圈找（刚复位完再加上用地图找），找不到返回 None。"""
+        ctx = self.ctx
+        init_frame = ctx.capture()
+        ocean_side = detect_ocean_side(self._segment(init_frame)[0])
+        if after_pier and ocean_side is not None:
+            ctx.wait(0.18)  # 刚走完最后一步可能只晃到一眼海，再确认一次
+            ocean_side = detect_ocean_side(self._segment(ctx.capture())[0])
+        if ocean_side is None:
+            ctx.log("画面里没看到海：原地转一圈找海")
+            for raised in (False, True):
+                scan_side, scan_ok, _ = self.scan_360_in_place(scan_sign=1, fallback_side="right", raised=raised)
+                if scan_ok and scan_side is not None:
+                    ocean_side = scan_side
+                    break
+        if ocean_side is None and after_pier:
+            ocean_side = self._return_via_map()
+        return ocean_side
+
     def _run(self) -> None:
         ctx = self.ctx
+        self.limits.start(ctx.clock())
         ocean_side = self._start()
         if ocean_side is None:
             return
         now0 = ctx.clock()
-        self.limits.start(now0)
         self.range_retry = None
         self._reset_contour_pier()
         self.walk_time = 0.0
@@ -1933,12 +2323,19 @@ class CoastalFishing:
         pier_bypass_cooldown_until = 0.0
         contour_pier_started_at = 0.0
         deck_backoff_streak = 0
-        last_pier_mask: np.ndarray | None = None
-        pier_mask_hold_ticks = 0
 
         while True:
             if self._target_reached():
                 break
+            if self.auto_reset and not self.reset_used and self.limits.only_no_catch(ctx.clock()):
+                new_side = self._recover_from_pier(f"连续 {self.limits.no_catch_min} 分钟没钓到鱼")
+                if new_side is None:
+                    if not self.stop_reason:
+                        self._target_reached()
+                    break
+                ocean_side = new_side
+                last_loop_at = ctx.clock()
+                continue
             frame = ctx.capture()
             now = ctx.clock()
             dt_loop = max(0.0, min(0.5, now - last_loop_at))
@@ -2085,7 +2482,7 @@ class CoastalFishing:
                 if deck_backoff_streak >= 3:
                     deck_backoff_streak = 0
                     ctx.log("退了几次脚下还是码头木板，改成掉头")
-                    new_side = self._turn_with_smooth_fallback(ocean_side)
+                    new_side = self._turn_with_smooth_fallback(ocean_side, "码头桥面脱困")
                     if new_side is None:
                         break
                     ocean_side = new_side
@@ -2110,11 +2507,11 @@ class CoastalFishing:
                 self.contour_pier_seen_beside = True
             steer_pier = pier_mask if pier_visible else None
             if pier_visible:
-                last_pier_mask = pier_mask
-                pier_mask_hold_ticks = 2
-            elif self.contour_pier_active and pier_mask_hold_ticks > 0:
-                pier_mask_hold_ticks -= 1  # 偶尔一两帧没认出码头：先用上一帧的，免得切进台阶里
-                steer_pier = last_pier_mask
+                self.last_pier_mask = pier_mask
+                self.pier_mask_hold_ticks = 2
+            elif self.contour_pier_active and self.pier_mask_hold_ticks > 0:
+                self.pier_mask_hold_ticks -= 1  # 偶尔一两帧没认出码头：先用上一帧的，免得切进台阶里
+                steer_pier = self.last_pier_mask
             has_pier = steer_pier is not None
 
             contour_offset_px = max(55.0, self.desired_offset_px) + (65.0 if now < contour_bump_boost_until else 0.0)
@@ -2184,11 +2581,15 @@ class CoastalFishing:
                     if rec_ok and rec_side is not None:
                         ocean_side = rec_side
                         self._reset_patrol_state()
+                        self._reset_contour_pier()
                         self.quick_stall_streak = 0
                         self.stall_grace_until = ctx.clock() + 2.0
                         ctx.log(f"重新找到海岸了（海在{'左侧' if ocean_side == 'left' else '右侧'}），接着走")
                         continue
-                    self._stop("离海岸太远，周围也没找到海，为了不卡在障碍物那里，停下")
+                    if self._time_up() and not self.stop_reason:
+                        continue
+                    if not self.stop_reason:
+                        self._stop("离海岸太远，周围也没找到海，为了不卡在障碍物那里，停下")
                     break
                 ctx.camera(-165 if ocean_side == "left" else 165, 0)
                 ctx.wait(0.10)
@@ -2241,13 +2642,13 @@ class CoastalFishing:
                                 self.stall_grace_until = ctx.clock() + 1.8
                                 ctx.log(f"往海那边探路被内凹浅湾或障碍挡住，转回来从内陆绕过去了（第 {stage} 级）")
                                 continue
-                        new_side = self._turn_with_smooth_fallback(ocean_side)
+                        new_side = self._turn_with_smooth_fallback(ocean_side, "内凹湾或礁石")
                         if new_side is None:
                             break
                         ocean_side = new_side
                     continue
                 if self.turn_in_place_ticks >= 10:
-                    new_side = self._turn_with_smooth_fallback(ocean_side)
+                    new_side = self._turn_with_smooth_fallback(ocean_side, "急弯死角")
                     if new_side is None:
                         break
                     ocean_side = new_side
@@ -2297,13 +2698,16 @@ class CoastalFishing:
             self.sprint.sync(frame, now, want=want_sprint)
 
             # 9. 卡住判断：岸上景物 0.4 秒一比，连续 5 次几乎没动 = 卡住
-            # TODO(MaaPetit extract_shore_features / match_shore_progress)：ORB 视觉里程计（能认出沿墙斜滑、左右来回摆）没搬，
-            # 只留了画面差分这一层
+            # 另外每走 0.65 秒记一次岸上地标，走了 1.8 秒以上地标却没往后退也算卡住（沿栏杆斜滑、左右来回摆）
             trigger_turnaround = False
             if now < self.stall_grace_until:
                 self.prev_motion_frame = frame
                 prev_motion_at = now
                 self.stall_ticks = 0
+                self.progress.clear(self.walk_time)
+            elif self.progress.stuck(frame, steer_ocean, self.walk_time):
+                ctx.log("走了一会儿岸上的景物没往后退，被挡住了")
+                trigger_turnaround = True
             elif self.prev_motion_frame is None:
                 self.prev_motion_frame = frame
                 prev_motion_at = now

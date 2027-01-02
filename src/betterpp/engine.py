@@ -117,6 +117,18 @@ class _PatrolIO:
     def release_all(self) -> None:
         self.sink.release_all()
 
+    def scroll(self, x: int, y: int, notches: int) -> bool:
+        return self.sink.scroll(x, y, notches)
+
+    def drag(self, x0: int, y0: int, x1: int, y1: int, seconds: float) -> bool:
+        return self.sink.drag(x0, y0, x1, y1, seconds)
+
+    def set_clipboard(self, text: str) -> bool:
+        return win32.set_clipboard(text)
+
+    def type_text(self, text: str) -> bool:
+        return self.sink.type_text(text)
+
 
 def _make_patrol(
     mode: str,
@@ -142,8 +154,10 @@ def _make_patrol(
             cast_strategy=fish.cast_strategy,
             no_catch_stop_min=fish.no_catch_stop_min,
             max_minutes=fish.patrol_max_minutes,
+            auto_reset=fish.coast_auto_reset,
+            reset_code=fish.coast_reset_code,
         )
-        return CoastalFishing(options, io, should_stop, log, find_text=find_text)
+        return CoastalFishing(options, io, should_stop, log, find_text=find_text, reader=reader)
     if mode == "pond":
         from betterpp.pond_fishing import PondFishing, PondOptions
 

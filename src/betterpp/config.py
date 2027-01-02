@@ -305,6 +305,10 @@ class FishConfig:
     target_quality: str = "all"
     # 海岸巡逻：沿着离海岸线多远的地方走（1280x720 下的像素，越大离水越远）
     coast_offset_px: int = 45
+    # 海岸巡逻走丢了（找不到海、太久没钓到）就去一趟别人的星球再回来，从家里的码头重新开始；钓到鱼之前只做一次
+    coast_auto_reset: bool = False
+    # 复位去哪：填了星空码（像 USA-ABCD1234）就去那个星球，空着 = 从好友名单最上面往下试
+    coast_reset_code: str = ""
     # 星空街市绕桥：同一个桥角有别的玩家在钓就去下一个
     avoid_competition: bool = True
     # 鱼塘巡逻：白线到头掉头往回走；关掉 = 到头就停

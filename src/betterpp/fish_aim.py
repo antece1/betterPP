@@ -159,6 +159,11 @@ class PatrolLimits:
     def note_catch(self, now: float) -> None:
         self.last_catch_at = now
 
+    def only_no_catch(self, now: float) -> bool:
+        """太久没钓到鱼，但总时长还没到。"""
+        out = bool(self.max_minutes) and now - self.started_at >= self.max_minutes * 60
+        return not out and bool(self.no_catch_min) and now - self.last_catch_at >= self.no_catch_min * 60
+
     def reached(self, now: float) -> str:
         """到上限了返回停下的原因，没到返回空字符串。"""
         if self.max_minutes and now - self.started_at >= self.max_minutes * 60:
