@@ -43,6 +43,7 @@ ICONS = {
     "bazaar": FIF.SHOPPING_CART,
     "redeem": FIF.TAG,
     "gift": FIF.PEOPLE,
+    "water": FIF.LEAF,
     "coastal": FIF.GLOBE,
     "bazaar_fish": FIF.SHOPPING_CART,
     "pond": FIF.LEAF,

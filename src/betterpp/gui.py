@@ -134,6 +134,7 @@ HOTKEY_ACTIONS = [
     ("value_cook", "凑整做菜", "先打开烹饪台、选中「完美」的菜；正在跑时再按一次停下"),
     ("flower_place", "自动摆花", "站在空地前：照「杂交」页排好的花阵摆；正在跑时再按一次停下"),
     ("friend_gift", "去好友家放礼物（测试）", "在大世界里：拜访好友，在赠礼台放友情惊喜礼盒；正在送时再按一次停下"),
+    ("water_flowers", "去好友家浇花（测试）", "在大世界里：拜访好友，走到花田用洒水桶浇花；正在浇时再按一次停下"),
     ("daily", "每日一条龙", "跑「每日一条龙」页上选着的那套流程；正在跑时再按一次停下"),
     ("buy_anchor", "快速购买星锚", "在售货柜旁边打开「洛米电视购」买星锚；正在买时再按一次停下"),
     ("collect_all", "一键领取（测试）", "一直点看得到的礼物角标，点完按 Esc 退回手机菜单；正在领时再按一次停下"),
@@ -684,6 +685,50 @@ class App(FluentWindow):
         self.gift_card.addGroup(FIF.HOME, "送完回家", "全部送完以后点「回家」", self.gift_home)
         game.addSettingCard(self.gift_card)
 
+        water = self.config.water
+        self.water_card = ExpandGroupSettingCard(
+            FIF.LEAF,
+            "去好友家浇花（测试）",
+            "拜访好友，看着地图走到围着雪花边的方形花田，用洒水桶一列列浇。今天浇完的不再去",
+        )
+        self.water_btn = PushButton(FIF.PLAY, "去浇花")
+        self.water_btn.setMinimumWidth(150)
+        self.water_btn.clicked.connect(lambda: self._patrol("water"))
+        self.water_card.addWidget(self.water_btn)
+        self.water_names = LineEdit()
+        self.water_names.setMinimumWidth(260)
+        self.water_names.setPlaceholderText("好友名字，或名单上第几位")
+        self.water_names.setText(water.names)
+        self.water_names.editingFinished.connect(self._save_water)
+        self.water_card.addGroup(FIF.TAG, "给谁浇", "好友的名字或者名单上第几位，几位用逗号隔开", self.water_names)
+        self.water_pick_btn = PushButton(FIF.PEOPLE, "选好友")
+        self.water_pick_btn.clicked.connect(self._pick_water_friends)
+        self.water_card.addGroup(
+            FIF.SEARCH, "从名单里选", "先在上面送礼那张卡片里点「识别名单」，再来这里打勾", self.water_pick_btn
+        )
+        self.water_fields = _SpinBox()
+        self.water_fields.setRange(1, 9)
+        self.water_fields.setValue(water.fields)
+        self.water_fields.valueChanged.connect(self._save_water)
+        self.water_card.addGroup(FIF.TILES, "几块花田", "地图上围着雪花边的方形棕色地，从近到远浇", self.water_fields)
+        self.water_lanes = _SpinBox()
+        self.water_lanes.setRange(1, 30)
+        self.water_lanes.setValue(water.lanes)
+        self.water_lanes.valueChanged.connect(self._save_water)
+        self.water_card.addGroup(FIF.MENU, "一块走几列", "一列能浇到左右三格左右。中间有漏的就加几列", self.water_lanes)
+        self.water_route = LineEdit()
+        self.water_route.setMinimumWidth(260)
+        self.water_route.setPlaceholderText("比如 W2 A0.7 W2.5")
+        self.water_route.setText(water.route)
+        self.water_route.editingFinished.connect(self._save_water)
+        self.water_card.addGroup(
+            FIF.ROTATE, "走下码头的路线", "只管离开码头，后面自己看地图走。W2 = 按住 W 2 秒", self.water_route
+        )
+        self.water_home = _switch(water.return_home)
+        self.water_home.checkedChanged.connect(self._save_water)
+        self.water_card.addGroup(FIF.HOME, "浇完回家", "全部浇完以后点「回家」", self.water_home)
+        game.addSettingCard(self.water_card)
+
         self.collect_card = SettingCard(
             FIF.HEART,
             "一键领取（测试）",
@@ -765,6 +810,7 @@ class App(FluentWindow):
             "redeem": [self.daily_builtin_codes, codes_card],
             "footprint": [link("等待间隔", "和单独领取时共用", "启动")],
             "gift": [link("送给谁、送几位", "和单独送礼时共用", "启动")],
+            "water": [link("给谁浇、浇几块", "和单独浇花时共用", "启动")],
             "coastal": [link("钓几条、钓多久", "和单独钓鱼时共用", "钓鱼")],
             "bazaar_fish": [link("钓几条、钓多久", "和单独钓鱼时共用", "钓鱼")],
             "pond": [link("钓几条、钓多久", "和单独钓鱼时共用", "钓鱼")],
@@ -1999,6 +2045,25 @@ class App(FluentWindow):
             self.gift_names.setText("，".join(chosen))
             self._save_gift()
 
+    def _pick_water_friends(self) -> None:
+        known = list(self.config.gift.known)
+        if not known:
+            self.engine.log("还没有好友名单：先点送礼卡片里的「识别名单」")
+            return
+        chosen = pick_friends(known, pick_targets(self.config.water.names, known)[0], self, "给谁浇花", "只给打勾的浇")
+        if chosen is not None:
+            self.water_names.setText("，".join(chosen))
+            self._save_water()
+
+    def _save_water(self, *_args: object) -> None:
+        w = self.config.water
+        w.names = self.water_names.text().strip()
+        w.fields = int(self.water_fields.value())
+        w.lanes = int(self.water_lanes.value())
+        w.route = self.water_route.text().strip()
+        w.return_home = bool(self.water_home.isChecked())
+        self._save()
+
     def _save_gift(self, *_args: object) -> None:
         g = self.config.gift
         g.max_friends = int(self.gift_max.value())
@@ -2072,6 +2137,7 @@ class App(FluentWindow):
             "value_cook": (hk.value_cook, lambda: self.engine.toggle_patrol("value_cook")),
             "flower_place": (hk.flower_place, lambda: self.engine.toggle_patrol("flower_place")),
             "friend_gift": (hk.friend_gift, lambda: self.engine.toggle_patrol("gift")),
+            "water_flowers": (hk.water_flowers, lambda: self.engine.toggle_patrol("water")),
             "buy_anchor": (hk.buy_anchor, self.engine.toggle_buy),
             "collect_all": (hk.collect_all, self.engine.toggle_collect),
             "share_tea": (hk.share_tea, self.engine.toggle_tea),
@@ -2265,6 +2331,7 @@ class App(FluentWindow):
             *self.recipe_page.buttons,
             *self.hybrid_page.buttons,
             ("gift", self.gift_btn, "去送礼"),
+            ("water", self.water_btn, "去浇花"),
             ("gift_scan", self.gift_scan_btn, "识别名单"),
         ):
             running = patrol == mode

@@ -336,7 +336,7 @@ def test_daily_page(window: gui.App) -> None:
 def test_flow_edit_tasks(window: gui.App) -> None:
     panel, flow = window.flow_panel, window.config.flows.flow
     panel.rows[0].check.click()
-    assert not flow.find("mail").on and panel.check_all.text() == "勾了 3/8"
+    assert not flow.find("mail").on and panel.check_all.text() == "勾了 3/9"
     panel.select("redeem")
     assert not window.daily_codes.isHidden() and window.daily_delete_mail.isHidden()
     panel.move_task(-1)

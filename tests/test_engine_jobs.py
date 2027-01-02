@@ -347,9 +347,9 @@ def test_daily_jobs_use_their_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     jobs = engine._daily_jobs()
     assert jobs["cook"]().max_times == 3 and jobs["buy_anchor"]().count == 4 and jobs["tea"]().count == 5
     assert jobs["fish"]().config is cfg.fish
-    for key in ("coastal", "bazaar_fish", "pond", "gift", "tree", "tree_pickup", "recipe_plan", "value_cook"):
+    for key in ("coastal", "bazaar_fish", "pond", "gift", "water", "tree", "tree_pickup", "recipe_plan", "value_cook"):
         jobs[key]()
-    assert modes == ["coastal", "bazaar", "pond", "gift", "tree", "tree_pickup", "recipe_plan", "value_cook"]
+    assert modes == ["coastal", "bazaar", "pond", "gift", "water", "tree", "tree_pickup", "recipe_plan", "value_cook"]
     claims = {"mail", "events", "footprint", "encyclopedia", "bazaar", "redeem", "close_game"}
     assert set(jobs) | claims == set(TASKS)  # 每个任务都有人做
 

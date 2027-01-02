@@ -97,6 +97,7 @@ PATROL_LABELS = (
         "pond": "鱼塘巡逻钓鱼",
         "gift": "去好友家放礼物",
         "gift_scan": "识别好友名单",
+        "water": "去好友家浇花",
     }
     | TREE_LABELS
     | PETIT_LABELS
@@ -205,6 +206,19 @@ def _make_patrol(
             on_given=config.save,
             scan_only=mode == "gift_scan",
             keep_frame=FrameKeeper(user_dir() / "gift"),
+        )
+    if mode == "water":
+        from betterpp.friend_gift import FrameKeeper
+        from betterpp.water_flowers import WaterFlowers
+
+        return WaterFlowers(
+            config.water,
+            io,
+            reader,
+            should_stop,
+            log,
+            on_given=config.save,
+            keep_frame=FrameKeeper(user_dir() / "water"),
         )
     fish = config.fish
     find_text = reader.find if reader is not None else None
@@ -1202,6 +1216,7 @@ class Engine(threading.Thread):
             "recipe_plan": patrol("recipe_plan"),
             "value_cook": patrol("value_cook"),
             "gift": patrol("gift"),
+            "water": patrol("water"),
             "fish": lambda: AutoFish(
                 cfg.fish,
                 sink,

@@ -42,10 +42,11 @@
 ### 每日一条龙
 
 - 左边栏「每日一条龙」页：上面一排是流程，左边是这套流程的任务。勾上的从上到下一项项做，点「开始」（或按热键）就跑选着的那套；哪项出错就跳过、接着做后面的；再点一次随时停下。
-- 能排进去的任务：领取飞件箱、活动中心签到与领奖、络米足迹、万象收藏、星空街市每日交游、兑换码、去好友家放礼物、海岸巡逻 / 星空街市绕桥 / 鱼塘巡逻 / 定点钓鱼、自动砍树、拾取砍树掉落物、半自动烹饪、按菜谱清单做菜、凑整做菜、快速购买星锚、递茶、关闭游戏。「添加任务」加，点选一项后在右边上移、下移、去掉，也可以「只做这项」「从这项往下做」。
+- 能排进去的任务：领取飞件箱、活动中心签到与领奖、络米足迹、万象收藏、星空街市每日交游、兑换码、去好友家放礼物、去好友家浇花、海岸巡逻 / 星空街市绕桥 / 鱼塘巡逻 / 定点钓鱼、自动砍树、拾取砍树掉落物、半自动烹饪、按菜谱清单做菜、凑整做菜、快速购买星锚、递茶、关闭游戏。「添加任务」加，点选一项后在右边上移、下移、去掉，也可以「只做这项」「从这项往下做」。
 - 可以存好几套流程：点「+」从内置的几套（日常领奖、三种巡逻钓鱼、自动砍树、半自动烹饪）或者空白的新建，双击页签改名，点页签上的 × 删掉。每套的任务、顺序、勾选、定时各存各的；任务自己的设置（钓几条、买几个、等几秒）所有流程和单独用时共用。
 - 每天定时开始：每套流程可以设一个时间。BetterPP 要一直开着；错过了（没开、电脑睡眠）不补，几套定在同一分钟只跑第一套。
 - 钓鱼、买星锚、半自动烹饪不会自己走到地方：要先站好（烹饪要先打开菜谱界面、点好菜，放在最前面）。钓鱼没设「最多钓几条 / 最多钓多久」的话会一直钓，后面的任务要等它停。
+- 去好友家浇花：给谁浇用启动页那张卡片的设置，默认不勾。以前存的流程里没有，点「添加任务」加。
 - 去好友家放礼物：送给谁、送几位用启动页那张卡片的设置，默认不勾。要排在没限制条数的钓鱼前面才轮得到；送完会回家，人不在原来的地方了。
 - 没找到游戏窗口时先快速启动，进到游戏里再开始（可以关）。「关闭游戏」不管排在哪，都等别的做完才关；中途按停止就不关。
 - 飞件箱：「日常飞件」「系统飞件」各点一次「领取全部」；默认不删已读飞件。
@@ -211,6 +212,14 @@
 - 自己在网页或聊天里复制好星空码（像 `USA-ABCD1234`），点启动页的「前往拜访」：按住 Alt 点左上角的星球图标 → 点「星空码」→ 粘贴 → 点「前往拜访」。屏幕上方同时弹出彩虹横幅。
 - 打开「复制了就去」（默认关）：一复制星空码就自动把游戏放到前台、去拜访。复制自己的星空码前先关掉它。
 - BetterPP 只看剪贴板里是不是一个星空码，不读任何网站。要用文字识别找按钮，没有 OCR 的版本用不了。
+
+### 去好友家浇花（测试中）
+
+- 先在启动页「去好友家浇花」卡片的「给谁浇」里填好友名字（或者名单上第几位；在送礼卡片里点过「识别名单」的话可以点「选好友」打勾），再在大世界里点「去浇花」（或者按热键，默认不设）。拜访的步骤跟送礼一样；人已经在这位好友家里就不再拜访，直接去花田。
+- 到码头先按「走下码头的路线」走（默认 `W2 A0.7 W2.5`），再按 M 开地图，拖着找花田和自己的橙色箭头，关地图走一段，再开地图核对，直到走进花田。花田认的是四边围着白色小雪花的方形棕色地，默认浇两块，从近到远。一块都没有雪花边时，挑最大的几块方形棕色地。
+- 走到以后长按 Tab 换成洒水桶，按 T 进「精准种植」，按住左键一列列来回走（默认一块 7 列），只在雪花边里面走。走完还有绿框就再点左键；还有没浇到的列就再走一遍，最多三遍。
+- 每次按左键前都要先看到「只浇水」，看不到就停，不会用铲子铲花，也不会用掉肥料。没力气时按 Z 吃快捷栏里的食物。
+- 今天（早上 6 点换天）浇完的不再去，中途没浇完的下次还会去。要文字识别，没有 OCR 的版本用不了。
 
 ### 去好友家放礼物（测试中）
 
@@ -388,6 +397,8 @@ powershell -ExecutionPolicy Bypass -File tools\make_shortcut.ps1
 
 拜访星空码在 `visit` 里：`auto`（复制了就去，默认关）。
 
+去好友家浇花在 `water` 里：`names`（给谁浇，名字或编号）、`fields`（几块花田，默认 2）、`lanes`（一块走几列，默认 7）、`route`（走下码头的路线，默认 `W2 A0.7 W2.5`）、`return_home`（浇完回家，默认开）。
+
 去好友家放礼物在 `gift` 里：`max_friends`（一次送几位，默认 1）、`names`（只送这些好友，名字或编号）、`known`（识别到的名单）、`route`（从码头走到赠礼台的路线，默认 `W0.6 A2`）、`return_home`（送完回家，默认开）。
 
 递茶在 `tea` 里：`count`（递几杯，默认 10）。
@@ -500,6 +511,7 @@ uv run python tools/build_installer.py
 - 自动演奏（测试中）只用一张演奏界面的截图调过（只截了那一排键，不知道它在整个画面的哪里，所以在整个画面上找）：按键要按多久游戏才认、按太快会不会漏音、和弦（几个键同时按）游戏认不认、有没有高音 / 低音的切换，都还没在游戏里实测。
 - 跳过每日广播只用截图调过：广播里有没有选项、翻完以后是什么画面，都还没在游戏里实测。
 - 拜访星空码只用几张局部截图调过：粘贴后按钮变成什么颜色、到了对方星球前有没有别的确认窗口，都还没在游戏里实测。
+- 去好友家浇花只用玩家的截图核对过地图上的花田、雪花边、自己的箭头和「只浇水」；拖地图、走路、换洒水桶、浇水只在假的星球上跑通过，还没在游戏里实测。走丢时看到的画面会存在 `user/water` 里。
 - 去好友家放礼物用玩家的截图核对过手机菜单、好友名单、跳过提示、码头、赠礼台和礼物面板；从手机到放好礼物、回家已经在游戏里跑通；有时走到赠礼台按了 F 没打开礼物面板，这位就会跳过。找的时候看到的画面会存在 `user/gift` 里（只留最近 60 张），认不出时拿来调。
 - 抓到焕彩时提醒没有真的焕彩截图，气泡里的字是照 MaaPetit 里的写的，还没在游戏里实测。
 - 月卡奖励没有截图，提示字是照玩家描述和 MaaPetit 里的写的，还没在游戏里实测。
@@ -520,4 +532,4 @@ GitHub 上已经有一个也叫 BetterPP 的项目（[Sonder9999/better-petit-pl
 
 GPL-3.0，见 LICENSE。
 
-例外：自动钓鱼的 `src/betterpp/auto_fish.py`、`src/betterpp/fishing_vision.py`、`src/betterpp/assets/fishing/` 里的图片，自动跳跃的 `src/betterpp/auto_jump.py`，去好友家放礼物的 `src/betterpp/friend_gift.py` 和 `src/betterpp/assets/gift/`，以及每日一条龙的 `src/betterpp/daily.py` 和 `src/betterpp/assets/daily/`，海岸巡逻 / 星空街市绕桥 / 鱼塘巡逻钓鱼的 `src/betterpp/fish_models.py`、`fish_aim.py`、`cast_aim.py`、`coastal_fishing.py`、`coastal_vision.py`、`coastal_watch.py`、`pier_pose.py`、`pier_bypass.py`、`smooth_turn.py`、`map_return.py`、`position_reset.py`、`maa_runtime.py`、`bazaar_fishing.py`、`pond_fishing.py`、`pond_vision.py`，`src/betterpp/assets/fishing/models/` 里的识别模型（鱼影识别模型基于 Ultralytics YOLO，也是 AGPL-3.0）和 `bazaar_bridge_atlas.npz`、`coastal_pier_atlas.npz`，`src/betterpp/maapetit/` 和 `src/betterpp/assets/maapetit/`，以及自动砍树的 `src/betterpp/tree/`、`src/betterpp/assets/tree/`（图片和识别模型）和 `tests/tree/` 里的 `test_tree_chopping*.py`，食谱和杂交的 `src/betterpp/petit/`（文件开头写着「实现是 BetterPP 自己的」的那些只照了接口）、`src/betterpp/assets/petit/` 和 `tests/petit/` 移植自 [MaaPetit](https://github.com/architect9331/MaaPetit)（architect9331 及贡献者），是 AGPL-3.0（文件开头写了）。GPL-3.0 第 13 条允许和 AGPL-3.0 的代码放在一起发布；这几个文件照 AGPL-3.0 的要求提供源码（本仓库就是）。
+例外：自动钓鱼的 `src/betterpp/auto_fish.py`、`src/betterpp/fishing_vision.py`、`src/betterpp/assets/fishing/` 里的图片，自动跳跃的 `src/betterpp/auto_jump.py`，去好友家放礼物的 `src/betterpp/friend_gift.py`、去好友家浇花的 `src/betterpp/water_flowers.py` 和 `src/betterpp/assets/gift/`，以及每日一条龙的 `src/betterpp/daily.py` 和 `src/betterpp/assets/daily/`，海岸巡逻 / 星空街市绕桥 / 鱼塘巡逻钓鱼的 `src/betterpp/fish_models.py`、`fish_aim.py`、`cast_aim.py`、`coastal_fishing.py`、`coastal_vision.py`、`coastal_watch.py`、`pier_pose.py`、`pier_bypass.py`、`smooth_turn.py`、`map_return.py`、`position_reset.py`、`maa_runtime.py`、`bazaar_fishing.py`、`pond_fishing.py`、`pond_vision.py`，`src/betterpp/assets/fishing/models/` 里的识别模型（鱼影识别模型基于 Ultralytics YOLO，也是 AGPL-3.0）和 `bazaar_bridge_atlas.npz`、`coastal_pier_atlas.npz`，`src/betterpp/maapetit/` 和 `src/betterpp/assets/maapetit/`，以及自动砍树的 `src/betterpp/tree/`、`src/betterpp/assets/tree/`（图片和识别模型）和 `tests/tree/` 里的 `test_tree_chopping*.py`，食谱和杂交的 `src/betterpp/petit/`（文件开头写着「实现是 BetterPP 自己的」的那些只照了接口）、`src/betterpp/assets/petit/` 和 `tests/petit/` 移植自 [MaaPetit](https://github.com/architect9331/MaaPetit)（architect9331 及贡献者），是 AGPL-3.0（文件开头写了）。GPL-3.0 第 13 条允许和 AGPL-3.0 的代码放在一起发布；这几个文件照 AGPL-3.0 的要求提供源码（本仓库就是）。

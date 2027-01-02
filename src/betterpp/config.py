@@ -272,6 +272,27 @@ class GiftConfig:
 
 
 @dataclass
+class WaterConfig:
+    """去好友家浇花：拜访好友，开地图走到方形花田，换洒水桶一列列浇。"""
+
+    # 给谁浇：名字或名单上第几位，逗号、顿号隔开
+    names: str = ""
+    # 每位家里有几块花田要浇（地图上最大的几块方形棕色地）
+    fields: int = 2
+    # 一块花田分几列走
+    lanes: int = 7
+    # 从落地的地方走下码头：方向键 + 按住几秒。后面看着地图走
+    route: str = "W2 A0.7 W2.5"
+    # 浇完回自己家
+    return_home: bool = True
+    # 今天（早上 6 点换天）浇过的，不再去
+    given_day: str = ""
+    given_names: list[str] = field(default_factory=list)
+    # 上次识别到的好友名单，从上往下
+    known: list[str] = field(default_factory=list)
+
+
+@dataclass
 class TeaConfig:
     """递茶：背包里拿上和煦花果茶，按 T 分享，一杯被接走了再递下一杯。"""
 
@@ -511,6 +532,8 @@ class HotkeyConfig:
     flower_place: str = ""
     # 去好友家放礼物（正在送的时候再按一次 = 停下）
     friend_gift: str = ""
+    # 去好友家浇花（正在浇的时候再按一次 = 停下）
+    water_flowers: str = ""
     # 快速购买星锚（正在买的时候再按一次 = 停下）
     buy_anchor: str = ""
     # 一键领取（测试中；正在领的时候再按一次 = 停下）
@@ -554,6 +577,7 @@ class AppConfig:
     shop: ShopConfig = field(default_factory=ShopConfig)
     visit: VisitConfig = field(default_factory=VisitConfig)
     gift: GiftConfig = field(default_factory=GiftConfig)
+    water: WaterConfig = field(default_factory=WaterConfig)
     tea: TeaConfig = field(default_factory=TeaConfig)
     music: MusicConfig = field(default_factory=MusicConfig)
     log: LogConfig = field(default_factory=LogConfig)
@@ -666,6 +690,7 @@ _SECTIONS: dict[str, type] = {
     "shop": ShopConfig,
     "visit": VisitConfig,
     "gift": GiftConfig,
+    "water": WaterConfig,
     "tea": TeaConfig,
     "music": MusicConfig,
     "log": LogConfig,
@@ -707,6 +732,8 @@ _RANGES = {
     "max_times": (0, 999),
     "anchor_count": (1, 99),
     "max_friends": (1, 75),
+    "fields": (1, 9),
+    "lanes": (1, 30),
     "count": (1, 99),
     "speed_percent": (25, 300),
     "repeat": (1, 99),
