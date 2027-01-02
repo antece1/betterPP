@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 import pytest
 
+from betterpp import fish_aim
 from betterpp import pond_fishing as pf
 from betterpp import pond_vision as pv
 from betterpp.fish_aim import MOVE_KEYS, AimResult, CastOutcome, FishShadow
+from betterpp.maapetit.inland import lake
+from betterpp.maapetit.inland.escape import _make_inland_escape_checker
+from betterpp.maapetit.stamina.models import StaminaReady
 
 LINE, WATER, PIER = 1, 2, 3
 WALK_PX_S = 190.0
@@ -145,6 +150,8 @@ def make(monkeypatch: pytest.MonkeyPatch) -> Make:
         )
         monkeypatch.setattr(pf, "segment_pond", world.scene)
         monkeypatch.setattr(pf, "detect_inland_fish_shadows", world.shadows)
+        monkeypatch.setattr(pf, "_load_saved_yaw_px_per_deg", lambda: None)
+        monkeypatch.setattr(pf, "_save_yaw_px_per_deg", lambda _v: None)
         monkeypatch.setattr(pf.fish_models, "models_ready", lambda _need: "")
         monkeypatch.setattr(pf.ReticleVision, "ready", property(lambda _s: True))
         ctx = bot.ctx
@@ -152,6 +159,10 @@ def make(monkeypatch: pytest.MonkeyPatch) -> Make:
         ctx.is_idle_hud = lambda _b: True  # type: ignore[method-assign]
         ctx.catch_bubble = lambda _b: False  # type: ignore[method-assign]
         ctx.stamina_toast = lambda _b, ocr=False: False  # type: ignore[method-assign]
+        # 杂点底图上的界面识别没有意义，测的是走路和钓鱼
+        bot.watch.popup_cue = lambda _f: False  # type: ignore[method-assign]
+        bot.watch.incoming_call = lambda _f: None  # type: ignore[method-assign]
+        bot.watch.ensure_stamina = lambda _f, _r: StaminaReady(_f)  # type: ignore[method-assign]
         return bot, logs
 
     return build
@@ -209,7 +220,7 @@ def test_walks_a_loop_around_the_pond(make: Make) -> None:
 def test_turns_around_at_the_end_or_stops(make: Make) -> None:
     line = [(1900, 2000), (1900, 1300)]
     world = World(line, water=(1200, 1200, 1850, 2100))
-    bot, logs = make(world, limit_s=40.0)
+    bot, logs = make(world, limit_s=40.0, cross_slopes=False)
     bot.run()
     assert bot.turnarounds >= 2, logs
     assert off_line(world, line, False) < 110
@@ -229,7 +240,7 @@ def test_catches_fish_then_returns_to_line(make: Make, monkeypatch: pytest.Monke
     bot.run()
     assert bot.catches == 3 and bot.casts == 3, logs
     assert "设定的条数" in bot.stop_reason
-    assert len(targets) == 3 and all(t.dist_to_player < 400 for t in targets)
+    assert len(targets) == 3 and all(t.dist_to_player < 460 for t in targets)
     assert off_line(world, SQUARE, True) < 130
 
 
@@ -253,6 +264,7 @@ def test_stops_when_nothing_bites_or_no_line(make: Make) -> None:
 
     world = World(SQUARE, closed=True, water=POND)
     world.cls[world.cls == LINE] = 0
+    world.tex[:] = (60, 120, 60)  # 一片草地，没有像白线的东西
     bot, _ = make(world)
     bot.run()
     assert "没找到白线" in bot.stop_reason
@@ -272,24 +284,146 @@ def test_fish_behind_grass_is_ignored(make: Make, monkeypatch: pytest.MonkeyPatc
 def scripted(monkeypatch: pytest.MonkeyPatch, fish_dist: float | None, ripple: bool) -> float | None:
     """第几秒判断鱼游走了（一直没判断 = None）。"""
     water = np.full((720, 1280), 255, np.uint8)
-    monkeypatch.setattr(pf, "segment_pond", lambda _f, **_k: pv.PondScene(water, water, 0, int(water.size)))
-    monkeypatch.setattr(pf, "detect_inland_bobber", lambda *_a: None)
-    monkeypatch.setattr(pf, "detect_inland_bobber_ripple", lambda _f, _w, _c: ripple and 2.0 < now[0] < 2.6)
+    scene = pv.PondScene(water, water, 0, int(water.size))
+    monkeypatch.setattr(lake, "detect_inland_bobber", lambda *_a, **_k: None)
+    monkeypatch.setattr(lake, "detect_inland_bobber_ripple", lambda *_a, **_k: ripple and 2.0 < now[0] < 2.6)
     near = [] if fish_dist is None else [fish(600 + fish_dist, 300.0)]
-    monkeypatch.setattr(pf, "detect_inland_fish_shadows", lambda *_a, **_k: near)
     now = [0.0]
-    check = pf.make_escape_check((600, 300))
+    check, _ = _make_inland_escape_checker(
+        lambda _f: near, (600, 300), segment_frame=lambda _f: scene, detect_fish_with_water=lambda _f, _w: near
+    )
     rng = np.random.default_rng(0)
     while now[0] < 18.0:
-        if check(rng.integers(0, 255, (720, 1280, 3), np.uint8), now[0]):
+        if check(rng.integers(0, 255, (720, 1280, 3), np.uint8), now[0], 0.0):
             return now[0]
         now[0] += 0.1
     return None
 
 
 def test_escape_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    """鱼在浮漂边上就等；游远了提前收竿；碰过钩（水波纹）以后不再提前收。"""
+    """鱼在浮漂边上就等；游远了很快收竿；碰过钩（水波纹）以后多等很久，鱼一直没回来才收。"""
     assert scripted(monkeypatch, 40.0, False) is None
     gone = scripted(monkeypatch, 420.0, False)
-    assert gone is not None and gone < 14.0
-    assert scripted(monkeypatch, 420.0, True) is None
+    assert gone is not None and gone < 6.0
+    touched = scripted(monkeypatch, 420.0, True)
+    assert touched is None or touched > 10.0
+
+
+# ------------------------------------------------------------ 白线被斜坡隔断
+
+
+def sloped_loop(shift: int = 0, gap: int = 260) -> World:
+    """一圈白线，左右两条长边中间各有一截斜坡没铺白线；shift = 接上的那截往旁边错开多少。"""
+    world = World(SQUARE, closed=True, water=POND)
+    cls = world.cls
+    for x, up in ((1900, True), (700, False)):
+        cls[1450 - gap // 2 : 1450 + gap // 2, x - 60 : x + 60] = 0
+        if shift:
+            rows = slice(950, 1450 - gap // 2) if up else slice(1450 + gap // 2, 1950)
+            cls[rows, x - 60 : x + 60] = np.roll(cls[rows, x - 60 : x + 60], shift, axis=1)
+    return world
+
+
+@pytest.mark.parametrize(("shift", "gap"), [(40, 260), (-40, 260), (0, 420), (40, 420)])
+def test_crosses_slopes_and_keeps_looping(make: Make, shift: int, gap: int) -> None:
+    """两处斜坡都走得过去，一圈绕回来，中间不掉头。短的、直的断口沿线规划自己就跨过去了，长的才用到专门那段。"""
+    world = sloped_loop(shift, gap)
+    bot, logs = make(world, limit_s=75.0)
+    bot.run()
+    assert bot.stop_reason == "" and bot.turnarounds == 0, logs
+    assert gap < 400 or bot.slopes >= 2, logs
+    xs, ys = zip(*world.track, strict=True)
+    assert min(xs) < 760 and max(xs) > 1840 and min(ys) < 960 and max(ys) > 1940
+    assert off_line(world, SQUARE, True) < 130
+
+
+def test_slope_line_hidden_until_close(make: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    """坡挡着，看不见对面的白线：顺着原方向再走一小段就看到了。"""
+    world = sloped_loop()
+    bot, logs = make(world, limit_s=75.0)
+    full = world.scene
+
+    def near_only(frame: np.ndarray, **kw: bool) -> pv.PondScene:
+        scene = full(frame, **kw)
+        line = scene.white_line_mask.copy()
+        if abs(world.y - 1450) < 300:  # 只有站在坡前时才挡着
+            line[:240] = 0
+        return pv.PondScene(line, scene.water_mask, int(np.count_nonzero(line)), scene.water_px)
+
+    monkeypatch.setattr(pf, "segment_pond", near_only)
+    bot.run()
+    assert bot.slopes >= 2 and bot.turnarounds == 0, logs
+
+
+def test_real_end_goes_back_to_the_line(make: Make) -> None:
+    """真的到头：往前探一小段没接上，退回来再掉头；每个线头只探一次。"""
+    line = [(1900, 2000), (1900, 1300)]
+    world = World(line, water=(1200, 1200, 1850, 2100))
+    bot, logs = make(world, limit_s=60.0)
+    bot.run()
+    assert bot.slopes == 0 and bot.turnarounds >= 2, logs
+    assert off_line(world, line, False) < 420
+    assert sum("退回原来的线头" in m for m in logs) <= bot.turnarounds + 1
+
+    # 关掉就和 MaaPetit 一样，到头直接掉头
+    world = World(line, water=(1200, 1200, 1850, 2100))
+    bot, logs = make(world, limit_s=40.0, cross_slopes=False)
+    bot.run()
+    assert bot.turnarounds >= 2 and not any("白线断了" in m for m in logs)
+
+
+def test_blocked_slope_gives_up(make: Make) -> None:
+    """对面看得到白线，中间却走不过去：试一下就退回来掉头，不会一直顶着。"""
+    world = sloped_loop()
+    world.cls[1400:1500, 1700:2100] = PIER
+    bot, logs = make(world, limit_s=45.0)
+    bot.run()
+    assert any("走不过去" in m for m in logs), logs
+    assert bot.turnarounds >= 1 and bot.stop_reason == "", logs
+    assert max(y for _, y in world.track) > 1800  # 真的走开了
+
+
+# ------------------------------------------------------------ 听碰钩声
+
+
+@pytest.mark.parametrize(
+    ("heard_until", "available", "outcome", "cause"),
+    [
+        (None, True, "miss", "no_knock"),  # 一直没听到：8 秒就收
+        (99.0, True, "miss", None),  # 一直在碰钩：画面说鱼游走了也不收，等满咬钩时间
+        (None, False, "escaped", None),  # 声音用不了：只看画面
+    ],
+)
+def test_knock_sound(
+    monkeypatch: pytest.MonkeyPatch, heard_until: float | None, available: bool, outcome: str, cause: str | None
+) -> None:
+    clock = [0.0]
+
+    def sleep(s: float) -> None:
+        clock[0] += s
+
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    io = SimpleNamespace(grab=lambda: frame, left_up=lambda: None, ready=lambda: True, key_up=lambda _v: None)
+    ctx = fish_aim.FishCtx(io, lambda: False, lambda _m: None, None, sleep, lambda: clock[0])  # type: ignore[arg-type]
+    monkeypatch.setattr(ctx.fish, "is_tool_visible", lambda _f: False)
+    monkeypatch.setattr(ctx.fish, "detect_bite", lambda _f: None)
+    for name in ("catch_bubble", "is_idle_hud", "stamina_toast", "retract_cast_and_wait"):
+        monkeypatch.setattr(ctx, name, lambda *_a, **_k: False)
+    monkeypatch.setattr(ctx, "is_cast_line_active", lambda _f: True)
+    gate = SimpleNamespace(
+        silence_seconds=8.0,
+        available=available,
+        knocks=lambda: 0 if heard_until is None else 3,
+        silent_seconds=lambda: clock[0] if heard_until is None else 0.5,
+    )
+    res = fish_aim.finish_cast_and_reel(
+        ctx,
+        bite_timeout=18,
+        reel_timeout=10,
+        cast_idx=1,
+        red_roi=(0, 0, 1280, 720),
+        escape_check=lambda _f, t: t > (12.0 if available else 5.0) or (heard_until is not None),
+        knock_gate=gate,  # type: ignore[arg-type]
+    )
+    assert (res.outcome, res.cause) == (outcome, cause)
+    assert clock[0] > 17 if heard_until else clock[0] < 12

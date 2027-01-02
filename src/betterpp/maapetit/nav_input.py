@@ -54,9 +54,35 @@ class Controller:
         return _Done()
 
 
+_KEYS = {"forward": 0x57, "left": 0x41, "backward": 0x53, "right": 0x44, "sprint": 0xA0}  # W A S D、左 Shift
+
+
+class GameKeys:
+    """官方默认键位。"""
+
+    def get(self, name: str) -> Binding:
+        return Binding("key", _KEYS[name])
+
+
 class ForegroundInput:
+    generation = 0
+
     def __init__(self, ctx: FishCtx) -> None:
         self.ctx = ctx
+        self.bindings = GameKeys()
+
+    def check(self) -> None:
+        self.ctx.check()
+
+    def wait(self, seconds: float, *, restore: bool = True) -> None:
+        del restore
+        self.ctx.wait(seconds)
+
+    def release_key(self, code: int) -> None:
+        self.ctx.key_up(code)
+
+    def release_mouse(self, _code: int) -> None:
+        self.ctx.left_up()
 
     def foreground(self) -> bool:
         return True  # 不在前台时 FishCtx.capture 会先松键等它回来

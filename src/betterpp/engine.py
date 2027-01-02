@@ -114,6 +114,10 @@ class _PatrolIO:
     def grab(self) -> np.ndarray | None:
         return self._grab()
 
+    def window_handle(self) -> int | None:
+        window = self.sink._get_window()
+        return window.hwnd if window is not None else None
+
     def press_key(self, vk: int) -> bool:
         return self.sink.press_key(vk)
 
@@ -247,6 +251,7 @@ def _make_patrol(
         )
         return CoastalFishing(options, io, should_stop, log, find_text=find_text, reader=reader)
     if mode == "pond":
+        from betterpp.maapetit.game_audio import window_process_id
         from betterpp.pond_fishing import PondFishing, PondOptions
 
         pond = PondOptions(
@@ -259,8 +264,16 @@ def _make_patrol(
             no_catch_stop_min=fish.no_catch_stop_min,
             max_minutes=fish.patrol_max_minutes,
             turn_at_end=fish.pond_turn_at_end,
+            cross_slopes=fish.pond_cross_slopes,
+            sprint=fish.pond_sprint,
+            knock_sound=fish.pond_knock_sound,
+            knock_silence_s=fish.pond_knock_silence_s,
+            record_harvest=fish.coast_record_harvest,
+            claim_footprints=fish.coast_claim_footprints,
+            footprints_time=fish.coast_footprints_time,
         )
-        return PondFishing(pond, io, should_stop, log, find_text=find_text)
+        pid = window_process_id(io.window_handle()) if fish.pond_knock_sound else None
+        return PondFishing(pond, io, should_stop, log, find_text=find_text, reader=reader, process_id=pid)
     from betterpp.bazaar_fishing import BazaarBridgeFishing, BazaarOptions
 
     options = BazaarOptions(

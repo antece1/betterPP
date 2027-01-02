@@ -407,8 +407,12 @@ def test_patrol_fishing_cards(window: gui.App) -> None:
     window.no_catch_stop.setValue(15)
     window.patrol_minutes.setValue(90)
     window.pond_turn.setChecked(False)
+    window.pond_slopes.setChecked(False)
+    window.pond_knock.setChecked(True)
+    window.pond_silence.setValue(6)
     assert (fish.cast_strategy, fish.no_catch_stop_min, fish.patrol_max_minutes) == ("flick_cast", 15, 90)
-    assert not fish.pond_turn_at_end
+    assert not fish.pond_turn_at_end and not fish.pond_cross_slopes
+    assert fish.pond_knock_sound and fish.pond_knock_silence_s == 6
     window.coast_reset.setChecked(True)
     window.coast_reset_code.setText(" USA-ABCD1234 ")
     window.coast_reset_code.editingFinished.emit()

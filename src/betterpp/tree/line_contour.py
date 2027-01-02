@@ -1057,3 +1057,206 @@ def smooth_white_line_turnaround(
     if restore_pitch:
         pitch_to_top_down(runtime, adapter, steps=2, dy_step=160, camera_move_fn=move_fn)
     return not runtime.stopped
+
+
+# ---- 鱼塘沿白线走用的转向、急弯、冲刺判断（照搬）
+
+_PIVOT_BEARING_DEG: float = 58.0
+_PIVOT_GAIN_PX_PER_DEG: float = 5.0
+_PIVOT_MAX_DX: int = 300
+_PIVOT_MIN_DX: int = 40
+_STEER_DEADBAND_DEG: float = 4.5
+_CORNER_MIN_RUN_PX: float = 60.0
+_CORNER_MAX_SLOPE: float = 0.45
+_STAIRCASE_REF_LOOKAHEAD_PX: float = 230.0
+
+
+def white_line_pivot_dx(bearing_deg: float) -> int:
+    """Camera `dx` for one turn-in-place step toward `bearing_deg`.
+
+    Stays below one full correction per step for any likely mouse sensitivity (8-22 px/deg), so a camera
+    that is still settling when the next frame is grabbed does not make it overshoot.
+    """
+    b = float(bearing_deg)
+    dx = int(max(-_PIVOT_MAX_DX, min(_PIVOT_MAX_DX, round(b * _PIVOT_GAIN_PX_PER_DEG))))
+    if 0 < abs(dx) < _PIVOT_MIN_DX:
+        dx = _PIVOT_MIN_DX if dx > 0 else -_PIVOT_MIN_DX
+    return dx
+
+
+def white_line_steer_step(bearing_deg: float, last_bearing_deg: float, *, scale: float = 1.0) -> tuple[bool, int]:
+    """Pure Pursuit yaw steering law for white-line patrol: returns `(need_pivot, dx)`.
+
+    `scale` multiplies the walking gains, for a camera that needs more `dx` per degree than the most sensitive one.
+    """
+    b = float(bearing_deg)
+    prev = float(last_bearing_deg)
+    if abs(b) > _PIVOT_BEARING_DEG:
+        return (True, white_line_pivot_dx(b))
+    if abs(b) <= _STEER_DEADBAND_DEG:
+        return (False, 0)
+    if prev * b < 0.0 and abs(prev) < 35.0:
+        gain, cap = 2.0, 150
+    elif abs(b) >= 16.0 and prev * b > 0.0:
+        gain, cap = 3.5, 195
+    else:
+        gain, cap = 2.5, 150
+    s = max(1.0, float(scale))
+    dx = int(max(-cap * s, min(cap * s, round(b * gain * s))))
+    return (False, dx if abs(dx) >= 12 else 0)
+
+
+def white_line_rejoin_offset_px(plan: LineContour2DPlan) -> float | None:
+    """Signed lateral trim for a forward diagonal step, only on a visible, roughly parallel route.
+
+    A bank-side player can be outside the staircase fit. Use the chord over both previews
+    so that a single zig-zag does not steer the camera or determine the side of the route.
+    """
+    if not plan.found or plan.at_dead_end or white_line_corner_leg_slope(plan) is not None:
+        return None
+    px, py = PLAYER_TILE_CENTER_XY
+    tx, ty = plan.target_xy
+    qx, qy = plan.preview_xy
+    fx, fy = plan.far_preview_xy
+    if (fx, fy) == (0.0, 0.0):
+        fx, fy = qx, qy
+    # A diagonal can close at most one lateral pixel per forward ground pixel.
+    # Require the near point ahead of that step and the rest of the route still advancing.
+    if not (py > ty > qy >= fy) or plan.reach_px < DEFAULT_PREVIEW_PX:
+        return None
+    offsets = (tx - px, qx - px, fx - px)
+    if min(offsets) <= 0.0 <= max(offsets):
+        return None
+    offset = sum(offsets) / len(offsets)
+    if max(abs(offset), plan.dist_to_line_px) > min(DEFAULT_LOOKAHEAD_PX / math.sqrt(2), (py - ty) / _FORESHORTENING_Y):
+        return None
+    if abs(fx - tx) > (ty - fy) / _FORESHORTENING_Y:
+        return None
+    return offset
+
+
+def white_line_corner_leg_slope(plan: LineContour2DPlan, player_xy: tuple[float, float] | None = None) -> float | None:
+    """Screen slope (dy/dx) of the leg past a sharp corner ahead, or `None` if none is ahead.
+
+    A sharp corner is ahead once both look-ahead points are on the next leg and it runs across the screen: the
+    slope is that of the line through them. Confirmed alternating staircases glide diagonally past individual steps.
+    """
+    if not plan.found or plan.at_dead_end or plan.staircase_like:
+        return None
+    px = float(PLAYER_TILE_CENTER_XY[0]) if player_xy is None else float(player_xy[0])
+    tx, ty = plan.target_xy
+    qx, qy = plan.preview_xy
+    run = qx - tx
+    # The far point lies farther out along the leg, on the side the near one is on (or the near one straight ahead).
+    if abs(run) < _CORNER_MIN_RUN_PX or (tx - px) * run < 0.0:
+        return None
+    slope = (qy - ty) / run
+    # A farther point may already lie on the *following* leg of a real Z-bend.
+    # Only a confirmed alternating corridor can override the local corner.
+    return None if abs(slope) > _CORNER_MAX_SLOPE else slope
+
+
+def white_line_corner_ahead_px(
+    plan: LineContour2DPlan, player_xy: tuple[float, float] | None = None, *, leg_slope: float | None = None
+) -> float | None:
+    """Screen px the character still has to walk straight on to reach a sharp corner, or `None` if none is ahead.
+
+    The corner is where the line straight ahead of the feet meets the next leg (`white_line_corner_leg_slope`),
+    taken through the near point at `leg_slope` instead when given (a slope read over several frames). Negative
+    once the character has walked past it.
+    """
+    slope = white_line_corner_leg_slope(plan, player_xy)
+    if slope is None:
+        return None
+    px, py = (
+        (float(PLAYER_TILE_CENTER_XY[0]), float(PLAYER_TILE_CENTER_XY[1]))
+        if player_xy is None
+        else (float(player_xy[0]), float(player_xy[1]))
+    )
+    tx, ty = plan.target_xy
+    return py - (ty + (px - tx) * (slope if leg_slope is None else leg_slope))
+
+
+def white_line_corner_turn_deg(
+    plan: LineContour2DPlan,
+    player_xy: tuple[float, float] | None = None,
+    *,
+    leg_slope: float | None = None,
+) -> float | None:
+    """Ground-plane camera turn angle (deg, e.g. ±90°) to align parallel with the leg past a sharp corner."""
+    slope = white_line_corner_leg_slope(plan, player_xy)
+    if slope is None:
+        return None
+    eff_slope = slope if leg_slope is None else float(leg_slope)
+    run = plan.preview_xy[0] - plan.target_xy[0]
+    sign = 1.0 if run >= 0.0 else -1.0
+    # Screen vector `(sign, sign * eff_slope)` -> ground vector `(sign, -sign * eff_slope / _FORESHORTENING_Y)`.
+    return math.degrees(math.atan2(sign, -sign * eff_slope / _FORESHORTENING_Y))
+
+
+def should_white_line_sprint(
+    *,
+    walking: bool,
+    plan: LineContour2DPlan | None,
+    has_fish_candidate: bool = False,
+    fish_confirm_streak: int = 0,
+    turn_in_place: bool = False,
+    stall_ticks: int = 0,
+    currently_sprinting: bool = False,
+    straight_ticks: int = 3,
+) -> bool:
+    """Decide whether white-line patrol should hold Shift sprint (auto-brakes on bends/fish/ends)."""
+    if (
+        (not walking)
+        or plan is None
+        or (not plan.found)
+        or plan.at_dead_end
+        or has_fish_candidate
+        or fish_confirm_streak > 0
+        or turn_in_place
+        or stall_ticks > 0
+    ):
+        return False
+    if plan.staircase_like and (plan.line_heading_deg is not None or plan.corridor_bearing_deg is not None):
+        eff_heading = (
+            float(plan.line_heading_deg)
+            if plan.line_heading_deg is not None
+            else float(plan.corridor_bearing_deg or 0.0)
+        )
+        min_reach = 240.0 if currently_sprinting else 285.0
+        if float(plan.reach_px) < min_reach:
+            return False
+        max_dist = 95.0 if currently_sprinting else 65.0
+        if float(plan.dist_to_line_px) > max_dist or abs(float(plan.signed_lateral_px)) > max_dist:
+            return False
+        max_corridor = 13.0 if currently_sprinting else 9.0
+        if abs(eff_heading) > max_corridor:
+            return False
+        if (not currently_sprinting) and int(straight_ticks) < 3:
+            return False
+        return True
+    min_reach = 195.0 if currently_sprinting else 235.0
+    if float(plan.reach_px) < min_reach:
+        return False
+    max_dist = 110.0 if currently_sprinting else 75.0
+    if float(plan.dist_to_line_px) > max_dist:
+        return False
+    if plan.line_heading_deg is not None:
+        max_lat = 70.0 if currently_sprinting else 55.0
+        if abs(float(plan.signed_lateral_px)) > max_lat:
+            return False
+        max_heading = 14.0 if currently_sprinting else 10.0
+        if abs(float(plan.line_heading_deg)) > max_heading:
+            return False
+        if abs(float(plan.preview_bearing_deg) - float(plan.bearing_deg)) > (20.0 if currently_sprinting else 16.0):
+            return False
+        if (not currently_sprinting) and int(straight_ticks) < 3:
+            return False
+        return True
+    max_bearing = 15.0 if currently_sprinting else 10.0
+    max_preview = 22.0 if currently_sprinting else 16.0
+    if abs(float(plan.bearing_deg)) > max_bearing or abs(float(plan.preview_bearing_deg)) > max_preview:
+        return False
+    if (not currently_sprinting) and int(straight_ticks) < 3:
+        return False
+    return True

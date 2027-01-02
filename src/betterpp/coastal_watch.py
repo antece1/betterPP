@@ -2,7 +2,7 @@
 # 移植自 MaaPetit v0.2.6（https://github.com/architect9331/MaaPetit）（原作者 architect9331 及贡献者，AGPL-3.0-only）：
 # agent/action/coastal_fishing.py 主循环里的弹窗 / 来电 / 饥饿 / 领足迹 / 渔获统计几段，agent/fishing_shared.py 的
 # wait_for_bite（弹窗那段）、settle_catch_outcome。
-"""海岸巡逻钓鱼时顺带照看的事：关弹窗、挂来电、看饥饿条吃东西、记渔获、顺手领足迹。
+"""海岸巡逻、鱼塘巡逻钓鱼时顺带照看的事：关弹窗、挂来电、看饥饿条吃东西、记渔获、顺手领足迹。
 
 真正的识别和处理在 betterpp.maapetit（照搬），这里只管什么时候做。
 """
@@ -46,8 +46,11 @@ class CoastalWatch:
         footprints: bool = False,
         footprints_time: str = "",
         stats_root: Path | None = None,
+        label: str = "海岸巡逻钓鱼",
+        mode: str = "coastal",
     ) -> None:
         self.ctx = ctx
+        self.label = label
         self.runtime = FishRuntime(ctx, reader)
         self.can_read = reader is not None
         self.metrics = EatMetrics()
@@ -61,7 +64,7 @@ class CoastalWatch:
         )
         self.stats_root = stats_root or user_dir()
         self.stats: FishingSessionTracker | None = (
-            FishingSessionTracker("coastal", root=self.stats_root, clock=ctx.clock) if record_harvest else None
+            FishingSessionTracker(mode, root=self.stats_root, clock=ctx.clock) if record_harvest else None
         )
         self.harvest: Counter[str] = Counter()
         self.radiant = 0
@@ -120,7 +123,7 @@ class CoastalWatch:
     # ------------------------------------------------------------ 饿了
 
     def ensure_stamina(self, frame: np.ndarray, release: Callable[[], None]) -> StaminaOutcome:
-        return self.stamina.ensure(frame, policy=fishing_policy(self.ctx, "海岸巡逻钓鱼", release))
+        return self.stamina.ensure(frame, policy=fishing_policy(self.ctx, self.label, release))
 
     def eat_now(self, frame: np.ndarray, attempts: int, release: Callable[[], None]) -> StaminaOutcome:
         """抛竿时提示没有力气：不管饥饿条认没认出来都吃。"""
@@ -132,7 +135,7 @@ class CoastalWatch:
             return img
 
         return self.stamina.fallback_eat(
-            frame, attempts=attempts, policy=fishing_policy(self.ctx, "海岸巡逻钓鱼", release), prepare=retract
+            frame, attempts=attempts, policy=fishing_policy(self.ctx, self.label, release), prepare=retract
         )
 
     # ------------------------------------------------------------ 等咬钩、收线时（finish_cast_and_reel 里调用）

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # 移植自 MaaPetit（https://github.com/architect9331/MaaPetit）agent/coastal_ai.py（原作者 architect9331 及贡献者，
 # AGPL-3.0-only），模型文件 resource/model/fish/fish_det.onnx、resource/model/coastal/{coastal_seg,reticle_cls}.onnx、
-# resource/model/inland/inland_seg.onnx 原样拷贝（v0.2.6）。
+# resource/model/inland/inland_seg.onnx 原样拷贝（coastal_seg、reticle_cls 是 v0.2.6 的；fish_det、inland_seg 是
+# main 分支 bdb77eca 的，认得出温泉水和里面的鱼）。
 # 改动：MaaPetit 用 ctypes 调 MaaFramework 自带的 onnxruntime_maa.dll（失败再退回 cv2.dnn），
 # 这里直接用 onnxruntime.InferenceSession（intra_op_num_threads=0、inter_op_num_threads=1，和原来一样），
 # 没有 cv2.dnn 退路；模型第一次用到才加载。

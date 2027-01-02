@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -636,6 +636,8 @@ class FishShadow:
     dist_to_player: float
     is_gold: bool = False
     source: str = "ai_fish"  # ai_fish / ai_gold
+    bank_offset: tuple[int, int] | None = field(default=None, compare=False)  # 贴岸的鱼：往水里挪多少才放得下落点圈
+    lead_water: np.ndarray | None = field(default=None, compare=False, repr=False)  # 找到它那一帧的水面
 
 
 def normalize_fish_target_quality(raw: object) -> str:
@@ -1173,6 +1175,22 @@ class CastOutcome:
     rarity: str | None = None  # gold / purple / None
     is_radiant: bool = False  # 焕彩
     is_new: bool = False  # 弹了「钓到了！」气泡
+    cause: str | None = None  # no_knock = 一直没听到碰钩声，提前收的竿
+
+
+class KnockGate(Protocol):
+    """听碰钩声（betterpp.maapetit.fishing_audio.KnockGate）。"""
+
+    silence_seconds: float
+
+    def arm(self) -> None: ...
+
+    @property
+    def available(self) -> bool: ...
+
+    def knocks(self) -> int: ...
+
+    def silent_seconds(self) -> float: ...
 
 
 class CatchWatch(Protocol):
@@ -1205,8 +1223,12 @@ def finish_cast_and_reel(
     red_roi: fv.Region,
     escape_check: EscapeCheck | None = None,
     watch: CatchWatch | None = None,
+    reset_escape: Callable[[], None] | None = None,
+    knock_gate: KnockGate | None = None,
 ) -> CastOutcome:
     """确认抛进水里 → 等金色鱼钩（escape_check(画面, 已等秒数) 返回 True = 鱼游走了，提前收竿）→ 拉线 → 关气泡。
+
+    knock_gate：听到鱼碰钩就不按「鱼游走了」提前收竿；落水后一直没听到就提前收竿重抛。声音用不了时只看画面。
 
     两种模式共用（MaaPetit 里各写了一份，只有「鱼游走了」的判断不一样，这里用 escape_check 传进来）。
     """
@@ -1245,7 +1267,7 @@ def finish_cast_and_reel(
     early_bubble = False
     cast_cancelled = False
     cancelled_by_stamina = False
-    escaped = False
+    escaped = no_knock = False
     tab_return_streak = 0
     hidden_streak = 0
     next_popup_check = bite_start + 1.2
@@ -1271,6 +1293,8 @@ def finish_cast_and_reel(
                     next_popup_check = now_b + 5.0
             if cleared:
                 tab_return_streak = 0
+                if reset_escape is not None:
+                    reset_escape()
                 continue
         if (now_b - bite_start) >= 1.8:
             if fish.is_tool_visible(frame):
@@ -1281,8 +1305,16 @@ def finish_cast_and_reel(
                     break
             else:
                 tab_return_streak = 0
-        if escape_check is not None and escape_check(frame, now_b - bite_start):
+        silent: float | None = None
+        knocking = False
+        if knock_gate is not None and knock_gate.available:
+            silent = knock_gate.silent_seconds()
+            knocking = knock_gate.knocks() > 0 and silent < knock_gate.silence_seconds
+        if escape_check is not None and not knocking and escape_check(frame, now_b - bite_start):
             escaped = True
+            break
+        if knock_gate is not None and silent is not None and silent >= knock_gate.silence_seconds:
+            no_knock = True
             break
         ctx.wait(0.06)
 
@@ -1291,14 +1323,17 @@ def finish_cast_and_reel(
     if bite is None and not early_bubble:
         if escaped:
             ctx.log(f"第 {cast_idx} 竿浮漂附近的鱼游走了，提前收竿再找")
+        elif no_knock:
+            ctx.log(f"第 {cast_idx} 竿一直没听到鱼碰钩的声音，提前收竿重抛")
         else:
             ctx.log(f"第 {cast_idx} 竿等了 {bite_timeout:.0f} 秒没咬钩，收竿再找")
         outcome = "escaped" if escaped else "miss"
+        cause = "no_knock" if no_knock else None
         if ctx.retract_cast_and_wait():
             idle = ctx.capture()
             if ctx.is_idle_hud(idle):
-                return CastOutcome(outcome, idle)
-        return CastOutcome(outcome)
+                return CastOutcome(outcome, idle, cause=cause)
+        return CastOutcome(outcome, cause=cause)
 
     # 3. 拉线
     reel_outcome = "new_catch" if early_bubble else "timeout"

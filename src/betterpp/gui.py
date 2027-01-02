@@ -951,7 +951,7 @@ class App(FluentWindow):
         self.coastal_card.addGroup(
             FIF.PIE_SINGLE,
             "渔获统计",
-            "钓上来以后认鱼名、稀有度和焕彩，停下时在日志里写一共钓到了什么",
+            "钓上来以后认鱼名、稀有度和焕彩，停下时在日志里写一共钓到了什么；鱼塘巡逻也用这个开关",
             self.coast_harvest,
         )
         self.coast_footprints = _switch(fish.coast_claim_footprints)
@@ -959,7 +959,7 @@ class App(FluentWindow):
         self.coastal_card.addGroup(
             FIF.TAG,
             "顺手领足迹",
-            "开始时和每次钓到鱼以后，右上角络米足迹有礼物就打开领掉",
+            "开始时和每次钓到鱼以后，右上角络米足迹有礼物就打开领掉；鱼塘巡逻也用这个开关",
             self.coast_footprints,
         )
         self.coast_footprints_time = LineEdit()
@@ -1011,7 +1011,7 @@ class App(FluentWindow):
             FIF.LEAF,
             "鱼塘巡逻",
             "先沿自己星球的鱼塘边铺一格宽的「耕种土路」，路中间印上「绿茵场」（就是那条白线），中间别断、别分叉；"
-            "站在白线上、让线朝画面上方再点：沿白线走，看到鱼影停下来钓",
+            "站在白线上、让线朝画面上方再点：沿白线走，看到鱼影停下来钓；围成一圈就一直绕，普通水和温泉水都认",
         )
         self.pond_btn = PushButton(FIF.PLAY, "鱼塘巡逻")
         self.pond_btn.setMinimumWidth(150)
@@ -1022,6 +1022,33 @@ class App(FluentWindow):
         self.pond_card.addGroup(
             FIF.ROTATE, "到头掉头", "白线走到头就掉头往回走；关掉 = 到头就停。白线围成一圈的话用不到", self.pond_turn
         )
+        self.pond_slopes = _switch(fish.pond_cross_slopes)
+        self.pond_slopes.checkedChanged.connect(self._save_fish)
+        self.pond_card.addGroup(
+            FIF.UP,
+            "走过斜坡",
+            "白线到坡脚断了、坡那头又接上时，走过斜坡接着沿线走；接不上就退回来，再按上面的设置掉头或停下",
+            self.pond_slopes,
+        )
+        self.pond_sprint = _switch(fish.pond_sprint)
+        self.pond_sprint.checkedChanged.connect(self._save_fish)
+        self.pond_card.addGroup(
+            FIF.SPEED_HIGH, "直道自动跑", "前面是直的、附近没有鱼影就跑，到弯道前自动慢下来", self.pond_sprint
+        )
+        self.pond_knock = _switch(fish.pond_knock_sound)
+        self.pond_knock.checkedChanged.connect(self._save_fish)
+        self.pond_card.addGroup(
+            FIF.VOLUME,
+            "听碰钩声",
+            "听游戏里鱼碰钩的声音：听到就不提前收竿，一直没听到就早点收竿重抛；游戏要开着音效，录不到就只看画面",
+            self.pond_knock,
+        )
+        self.pond_silence = _SpinBox()
+        self.pond_silence.setRange(4, 20)
+        self.pond_silence.setSuffix(" 秒")
+        self.pond_silence.setValue(fish.pond_knock_silence_s)
+        self.pond_silence.valueChanged.connect(self._save_fish)
+        self.pond_card.addGroup(FIF.STOP_WATCH, "多久没声音就重抛", "打开「听碰钩声」才用得到", self.pond_silence)
         patrol.addSettingCard(self.pond_card)
         page.add(patrol)
 
@@ -1729,6 +1756,10 @@ class App(FluentWindow):
         fish.no_catch_stop_min = int(self.no_catch_stop.value())
         fish.patrol_max_minutes = int(self.patrol_minutes.value())
         fish.pond_turn_at_end = bool(self.pond_turn.isChecked())
+        fish.pond_cross_slopes = bool(self.pond_slopes.isChecked())
+        fish.pond_sprint = bool(self.pond_sprint.isChecked())
+        fish.pond_knock_sound = bool(self.pond_knock.isChecked())
+        fish.pond_knock_silence_s = int(self.pond_silence.value())
         self._save()
 
     def _save_tree(self, *_args: object) -> None:
