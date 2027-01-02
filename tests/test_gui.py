@@ -336,7 +336,7 @@ def test_daily_page(window: gui.App) -> None:
 def test_flow_edit_tasks(window: gui.App) -> None:
     panel, flow = window.flow_panel, window.config.flows.flow
     panel.rows[0].check.click()
-    assert not flow.find("mail").on and panel.check_all.text() == "勾了 3/7"
+    assert not flow.find("mail").on and panel.check_all.text() == "勾了 3/8"
     panel.select("redeem")
     assert not window.daily_codes.isHidden() and window.daily_delete_mail.isHidden()
     panel.move_task(-1)
@@ -409,6 +409,10 @@ def test_patrol_fishing_cards(window: gui.App) -> None:
     window.pond_turn.setChecked(False)
     assert (fish.cast_strategy, fish.no_catch_stop_min, fish.patrol_max_minutes) == ("flick_cast", 15, 90)
     assert not fish.pond_turn_at_end
+    window.coast_reset.setChecked(True)
+    window.coast_reset_code.setText(" USA-ABCD1234 ")
+    window.coast_reset_code.editingFinished.emit()
+    assert fish.coast_auto_reset and fish.coast_reset_code == "USA-ABCD1234"
     window.engine.status.patrol = ""
     window._poll()
     window.pond_btn.click()

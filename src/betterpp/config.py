@@ -249,6 +249,29 @@ class VisitConfig:
 
 
 @dataclass
+class GiftConfig:
+    """去好友家放礼物：手机 → 友呼 → 拜访星球，在赠礼台放友情惊喜礼盒。"""
+
+    # 一次最多送几位（指定了好友时不看这个）
+    max_friends: int = 1
+    # 只送这些好友：名字或名单上第几位（1，2，3），逗号、顿号隔开；空着 = 从名单最上面开始
+    names: str = ""
+    # 从码头落地的地方走到赠礼台（先拉高视角）：方向键 + 按住几秒
+    route: str = "W0.6 A2"
+    # 送完回自己家
+    return_home: bool = True
+    # 今天（早上 6 点换天）送过的，不再去
+    given_day: str = ""
+    given_names: list[str] = field(default_factory=list)
+    # 上次识别到的好友名单，从上往下
+    known: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if self.route == "W0.8 A0.8 W1.5":  # 最早的默认值，走不到赠礼台
+            self.route = GiftConfig.route
+
+
+@dataclass
 class TeaConfig:
     """递茶：背包里拿上和煦花果茶，按 T 分享，一杯被接走了再递下一杯。"""
 
@@ -369,6 +392,10 @@ class FishConfig:
     target_quality: str = "all"
     # 海岸巡逻：沿着离海岸线多远的地方走（1280x720 下的像素，越大离水越远）
     coast_offset_px: int = 45
+    # 海岸巡逻走丢了（找不到海、太久没钓到）就去一趟别人的星球再回来，从家里的码头重新开始；钓到鱼之前只做一次
+    coast_auto_reset: bool = False
+    # 复位去哪：填了星空码（像 USA-ABCD1234）就去那个星球，空着 = 从好友名单最上面往下试
+    coast_reset_code: str = ""
     # 星空街市绕桥：同一个桥角有别的玩家在钓就去下一个
     avoid_competition: bool = True
     # 鱼塘巡逻：白线到头掉头往回走；关掉 = 到头就停
@@ -470,6 +497,8 @@ class HotkeyConfig:
     recipe_plan: str = ""
     value_cook: str = ""
     flower_place: str = ""
+    # 去好友家放礼物（正在送的时候再按一次 = 停下）
+    friend_gift: str = ""
     # 快速购买星锚（正在买的时候再按一次 = 停下）
     buy_anchor: str = ""
     # 一键领取（测试中；正在领的时候再按一次 = 停下）
@@ -512,6 +541,7 @@ class AppConfig:
     flows: FlowsConfig = field(default_factory=FlowsConfig)
     shop: ShopConfig = field(default_factory=ShopConfig)
     visit: VisitConfig = field(default_factory=VisitConfig)
+    gift: GiftConfig = field(default_factory=GiftConfig)
     tea: TeaConfig = field(default_factory=TeaConfig)
     music: MusicConfig = field(default_factory=MusicConfig)
     log: LogConfig = field(default_factory=LogConfig)
@@ -623,6 +653,7 @@ _SECTIONS: dict[str, type] = {
     "daily": DailyConfig,
     "shop": ShopConfig,
     "visit": VisitConfig,
+    "gift": GiftConfig,
     "tea": TeaConfig,
     "music": MusicConfig,
     "log": LogConfig,
@@ -662,6 +693,7 @@ _RANGES = {
     "hold_ms": (200, 5000),
     "max_times": (0, 999),
     "anchor_count": (1, 99),
+    "max_friends": (1, 75),
     "count": (1, 99),
     "speed_percent": (25, 300),
     "repeat": (1, 99),
