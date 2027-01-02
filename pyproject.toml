@@ -47,3 +47,6 @@ target-version = "py311"
 # 搬来的做菜、摆花：同上。还保留了原来的长行、英文说明和默认参数的写法
 "src/betterpp/petit/**" = ["B008", "B020", "B023", "BLE001", "C402", "C408", "I001", "ISC004", "PERF402", "PIE808", "RUF007", "RUF009", "RUF012", "RUF046", "RUF059", "SIM102", "SIM117", "TRY004"]
 "tests/petit/**" = ["B008", "B020", "B023", "BLE001", "C402", "C408", "F811", "I001", "ISC004", "PERF402", "PIE808", "RUF007", "RUF009", "RUF012", "RUF046", "RUF059", "SIM102", "SIM117", "TRY004"]
+# 照搬的 MaaPetit 代码保持原样，不按我们的习惯改写
+"src/betterpp/maapetit/*" = ["E501", "E731", "SIM", "B", "UP", "RUF", "C4", "BLE", "S", "PYI"]
+"src/betterpp/maapetit/stamina/__init__.py" = ["F401"]

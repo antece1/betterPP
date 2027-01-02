@@ -478,7 +478,7 @@ class FishCtx:
             if self.is_rod_active(chk):
                 self.log("手上已经是鱼竿（在瞄准 / 线在水里），不用切换")
                 return True
-        # TODO(MaaPetit dismiss_fishing_blocking_popup)：右下角工具栏被月卡 / 好友总结之类的弹窗挡住时先关弹窗，这里没搬
+        # 右下角工具栏被月卡 / 好友总结之类的弹窗挡住：海岸巡逻在调用这里之前就关掉了（coastal_watch）
         for attempt in range(max(1, int(max_attempts))):
             self.check()
             vx = WHEEL_ROD_DEFAULT_XY[0] - WHEEL_CENTER_XY[0]
@@ -532,13 +532,23 @@ class FishCtx:
                 return True
         return False
 
-    def reel(self, reel_timeout_s: float, red_roi: fv.Region) -> ReelOutcome:
+    def reel(self, reel_timeout_s: float, red_roi: fv.Region, watch: CatchWatch | None = None) -> ReelOutcome:
         """咬钩后按住左键收线（红线时松一下），直接用定点钓鱼的拉线规则。"""
         config = FishConfig(reel_timeout_s=round(reel_timeout_s), hdr_safe=False)
+        sink = _ReelSink(self.io)
+
+        def grab() -> np.ndarray | None:
+            frame = self.io.grab()
+            if watch is None or frame is None or not watch.reel_frame(frame, sink.left_up):
+                return frame
+            return self.io.grab()  # 刚关掉一个弹窗：重新截一张，收线循环会自己再按住左键
+
+        if watch is not None:
+            watch.reel_started()
         fisher = AutoFish(
             config,
-            _ReelSink(self.io),
-            self.io.grab,
+            sink,
+            grab,
             should_stop=self.should_stop,
             eyes=_RoiEyes(self.fish, red_roi),
             clock=self.clock,
@@ -1158,9 +1168,32 @@ class AimResult:
 class CastOutcome:
     outcome: str  # caught / miss / escaped / stamina / new_catch 算 caught
     frame: np.ndarray | None = None  # stamina 时是当时的画面；收竿回到空闲后是空闲画面（可以原地补抛）
+    # 下面几个只有传了 watch、认得出来时才有
+    name: str | None = None  # 鱼名
+    rarity: str | None = None  # gold / purple / None
+    is_radiant: bool = False  # 焕彩
+    is_new: bool = False  # 弹了「钓到了！」气泡
+
+
+class CatchWatch(Protocol):
+    """等咬钩、收线时顺带看弹窗，钓上来后认鱼名（海岸巡逻用，见 coastal_watch）。"""
+
+    def bite_wait_popup(self, frame: np.ndarray) -> bool: ...
+
+    def dismiss_popup(self, frame: np.ndarray) -> tuple[bool, np.ndarray]: ...
+
+    def reel_started(self) -> None: ...
+
+    def reel_frame(self, frame: np.ndarray, left_up: Callable[[], None]) -> bool: ...
+
+    def settle(self, *, bubble: bool) -> CastOutcome: ...
 
 
 EscapeCheck = Callable[[np.ndarray, float], bool]
+
+
+def _catch_tag(done: CastOutcome) -> str:
+    return (f"「{done.name}」" if done.name else "") + ("【焕彩】" if done.is_radiant else "")
 
 
 def finish_cast_and_reel(
@@ -1171,6 +1204,7 @@ def finish_cast_and_reel(
     cast_idx: int,
     red_roi: fv.Region,
     escape_check: EscapeCheck | None = None,
+    watch: CatchWatch | None = None,
 ) -> CastOutcome:
     """确认抛进水里 → 等金色鱼钩（escape_check(画面, 已等秒数) 返回 True = 鱼游走了，提前收竿）→ 拉线 → 关气泡。
 
@@ -1213,6 +1247,8 @@ def finish_cast_and_reel(
     cancelled_by_stamina = False
     escaped = False
     tab_return_streak = 0
+    hidden_streak = 0
+    next_popup_check = bite_start + 1.2
     frame = check
     while ctx.clock() < bite_deadline:
         frame = ctx.capture()
@@ -1223,7 +1259,19 @@ def finish_cast_and_reel(
         if ctx.catch_bubble(frame):
             early_bubble = True
             break
-        # TODO(MaaPetit dismiss_fishing_blocking_popup / detect_friend_summary_popup)：等咬钩时弹出好友互动总结就关掉，没搬
+        if watch is not None and now_b >= next_popup_check:
+            next_popup_check = now_b + 1.2
+            hidden = not ctx.is_idle_hud(frame) and not ctx.is_cast_line_active(frame)
+            hidden_streak = hidden_streak + 1 if hidden else 0
+            cleared = watch.bite_wait_popup(frame)
+            if not cleared and hidden_streak >= 2:  # 右下角鱼竿图标两次都看不到：可能被没见过样子的弹窗挡着
+                hidden_streak = 0
+                cleared = watch.dismiss_popup(frame)[0]
+                if not cleared:
+                    next_popup_check = now_b + 5.0
+            if cleared:
+                tab_return_streak = 0
+                continue
         if (now_b - bite_start) >= 1.8:
             if fish.is_tool_visible(frame):
                 tab_return_streak += 1
@@ -1257,20 +1305,25 @@ def finish_cast_and_reel(
     red_events = 0
     if bite is not None:
         ctx.log(f"第 {cast_idx} 竿咬钩了，按住左键收线")
-        res = ctx.reel(reel_timeout, red_roi)
+        res = ctx.reel(reel_timeout, red_roi, watch)
         reel_outcome = res.outcome
         red_events = res.red_events
     ctx.check()
     red = f"（线太紧松开了 {red_events} 次）" if red_events else ""
     if reel_outcome == "new_catch":
-        ctx.dismiss_bubble()
-        ctx.log(f"第 {cast_idx} 竿钓上来了，弹出了「钓到了！」气泡{red}")
-        return CastOutcome("caught")
+        done = CastOutcome("caught")
+        if watch is not None:
+            done = watch.settle(bubble=True)
+        else:
+            ctx.dismiss_bubble()
+        ctx.log(f"第 {cast_idx} 竿钓上来了{_catch_tag(done)}，弹出了「钓到了！」气泡{red}")
+        return done
     if reel_outcome == "caught":
         if ctx.line_snapped():
             ctx.log(f"第 {cast_idx} 竿线断了 / 鱼跑了，不算钓到")
             return CastOutcome("miss")
-        ctx.log(f"第 {cast_idx} 竿钓上来了{red}")
-        return CastOutcome("caught")
+        done = watch.settle(bubble=False) if watch is not None else CastOutcome("caught")
+        ctx.log(f"第 {cast_idx} 竿钓上来了{_catch_tag(done)}{red}")
+        return done
     ctx.log(f"第 {cast_idx} 竿没拉上来（{reel_outcome}）")
     return CastOutcome("miss")

@@ -141,6 +141,7 @@ HOTKEY_ACTIONS = [
     ("play_music", "自动演奏（测试）", "拿出乐器、打开演奏界面后按：演奏设置里选的曲子；正在演奏时再按一次停下"),
 ]
 HOTKEY_LABELS = {name: label for name, label, _ in HOTKEY_ACTIONS}
+PIER_MODE_LABELS = {"contour": "贴着外圈", "pose": "精确定位"}
 QUALITY_LABELS = {"all": "全部鱼影", "gold_priority": "金边优先", "gold_only": "只钓金边"}
 TREE_ROUTE_LABELS = {
     "forward": "白线，镜头朝前",
@@ -883,6 +884,65 @@ class App(FluentWindow):
             "填星空码（像 USA-ABCD1234）就去那个星球；空着就从好友名单最上面往下试，谁让进去谁家",
             self.coast_reset_code,
         )
+        self.coast_pier = _combo(PIER_MODE_LABELS, fish.coast_pier_mode)
+        self.coast_pier.currentIndexChanged.connect(self._save_fish)
+        self.coastal_card.addGroup(
+            FIF.ROTATE,
+            "碰到码头怎么绕",
+            "贴着外圈：把码头当成海岸线，沿着边走过去。精确定位：认出码头的准确位置，照固定路线从岸上绕过去",
+            self.coast_pier,
+        )
+        self.coast_sprint = _switch(fish.coast_always_sprint)
+        self.coast_sprint.checkedChanged.connect(self._save_fish)
+        self.coastal_card.addGroup(
+            FIF.SPEED_HIGH,
+            "全程冲刺",
+            "一直跑着找鱼，弯道和码头边也不减速；更快，也更容易跑过头",
+            self.coast_sprint,
+        )
+        self.coast_harvest = _switch(fish.coast_record_harvest)
+        self.coast_harvest.checkedChanged.connect(self._save_fish)
+        self.coastal_card.addGroup(
+            FIF.PIE_SINGLE,
+            "渔获统计",
+            "钓上来以后认鱼名、稀有度和焕彩，停下时在日志里写一共钓到了什么",
+            self.coast_harvest,
+        )
+        self.coast_footprints = _switch(fish.coast_claim_footprints)
+        self.coast_footprints.checkedChanged.connect(self._save_fish)
+        self.coastal_card.addGroup(
+            FIF.TAG,
+            "顺手领足迹",
+            "开始时和每次钓到鱼以后，右上角络米足迹有礼物就打开领掉",
+            self.coast_footprints,
+        )
+        self.coast_footprints_time = LineEdit()
+        self.coast_footprints_time.setMinimumWidth(180)
+        self.coast_footprints_time.setPlaceholderText("空着 = 有礼物就领")
+        self.coast_footprints_time.setText(fish.coast_footprints_time)
+        self.coast_footprints_time.editingFinished.connect(self._save_fish)
+        self.coastal_card.addGroup(
+            FIF.DATE_TIME,
+            "每天几点领足迹",
+            "填时间（像 05:50）就改成每天到点领一次；要先打开上面的「顺手领足迹」",
+            self.coast_footprints_time,
+        )
+        self.coast_friend = _switch(fish.coast_track_friend)
+        self.coast_friend.checkedChanged.connect(self._save_fish)
+        self.coastal_card.addGroup(
+            FIF.PEOPLE,
+            "追踪友邻走回海边",
+            "走丢了、地图上近处也没有海时，在地图上追踪下面这位友邻走过去；友邻在内陆的话会被带偏，所以默认关",
+            self.coast_friend,
+        )
+        self.coast_friend_name = LineEdit()
+        self.coast_friend_name.setMinimumWidth(180)
+        self.coast_friend_name.setPlaceholderText("艾莎莎尼")
+        self.coast_friend_name.setText(fish.coast_track_friend_name)
+        self.coast_friend_name.editingFinished.connect(self._save_fish)
+        self.coastal_card.addGroup(
+            FIF.FEEDBACK, "追踪哪位友邻", "填住在海边的友邻的名字，空着就是艾莎莎尼", self.coast_friend_name
+        )
         patrol.addSettingCard(self.coastal_card)
 
         self.bazaar_card = ExpandGroupSettingCard(
@@ -1610,6 +1670,13 @@ class App(FluentWindow):
         fish.coast_offset_px = int(self.coast_offset.value())
         fish.coast_auto_reset = bool(self.coast_reset.isChecked())
         fish.coast_reset_code = self.coast_reset_code.text().strip()
+        fish.coast_pier_mode = self.coast_pier.currentData()
+        fish.coast_always_sprint = bool(self.coast_sprint.isChecked())
+        fish.coast_record_harvest = bool(self.coast_harvest.isChecked())
+        fish.coast_claim_footprints = bool(self.coast_footprints.isChecked())
+        fish.coast_footprints_time = self.coast_footprints_time.text().strip().replace("：", ":")
+        fish.coast_track_friend = bool(self.coast_friend.isChecked())
+        fish.coast_track_friend_name = self.coast_friend_name.text().strip()
         fish.avoid_competition = bool(self.fish_avoid.isChecked())
         fish.patrol_max_catches = int(self.patrol_catches.value())
         fish.cast_strategy = self.cast_strategy.currentData()

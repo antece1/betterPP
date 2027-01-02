@@ -244,20 +244,21 @@ def test_user_stop_mid_run_is_clean(n: int) -> None:
     assert bot.summary().startswith("钓到 0 条，抛了 0 竿")
 
 
-def test_missing_models_stops_with_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_models_falls_back_to_colours(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fish_models, "models_ready", lambda need=("fish", "seg", "reticle"): "没装 onnxruntime")
     io = FakeIO()
     lines: list[str] = []
     bot = make(io, lambda: False, lines)
     bot.run()
-    assert "onnxruntime" in bot.stop_reason
-    assert io.events == ["lup", "release_all"]
+    assert any("onnxruntime" in line and "颜色" in line for line in lines)
+    assert "onnxruntime" not in bot.stop_reason
+    assert not io.down
 
 
 def test_patrol_walks_along_coast_and_stops_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
     """拿着鱼竿、海一直在画面左边、没有鱼：按 W 沿岸走，卡住就掉头；用户停下时什么键都没按着。"""
     sea = sea_left_mask()
-    monkeypatch.setattr(cf, "segment_coastal_scene", lambda bgr: (sea, np.zeros_like(sea)))
+    monkeypatch.setattr(cf, "segment_coastal_scene", lambda bgr, **_k: (sea, np.zeros_like(sea)))
     monkeypatch.setattr(cf, "detect_fish_shadows", lambda *a, **k: [])
     io = FakeIO()
     lines: list[str] = []

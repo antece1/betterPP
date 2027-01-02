@@ -11,19 +11,19 @@ from betterpp import coastal_fishing as cf
 from betterpp.fish_aim import AimResult, CastOutcome, FishShadow
 
 
-def coast(monkeypatch: pytest.MonkeyPatch, *, pier: bool) -> tuple[World, cf.CoastalFishing, list[str]]:
+def coast(monkeypatch: pytest.MonkeyPatch, *, pier: bool, **extra: object) -> tuple[World, cf.CoastalFishing, list[str]]:
     """海在左边，往北走；码头从海里伸到沙滩上，挡住去路。"""
     world = World([(1080, 2200), (1080, 400)], water=(0, 0, 1000, 2600))
     world.cls[world.cls == 1] = 0
     if pier:
         world.cls[1480:1560, 850:1180] = PIER
 
-    def segment(_frame: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def segment(_frame: np.ndarray, **_k: object) -> tuple[np.ndarray, np.ndarray]:
         view = cv2.warpAffine(world.cls, world.matrix(), (1280, 720), flags=cv2.INTER_NEAREST)
         return tuple(np.where(view == k, 255, 0).astype(np.uint8) for k in (WATER, PIER))  # type: ignore[return-value]
 
     logs: list[str] = []
-    options = cf.CoastalOptions(max_catches=1)
+    options = cf.CoastalOptions(max_catches=1, **extra)  # type: ignore[arg-type]
     bot = cf.CoastalFishing(options, world, lambda: world.t > 40.0, logs.append, None, world.sleep, lambda: world.t)
     monkeypatch.setattr(cf, "segment_coastal_scene", segment)
     monkeypatch.setattr(cf, "detect_fish_shadows", world.shadows)
@@ -44,6 +44,15 @@ def test_walks_past_a_pier(monkeypatch: pytest.MonkeyPatch, pier: bool) -> None:
     bot.run()
     assert min(y for _x, y in world.track) < 1250, logs
     assert max(x for x, _y in world.track) < 1450
+    assert world.released and not world.keys
+
+
+@pytest.mark.parametrize("extra", [{"pier_mode": "pose"}, {"always_sprint": True}], ids=["pose", "sprint"])
+def test_other_ways_past_a_pier(monkeypatch: pytest.MonkeyPatch, extra: dict[str, object]) -> None:
+    """精确定位绕法（假画面上认不出码头的样子，走它自己的兜底）和全程冲刺也能过去。"""
+    world, bot, logs = coast(monkeypatch, pier=True, **extra)
+    bot.run()
+    assert min(y for _x, y in world.track) < 1250, logs
     assert world.released and not world.keys
 
 

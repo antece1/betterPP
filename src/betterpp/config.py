@@ -396,6 +396,18 @@ class FishConfig:
     coast_auto_reset: bool = False
     # 复位去哪：填了星空码（像 USA-ABCD1234）就去那个星球，空着 = 从好友名单最上面往下试
     coast_reset_code: str = ""
+    # 海岸巡逻碰到码头：contour 贴着外圈绕 / pose 认出码头的准确位置，照固定路线从内陆绕
+    coast_pier_mode: str = "contour"
+    # 海岸巡逻：全程冲刺走
+    coast_always_sprint: bool = False
+    # 海岸巡逻：认鱼名和稀有度，记渔获
+    coast_record_harvest: bool = True
+    # 海岸巡逻：络米足迹有礼物就顺手领；填了时间（HH:MM）就改成每天到点领一次
+    coast_claim_footprints: bool = False
+    coast_footprints_time: str = ""
+    # 海岸巡逻走丢了、地图上也找不到近处的海时，追踪这位友邻走回海边（友邻可能在内陆，默认关）
+    coast_track_friend: bool = False
+    coast_track_friend_name: str = "艾莎莎尼"
     # 星空街市绕桥：同一个桥角有别的玩家在钓就去下一个
     avoid_competition: bool = True
     # 鱼塘巡逻：白线到头掉头往回走；关掉 = 到头就停
@@ -666,6 +678,7 @@ _CHOICES = {
     "ui_theme": {THEME_DARK, THEME_LIGHT, THEME_AUTO},
     "route": {"forward", "side_left", "side_right", "low_angle", "blind"},
     "blind_side": {"left", "right"},
+    "coast_pier_mode": {"contour", "pose"},
     "target_quality": {"all", "gold_priority", "gold_only"},
     "max_quality": {"white", "blue", "purple", "gold"},
     "value_quality": {"white", "blue", "purple", "gold"},

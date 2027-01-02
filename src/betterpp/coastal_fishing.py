@@ -9,8 +9,8 @@
 #   _contour_2d_steer_step、_should_contour_2d_sprint、_ensure_patrol_sprint、_curved_forward_progress_px 等小函数，
 #   _smooth_turn_around、_try_smooth_turn_with_streak（伺服见 smooth_turn.py）、_recover_from_pier（见 position_reset.py）
 # - agent/coastal_vision.py：extract_shore_features、match_shore_progress（岸上地标判断有没有在往前走）
-# 没搬的（都在对应位置留了 TODO）：码头 3-DOF 位姿、
-# 旧的巡逻方案和测试模式、OpenCV 非模型兜底、识鱼灵敏度在线自适应、样本 / 统计 / 渔获 OCR / 足迹 / 来电挂断。
+# 识鱼灵敏度自适应和颜色识别兜底见 coastal_vision.py，码头 3-DOF 位姿见 pier_pose.py / pier_bypass.py，
+# 弹窗 / 来电 / 饥饿条 / 渔获统计 / 足迹见 coastal_watch.py。没搬的：旧的巡逻方案、21:9 换算、测试模式、存样本。
 """海边巡逻钓鱼：镜头压到最俯视，沿海岸线走，看到鱼影就停下、换个角度确认、按住左键瞄准抛竿、等咬钩拉线，
 钓完接着沿岸走；走到尽头 / 卡住就掉头沿反方向走，木码头挡路就从内陆绕过去。
 看不到海了先原地找，再用 M 地图走回海边（map_return）；开了「自动复位」还不行就去一趟别人家再回来（position_reset）。
@@ -24,10 +24,12 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -35,11 +37,19 @@ import numpy as np
 from betterpp import daily, fish_models
 from betterpp.cast_aim import (
     DEFAULT_CAST_STRATEGY,
-    AimTracker,
     RouteRecast,
     aim_and_cast_reticle,
     resolve_cast_strategy,
 )
+from betterpp.coastal_vision import (
+    CoastalAdaptiveTracker,
+    build_hud_mask,
+    detect_fish_shadows_cv,
+    fish_hud_mask,
+    has_nearby_bullseye_beacon,
+    segment_open_ocean_cv,
+)
+from betterpp.coastal_watch import CoastalWatch, StaminaExhausted
 from betterpp.fish_aim import (
     BAG_FULL_TEXTS,
     CENTER_TOAST_ROI,
@@ -50,6 +60,7 @@ from betterpp.fish_aim import (
     VK_S,
     VK_SPACE,
     VK_W,
+    CastOutcome,
     FindText,
     FishCtx,
     FishIO,
@@ -70,12 +81,11 @@ from betterpp.position_reset import recover_position
 from betterpp.smooth_turn import SmoothTurnConfig, SmoothTurnServo
 from betterpp.visit import find_code
 
+_log = logging.getLogger(__name__)
+
 COAST_RED_LINE_ROI = (80, 100, 1120, 480)
 COASTAL_FISH_MAX_Y = 665
 
-_BEACON_THETAS = np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False, dtype=np.float32)
-_BEACON_COS = np.cos(_BEACON_THETAS)
-_BEACON_SIN = np.sin(_BEACON_THETAS)
 
 _SMOOTH_TURN_BACKOFF_S = 0.48
 _INLAND_NUDGE_COOLDOWN_S = 20.0
@@ -97,6 +107,13 @@ class CoastalOptions:
     no_catch_stop_min: int = 0  # 连续这么多分钟没钓到就停（0 = 不限）
     max_minutes: int = 0  # 最多钓这么多分钟（0 = 不限）
     auto_reset: bool = False  # 找不到海 / 太久没钓到时去一趟别人的星球再回家，从码头重新开始
+    pier_mode: str = "contour"  # contour 贴着码头外圈绕 | pose 认出码头的位置，照固定路线从内陆绕（经典 3-DOF）
+    record_harvest: bool = True  # 认鱼名和稀有度，记进 user/config/fishing_stats
+    claim_footprints: bool = False  # 开始时、每钓到一条后，右上角络米足迹有礼物就顺手领
+    footprints_time: str = ""  # 填了 HH:MM 就改成每天到点领一次
+    track_friend: bool = False  # 走丢了地图上又看不到海时，追踪 track_friend_name 走回海边
+    track_friend_name: str = "艾莎莎尼"
+    always_sprint: bool = False  # 全程按着冲刺走，弯道、码头边也不减速
     reset_code: str = ""  # 复位去哪个星球（星空码）；空着 = 从好友名单最上面往下试
 
 
@@ -130,45 +147,17 @@ class Contour2DPlan:
     arc_ahead_px: float
 
 
-def build_hud_mask(h: int, w: int) -> np.ndarray:
-    """挡住 1280x720 下不动的界面：顶栏、左上任务追踪、左下 Q/C/Enter、右下 Z/Tab。"""
-    hud = np.zeros((h, w), dtype=np.uint8)
-    hud[:90, :] = 255
-    hud[:272, :420] = 255
-    hud[272:318, :245] = 255
-    hud[615:, :215] = 255
-    hud[520:, 960:] = 255
-    return hud
-
-
-def _cast_hud_mask(h: int, w: int) -> np.ndarray:
-    hud = np.zeros((h, w), dtype=np.uint8)
-    hud[:90, :] = 255
-    hud[633:, :192] = 255
-    hud[515:, 1150:] = 255
-    return hud
-
-
-def fish_hud_mask(bgr: np.ndarray) -> np.ndarray:
-    """识鱼时挡住的界面：按钮 + 左上任务追踪的暖色字（字是叠在画面上的，字以外的水照常看）。"""
-    hud = _cast_hud_mask(*bgr.shape[:2])
-    quest = bgr[90:318, :420]
-    if quest.size:
-        hsv = cv2.cvtColor(quest, cv2.COLOR_BGR2HSV)
-        glyphs = cv2.inRange(hsv, (13, 30, 155), (45, 255, 255))
-        glyphs[182:, 245:] = 0
-        hud[90:318, :420] = cv2.dilate(glyphs, np.ones((5, 7), dtype=np.uint8))
-    return hud
-
-
-def segment_coastal_scene(bgr: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
-    """海边分割模型：返回 (海面, 木码头)，都是 0/255。模型不可用时海面全 0、码头 None。"""
-    # TODO(MaaPetit segment_open_ocean 的 OpenCV 兜底 + 跨帧 EMA 追踪)：没搬，没有模型就看不到海（启动时会先检查模型）
+def segment_coastal_scene(
+    bgr: np.ndarray, *, tracker: CoastalAdaptiveTracker | None = None
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """返回 (海面, 木码头)，都是 0/255。用海边分割模型；模型用不了就按颜色认海面，这时没有码头（None）。"""
     seg = fish_models.get_coastal_segmenter()
     res = seg.segment(bgr, ocean_thr=0.50, pier_thr=0.50)
-    if res is None:
-        return np.zeros(bgr.shape[:2], dtype=np.uint8), None
-    return res.ocean_mask, res.pier_mask
+    if res is not None:
+        if tracker is not None:
+            tracker.observe_ai_ocean(has_ocean=int(np.count_nonzero(res.ocean_mask)) >= 15000)
+        return res.ocean_mask, res.pier_mask
+    return segment_open_ocean_cv(bgr, tracker=tracker), None
 
 
 def detect_ocean_side(ocean_mask: np.ndarray) -> str | None:
@@ -525,80 +514,6 @@ def plan_coastal_contour_2d(
     )
 
 
-def has_nearby_bullseye_beacon(
-    hh: np.ndarray,
-    ss: np.ndarray,
-    vv: np.ndarray,
-    cx: float,
-    cy: float,
-    *,
-    search_radius: int = 68,
-    min_max_dist: float = 36.0,
-    dist_scale: float = 2.45,
-) -> bool:
-    """(cx, cy) 旁边有没有「寻找友邻」的青色靶心标记（◎）：白点 → 深色圈 → 亮青色外圈。
-
-    靶心旁边带一个黄色小箭头，模型会把它认成金边鱼，用这个把它去掉。
-    """
-    h, w = vv.shape[:2]
-    x0 = max(0, round(cx) - search_radius)
-    x1 = min(w, round(cx) + search_radius + 1)
-    y0 = max(0, round(cy) - search_radius)
-    y1 = min(h, round(cy) + search_radius + 1)
-    if x1 - x0 < 16 or y1 - y0 < 16:
-        return False
-    ph = hh[y0:y1, x0:x1]
-    ps = ss[y0:y1, x0:x1]
-    pv = vv[y0:y1, x0:x1]
-    dk = ((pv <= 105.0) & (ps <= 95.0)).astype(np.uint8)
-    if int(np.count_nonzero(dk)) < 25:
-        return False
-    n, _, stats, _ = cv2.connectedComponentsWithStats(dk)
-    pw, ph_h = pv.shape[1], pv.shape[0]
-    for lbl in range(1, n):
-        bx, by, bw, bh, area = (int(v) for v in stats[lbl])
-        if area < 35 or area > 480 or bw < 8 or bh < 8 or bw > 28 or bh > 28:
-            continue
-        if max(bw, bh) / max(1, min(bw, bh)) > 1.45:
-            continue
-        pcx = bx + bw * 0.5
-        pcy = by + bh * 0.5
-        pr = max(bw, bh) * 0.5
-        beacon_r = pr * 1.85
-        if math.hypot((x0 + pcx) - cx, (y0 + pcy) - cy) > max(min_max_dist, beacon_r * dist_scale):
-            continue
-        cx_i, cy_i = round(pcx), round(pcy)
-        center_v = float(np.max(pv[max(0, cy_i - 2) : min(ph_h, cy_i + 3), max(0, cx_i - 2) : min(pw, cx_i + 3)]))
-        if center_v < 155.0:
-            continue
-        rd = max(3.0, pr * 0.68)
-        rxd = np.round(pcx + rd * _BEACON_COS).astype(int)
-        ryd = np.round(pcy + rd * _BEACON_SIN).astype(int)
-        okd = (rxd >= 0) & (rxd < pw) & (ryd >= 0) & (ryd < ph_h)
-        if int(okd.sum()) < 14:
-            continue
-        if float(np.mean((pv[ryd[okd], rxd[okd]] <= 115.0) & (ps[ryd[okd], rxd[okd]] <= 105.0))) < 0.75:
-            continue
-        for sc in (1.32, 1.50):
-            rc = max(6.5, pr * sc)
-            rxc = np.round(pcx + rc * _BEACON_COS).astype(int)
-            ryc = np.round(pcy + rc * _BEACON_SIN).astype(int)
-            okc = (rxc >= 0) & (rxc < pw) & (ryc >= 0) & (ryc < ph_h)
-            if int(okc.sum()) < 14:
-                continue
-            frac = float(
-                np.mean(
-                    (ph[ryc[okc], rxc[okc]] >= 80.0)
-                    & (ph[ryc[okc], rxc[okc]] <= 108.0)
-                    & (ps[ryc[okc], rxc[okc]] >= 90.0)
-                    & (pv[ryc[okc], rxc[okc]] >= 195.0)
-                )
-            )
-            if frac >= 0.80:
-                return True
-    return False
-
-
 def detect_fish_shadows(
     bgr: np.ndarray,
     *,
@@ -607,26 +522,28 @@ def detect_fish_shadows(
     max_y: int = 575,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
     exclude_xy: tuple[float, float] | None = None,
+    tracker: CoastalAdaptiveTracker | None = None,
 ) -> list[FishShadow]:
     """找海里的鱼影（含金边鱼），按离角色由近到远排。只认海面 22 像素以内的（沙滩上的海胆、海星不算）。"""
-    # TODO(MaaPetit detect_fish_shadows 的 OpenCV 多分支兜底、CoastalAdaptiveTracker.branch_scale 在线调灵敏度)：没搬，
-    # 置信度门槛固定成分支系数 1.0 时的值（普通 0.20 / 金边 0.26）
+    tracker = tracker or CoastalAdaptiveTracker()
     h, w = bgr.shape[:2]
     if ocean_mask is not None:
         ocean = ocean_mask
     else:
-        ocean, seg_pier = segment_coastal_scene(bgr)
+        ocean, seg_pier = segment_coastal_scene(bgr, tracker=tracker)
         if pier_mask is None:
             pier_mask = seg_pier
     detector = fish_models.get_fish_detector()
-    if not detector.ready:
-        return []
     hud = fish_hud_mask(bgr)
+    if not detector.ready:
+        return detect_fish_shadows_cv(
+            bgr, ocean=ocean, hud=hud, max_y=max_y, player_xy=player_xy, tracker=tracker, exclude_xy=exclude_xy
+        )
     ocean_gate = ocean if int(np.count_nonzero(ocean)) >= 8000 else np.zeros((h, w), dtype=np.uint8)
     hits = detector.detect(
         bgr,
-        conf_fish=0.20,
-        conf_gold=0.26,
+        conf_fish=max(0.16, min(0.45, 0.20 * tracker.branch_scale("ai_fish"))),
+        conf_gold=max(0.20, min(0.55, 0.26 * tracker.branch_scale("ai_gold"))),
         min_y=65,
         max_y=max_y,
         hud_mask=hud,
@@ -916,12 +833,13 @@ def is_reachable_fish(fish: FishShadow) -> bool:
 class PatrolSprint:
     """按右下角奔跑按钮的金色光晕切换跑 / 走（按一下左 Shift）。
 
-    开跑距上次切换至少 1.8 秒；停跑只防抖 0.4 秒（遇到鱼、码头、急弯要马上停）。
+    开跑距上次切换至少 1.8 秒（全程冲刺时 0.6 秒）；停跑只防抖 0.4 秒（遇到鱼、码头、急弯要马上停）。
     同一帧画面只按一次，免得拿旧图又按一次把状态反过来。
     """
 
-    def __init__(self, ctx: FishCtx) -> None:
+    def __init__(self, ctx: FishCtx, min_interval_s: float = 1.8) -> None:
         self.ctx = ctx
+        self.min_interval_s = min_interval_s
         self.last_toggle_at = -999.0
         self.last_stop_at = -999.0
         self.last_toggled_frame: np.ndarray | None = None
@@ -930,7 +848,7 @@ class PatrolSprint:
         if frame is None or frame is self.last_toggled_frame:
             return False
         if want:
-            if (now - self.last_toggle_at) < 1.8:
+            if (now - self.last_toggle_at) < self.min_interval_s:
                 return False
         elif (now - self.last_stop_at) < 0.40:
             return False
@@ -1072,6 +990,7 @@ class CoastalFishing:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         reader: daily.TextReader | None = None,
+        stats_root: Path | None = None,
     ) -> None:
         self.options = options
         # 开地图、复位要认字；没装文字识别就没有这两样
@@ -1083,15 +1002,30 @@ class CoastalFishing:
         self.io = io
         self.ctx = FishCtx(io, should_stop, log, find_text, sleep, clock)
         self.reticle = ReticleVision()
-        self.tracker = AimTracker()
+        self.tracker = CoastalAdaptiveTracker()
         self.strategy = resolve_cast_strategy(options.cast_strategy)
         self.limits = PatrolLimits(options.no_catch_stop_min, options.max_minutes)
         self.range_retry: RouteRecast | None = None  # 够不着的那条鱼：沿岸走近一点再补抛一次
+        self.unified_pier = options.pier_mode != "pose"
+        from betterpp.pier_bypass import PierBypass  # 它也 import 本模块
+
+        self.pier_bypass = PierBypass(self)
+        self.watch = CoastalWatch(
+            self.ctx,
+            reader,
+            auto_eat=options.auto_eat,
+            record_harvest=options.record_harvest,
+            footprints=options.claim_footprints,
+            footprints_time=options.footprints_time,
+            stats_root=stats_root,
+        )
+        self.escaped = 0
+        self.misses = 0
         self.contour_pier_active = False  # 正在贴着码头外圈绕
         self.contour_pier_seen_beside = False
         self.last_pier_mask: np.ndarray | None = None
         self.pier_mask_hold_ticks = 0
-        self.sprint = PatrolSprint(self.ctx)
+        self.sprint = PatrolSprint(self.ctx, 0.6 if options.always_sprint else 1.8)
         self.stop_reason = ""
         self.casts = 0
         self.catches = 0
@@ -1105,6 +1039,7 @@ class CoastalFishing:
         self.reel_timeout = max(15.0, min(60.0, float(options.reel_timeout_s)))
         self.last_turnaround_found_coast = True
         self.walking = False
+        self.eat_attempts = 0  # 这条鱼已经为它吃过几次
         # 巡逻状态（_run 开头重置）
         self.walk_time = 0.0
         self.stall_ticks = 0
@@ -1133,15 +1068,21 @@ class CoastalFishing:
             extra += f"，复位 {self.resets} 次"
         if self.eats:
             extra += f"，吃了 {self.eats} 次东西"
+        more = self.watch.summary(self.catches)
+        if more:
+            extra += f"；{more}"
         return f"钓到 {self.catches} 条{gold}，抛了 {self.casts} 竿{extra}"
 
     def run(self) -> None:
+        stopped = False
         try:
             self._run()
         except (Stopped, daily.Stopped):
             self.stop_reason = ""
+            stopped = True
         finally:
             self.walking = False
+            self.watch.finish_stats(stopped=stopped, reason=self.stop_reason, **self._counts())
             try:
                 self.ctx.release_keys()
                 self.io.left_up()
@@ -1149,6 +1090,34 @@ class CoastalFishing:
                 self.io.release_all()
 
     # ------------------------------------------------------------ 小工具
+
+    def _counts(self) -> dict[str, int]:
+        return {
+            "casts": self.casts,
+            "catches": self.catches,
+            "gold_catches": self.gold_catches,
+            "eats": self.eats,
+            "escaped": self.escaped,
+            "timeouts": self.misses,
+        }
+
+    def _release_all(self) -> None:
+        self._stop_walking()
+        self.ctx.release_keys()
+
+    def _claim_footprints(self) -> bool:
+        if not self.watch.claim_footprints(self._release_all):
+            return False
+        self.ctx.pitch_to_top_down(steps=3, dy_step=160)
+        self.prev_motion_frame = None
+        self.stall_grace_until = self.ctx.clock() + 2.5
+        return True
+
+    def _after_popup(self, grace_s: float = 2.5) -> None:
+        """弹窗关掉以后：镜头压回去，卡住计数清掉。"""
+        self.ctx.pitch_to_top_down(steps=2, dy_step=160)
+        self._reset_patrol_state()
+        self.stall_grace_until = self.ctx.clock() + grace_s
 
     def _stop(self, reason: str) -> None:
         self.stop_reason = reason
@@ -1176,10 +1145,14 @@ class CoastalFishing:
         return False
 
     def _segment(self, frame: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
-        return segment_coastal_scene(frame)
+        return segment_coastal_scene(frame, tracker=self.tracker)
 
     def _retry_candidates(self, frame: np.ndarray) -> list[FishShadow]:
-        return [f for f in detect_fish_shadows(frame, max_y=COASTAL_FISH_MAX_Y) if is_reachable_fish(f)]
+        return [
+            f
+            for f in detect_fish_shadows(frame, max_y=COASTAL_FISH_MAX_Y, tracker=self.tracker)
+            if is_reachable_fish(f)
+        ]
 
     def walk_guarded(
         self,
@@ -1738,7 +1711,7 @@ class CoastalFishing:
         f1 = select_fish_shadows(
             [
                 f
-                for f in detect_fish_shadows(frame1, max_y=COASTAL_FISH_MAX_Y)
+                for f in detect_fish_shadows(frame1, max_y=COASTAL_FISH_MAX_Y, tracker=self.tracker)
                 if 125.0 <= f.cy <= COASTAL_FISH_MAX_Y and f.dist_to_player <= 520.0
             ],
             self.target_quality,
@@ -1752,7 +1725,11 @@ class CoastalFishing:
             ctx.wait(0.12 if attempt == 0 else 0.10)
             frame2 = ctx.capture()
             f2 = select_fish_shadows(
-                [f for f in detect_fish_shadows(frame2, max_y=COASTAL_FISH_MAX_Y) if is_reachable_fish(f)],
+                [
+                    f
+                    for f in detect_fish_shadows(frame2, max_y=COASTAL_FISH_MAX_Y, tracker=self.tracker)
+                    if is_reachable_fish(f)
+                ],
                 self.target_quality,
             )
             verified = match_fish_shadow(f2, (first.cx, first.cy), max_distance=150.0, is_gold=first.is_gold)
@@ -1761,6 +1738,10 @@ class CoastalFishing:
         ctx.camera(-yaw_dx, 0)
         ctx.wait(0.08)
         return (None, 0)
+
+    def _note_tuning(self, note: str | None) -> None:
+        if note:
+            _log.info("%s", note)
 
     def _escape_check(self, drop_xy: tuple[int, int] | None) -> Callable[[np.ndarray, float], bool]:
         """等咬钩 7.5 秒以后，每 0.45 秒看一次落点 185 像素内还有没有鱼影，连续 3 次没有 = 鱼游走了。"""
@@ -1777,7 +1758,7 @@ class CoastalFishing:
             dx0, dy0 = drop_xy
             nearby = [
                 f
-                for f in detect_fish_shadows(frame, ocean_mask=ocean, max_y=COASTAL_FISH_MAX_Y)
+                for f in detect_fish_shadows(frame, ocean_mask=ocean, max_y=COASTAL_FISH_MAX_Y, tracker=self.tracker)
                 if math.hypot(f.cx - dx0, f.cy - dy0) <= 185.0
             ]
             if nearby:
@@ -1795,28 +1776,32 @@ class CoastalFishing:
         def detect(frame: np.ndarray, exclude: tuple[float, float] | None) -> list[FishShadow]:
             if "ocean" not in cache:
                 cache["ocean"] = self._segment(frame)[0]
-            return detect_fish_shadows(frame, ocean_mask=cache["ocean"], max_y=COASTAL_FISH_MAX_Y, exclude_xy=exclude)
+            return detect_fish_shadows(
+                frame, ocean_mask=cache["ocean"], max_y=COASTAL_FISH_MAX_Y, exclude_xy=exclude, tracker=self.tracker
+            )
 
         return detect
 
     def _recover_stamina(self, frame: np.ndarray | None) -> bool:
         """抛竿时没力气了：开了自动吃东西就吃，吃完返回 True；不能吃 / 吃了也没用返回 False（并写好停止原因）。"""
-        # TODO(MaaPetit FoodVision 饥饿值识别 / _try_fallback_eat 的「还不是很饿」确认框)：BetterPP 没有右下角饥饿值识别，
-        # 只看「没有力气」提示
-        del frame
-        if not self.options.auto_eat:
-            self._stop("没有力气了，没开自动吃东西，停下")
+        res = self.watch.eat_now(
+            frame if frame is not None else self.ctx.capture(), self.eat_attempts, self._release_all
+        )
+        self.eat_attempts += 1
+        self.ctx.check()
+        if isinstance(res, StaminaExhausted):
+            self._stop(f"没有力气了，{res.stop_reason}，停下")
             return False
-        if self.ctx.eat():
-            self.eats += 1
-            return True
-        self._stop("没有力气了，吃东西也没恢复（快捷栏里有食物吗？），停下")
-        return False
+        self.eats += max(1, res.eats_added)
+        return True
 
     def _fish_at(self, ocean_side: str, best_fish: FishShadow) -> str:
         """确认 → 瞄准 → 抛竿 → 拉线（一条鱼最多原地补抛一次）。返回 stop / target_lost / cancelled:原因 / caught / escaped / miss。"""
         ctx = self.ctx
         verified, verify_yaw = self.verify_fish_multi_angle(ocean_side, best_fish)
+        self._note_tuning(
+            self.tracker.record_verify_result(verified=verified is not None, candidate=best_fish, now=ctx.clock())
+        )
         if verified is None:
             ctx.log_every("verify-miss", "换个角度没再看到那条鱼（可能是水面反光或游走了），接着沿岸走", 10.0)
             self.skip_fish_until = ctx.clock() + 0.55
@@ -1833,7 +1818,9 @@ class CoastalFishing:
             f"确认了{gold_tag}鱼影（{int(best_fish.cx)},{int(best_fish.cy)}，面积 {best_fish.area_px}），开始瞄准抛竿"
         )
         recast_used = retrying_range
+        self.eat_attempts = 0
         outcome = "miss"
+        caught = CastOutcome("miss")
         aim_cancel_reason: str | None = None
         cast_was_gold = best_fish.is_gold
         flick = self.strategy.direct_first_move
@@ -1855,6 +1842,7 @@ class CoastalFishing:
             )
             if flick:
                 self.tracker.finish_flick(ctx, aim_res)
+            self._note_tuning(self.tracker.record_aim_outcome(aim_res, candidate=best_fish, now=ctx.clock()))
             recovery_frame: np.ndarray | None = aim_res.frame
             if aim_res.status == "hit_cast":
                 cast_was_gold = aim_res.target_is_gold
@@ -1865,7 +1853,9 @@ class CoastalFishing:
                     cast_idx=self.casts + 1,
                     red_roi=COAST_RED_LINE_ROI,
                     escape_check=self._escape_check(aim_res.drop_xy),
+                    watch=self.watch,
                 )
+                caught = res
                 outcome, recovery_frame = res.outcome, res.frame
             else:
                 outcome = aim_res.status
@@ -1895,6 +1885,11 @@ class CoastalFishing:
             if refreshed is None:
                 break
             recast_used = True
+            if outcome == "escaped":
+                self.escaped += 1
+            else:
+                self.misses += 1
+            self.watch.note_cast(CastOutcome(outcome), **self._counts())
             ctx.log(f"第 {self.casts} 竿收竿后附近还有鱼影，原地补抛")
             best_fish = refreshed[0]
 
@@ -1927,9 +1922,12 @@ class CoastalFishing:
             if cast_was_gold:
                 self.gold_catches += 1
         elif outcome == "escaped":
+            self.escaped += 1
             self.skip_fish_until = ctx.clock() + 0.45  # 鱼游走了：还在附近的话很快再瞄
         else:
+            self.misses += 1
             self.skip_fish_until = ctx.clock() + 1.8
+        self.watch.note_cast(caught, **self._counts())
         if self._target_reached():
             return "stop"
         ctx.wait(0.45)
@@ -1937,7 +1935,8 @@ class CoastalFishing:
             ctx.camera(-verify_yaw, 0)
             ctx.wait(0.08)
         ctx.pitch_to_top_down(steps=3, dy_step=160)
-        # TODO(MaaPetit maybe_claim_hud_footprints)：钓到以后顺手领足迹，没搬
+        if outcome == "caught":
+            self._claim_footprints()
         self.stall_grace_until = ctx.clock() + 2.5
         return outcome
 
@@ -1996,6 +1995,8 @@ class CoastalFishing:
             segment_fn=lambda f: self._segment(f)[0],
             surf_fn=extend_ocean_with_surf,
             side_fn=detect_ocean_side,
+            nav=self.watch.runtime if self.options.track_friend else None,
+            target_npc=self.options.track_friend_name.strip() or "艾莎莎尼",
         )
         self.player_name = name or self.player_name
         return side if ok else None
@@ -2193,6 +2194,17 @@ class CoastalFishing:
                 return new_side
         return self._do_turnaround(ocean_side, streak_updated=True)
 
+    def _bypass_inland(self, ocean_side: str, near_feet_px: int, frame: np.ndarray, ocean: np.ndarray) -> bool:
+        """不贴码头外圈，从内陆绕过去；绕过去了就清掉卡住计数接着走。"""
+        self._stop_walking()
+        if not self.pier_bypass.run(ocean_side, near_feet_px=near_feet_px, init_frame=frame, init_ocean=ocean):
+            return False
+        self.pier_bypasses += 1
+        self._reset_patrol_state()
+        self.stall_grace_until = self.ctx.clock() + 2.2
+        self.ctx.log("绕过码头回到岸边了，接着同方向走")
+        return True
+
     def _reset_contour_pier(self) -> None:
         self.contour_pier_active = False
         self.contour_pier_seen_beside = False
@@ -2225,8 +2237,7 @@ class CoastalFishing:
         ctx = self.ctx
         problem = fish_models.models_ready()
         if problem:
-            self._stop(f"海边巡逻钓鱼用不了：{problem}")
-            return None
+            ctx.log(f"{problem}；先用颜色识别找海和鱼影，没有 AI 模型准，也认不出码头")
         if not ctx.fish.ready:
             self._stop("缺少咬钩图标模板（assets/fishing/bite_icon.png），没法开始")
             return None
@@ -2242,7 +2253,7 @@ class CoastalFishing:
         quality = {"gold_only": "，只钓金边鱼", "gold_priority": "，优先钓金边鱼"}.get(self.target_quality, "")
         target = f"钓 {self.options.max_catches} 条" if self.options.max_catches > 0 else "不限条数"
         ctx.log(f"开始海边巡逻钓鱼（{target}{quality}{'，没力气自动吃东西' if self.options.auto_eat else ''}）")
-        if not self._ready_to_walk():
+        if not self._ready_to_walk(first=True):
             self.stop_reason = "手上不是鱼竿，切换失败"
             return None
         ocean_side = self._find_coast()
@@ -2260,12 +2271,17 @@ class CoastalFishing:
         ctx.log(f"镜头压到最俯视了，海在画面{'左侧' if ocean_side == 'left' else '右侧'}，开始沿海岸走")
         return ocean_side
 
-    def _ready_to_walk(self) -> bool:
-        """拿好鱼竿、镜头压到最俯视。"""
+    def _ready_to_walk(self, *, first: bool = False) -> bool:
+        """拿好鱼竿、镜头压到最俯视。first = 刚开始：先把挡着的弹窗关掉、顺手领足迹。"""
+        if first:
+            frame = self.ctx.capture()
+            if not self.ctx.is_idle_hud(frame) or self.watch.popup_cue(frame):
+                self.watch.dismiss_popup(frame)
         if not self.ctx.ensure_rod_equipped():
             return False
+        if first:
+            self.watch.claim_footprints(self._release_all)
         self.ctx.pitch_to_top_down(steps=12, dy_step=240)
-        # TODO(MaaPetit dismiss_fishing_blocking_popup)：开局有好友总结弹窗就先关掉，没搬
         return True
 
     def _find_coast(self, *, after_pier: bool = False) -> str | None:
@@ -2319,6 +2335,8 @@ class CoastalFishing:
         last_err_x = 0.0
         contour_bump_boost_until = 0.0
         retract_attempts = 0
+        bubble_streak = 0
+        hidden_streak = 0
         pier_seen_ticks = 0
         pier_bypass_cooldown_until = 0.0
         contour_pier_started_at = 0.0
@@ -2353,19 +2371,36 @@ class CoastalFishing:
                     break
 
             # 2. 「钓到了！」之类的气泡还在：按空格关掉
-            # TODO(MaaPetit dismiss_overeat_confirm)：「还不是很饿」确认框没搬
             if ctx.catch_bubble(frame):
                 self._stop_walking()
+                if self.watch.dismiss_overeat(frame):
+                    bubble_streak = 0
+                    self.prev_motion_frame = None
+                    self.stall_grace_until = ctx.clock() + 2.0
+                    continue
+                bubble_streak += 1
+                if bubble_streak >= 3 and self.watch.dismiss_popup(frame)[0]:
+                    bubble_streak = 0
+                    self._after_popup()
+                    continue
                 ctx.io.press_key(VK_SPACE)
                 ctx.wait(0.45)
                 self.prev_motion_frame = None
                 continue
 
-            # TODO(MaaPetit detect_incoming_call_popup)：右上角「友邻来电」自动挂断，没搬
+            bubble_streak = 0
+
+            call_xy = self.watch.incoming_call(frame)
+            if call_xy is not None:
+                self._stop_walking()
+                self.watch.hang_up(call_xy)
+                self._after_popup(2.0)
+                continue
 
             # 3. 没力气了
             if ctx.stamina_toast(frame):
                 self._stop_walking()
+                self.eat_attempts = 0
                 if not self._recover_stamina(frame):
                     break
                 self.prev_motion_frame = None
@@ -2379,19 +2414,49 @@ class CoastalFishing:
                 continue
 
             # 4. 右下角不是空闲的鱼竿：可能线还在水里，确认后收竿
-            if not ctx.is_idle_hud(frame):
+            popup_hint = self.watch.popup_cue(frame)
+            if popup_hint or not ctx.is_idle_hud(frame):
                 self.sprint.sync(frame, now, want=False)
                 self._stop_walking()
                 ctx.wait(0.22)
                 rechk = ctx.capture()
-                # TODO(MaaPetit dismiss_fishing_blocking_popup / _dismiss_stuck_map_overlay)：月卡、好友总结、地图界面挡住时
-                # 先关掉，没搬
-                if ctx.catch_bubble(rechk) or ctx.is_idle_hud(rechk):
+                if self.watch.close_stuck_map(rechk):
+                    hidden_streak = 0
+                    self._reset_patrol_state()
+                    fish_confirm_streak = 0
+                    self.stall_grace_until = ctx.clock() + 2.0
+                    continue
+                if ctx.catch_bubble(rechk):
+                    continue
+                idle = ctx.is_idle_hud(rechk)
+                popup_hint = popup_hint or self.watch.popup_cue(rechk)
+                if not idle or popup_hint:
+                    cleared, rechk = self.watch.dismiss_popup(rechk, defer_card=True)
+                    if cleared:
+                        hidden_streak = retract_attempts = fish_confirm_streak = 0
+                        self._after_popup()
+                        continue
+                    if popup_hint:
+                        self.watch.popup_missed()
+                    idle = ctx.is_idle_hud(rechk)
+                if idle:
+                    hidden_streak = 0
                     continue
                 if not ctx.is_cast_line_active(rechk):
+                    hidden_streak += 1
+                    if hidden_streak == 12 and self.watch.can_read:
+                        if not self.watch.recover_unknown(rechk):
+                            self._stop("画面一直被不认识的界面挡着，没法接着走，停下")
+                            break
+                        hidden_streak = 0
+                        self.prev_motion_frame = None
+                        self.stall_grace_until = ctx.clock() + 2.5
+                        ctx.log("界面恢复了，接着走")
+                        continue
                     ctx.log_every("hud-busy", "右下角工具栏暂时认不出来（可能在播动画或被界面挡住），等一下")
                     ctx.wait(0.25)
                     continue
+                hidden_streak = 0
                 retract_attempts += 1
                 ctx.log("鱼线还在水里，先收竿再接着走")
                 if ctx.retract_cast_and_wait(timeout_s=2.6, retries=1):
@@ -2404,6 +2469,33 @@ class CoastalFishing:
                 fish_confirm_streak = 0
                 continue
             retract_attempts = 0
+            hidden_streak = 0
+
+            # 4.2 右下角饥饿条到 0 了：不等抛竿失败，先吃
+            hunger = self.watch.ensure_stamina(frame, self._release_all)
+            ctx.check()  # 吃到一半按了停止
+            if isinstance(hunger, StaminaExhausted):
+                self._stop_walking()
+                self._stop(f"饿到 0 了，{hunger.stop_reason}，停下")
+                break
+            if hunger.eats_added > 0:
+                self.eats += hunger.eats_added
+                self._reset_patrol_state()
+                self.stall_grace_until = ctx.clock() + 3.2
+                settle_until = ctx.clock() + 1.8
+                while ctx.clock() < settle_until and not ctx.is_idle_hud(ctx.capture()):
+                    ctx.wait(0.15)
+                continue
+            if hunger.released:
+                self.walking = False
+
+            # 4.5 定时领足迹到点了（不打断绕码头）
+            if not self.contour_pier_active and self.watch.footprints_due():
+                self.sprint.sync(frame, now, want=False)
+                self._stop_walking()
+                if self._claim_footprints():
+                    last_loop_at = last_pitch_keep_at = ctx.clock()
+                    continue
 
             # 5. 每 6 秒把镜头往下压一点（不停步）
             if now - last_pitch_keep_at >= 6.0:
@@ -2414,7 +2506,9 @@ class CoastalFishing:
 
             # 6. 找能抛到的鱼影
             raw_fishes = (
-                detect_fish_shadows(frame, ocean_mask=ocean, pier_mask=pier_mask, max_y=COASTAL_FISH_MAX_Y)
+                detect_fish_shadows(
+                    frame, ocean_mask=ocean, pier_mask=pier_mask, max_y=COASTAL_FISH_MAX_Y, tracker=self.tracker
+                )
                 if now >= self.skip_fish_until
                 else []
             )
@@ -2463,18 +2557,26 @@ class CoastalFishing:
             # 7. 沿岸转向：浪花也算海（只给转向用，识鱼还是用严格的深海）
             steer_ocean = extend_ocean_with_surf(frame, ocean, pier_mask=pier_mask)
             coast = analyze_coastline(steer_ocean, ocean_side, desired_offset_px=self.desired_offset_px)
+            self._note_tuning(
+                self.tracker.record_patrol_tick(
+                    now,
+                    ocean_ratio=coast.ocean_ratio,
+                    had_candidates=bool(raw_fishes) or now < self.skip_fish_until,
+                )
+            )
             if (now - self.last_fish_seen_at) >= 45.0 and (now - self.last_no_fish_hint_at) >= 60.0:
                 self.last_no_fish_hint_at = now
+                tag = self.tracker.diagnostic_tag()
                 ctx.log(
                     f"沿海岸走了 {int(now - self.last_fish_seen_at)} 秒还没确认到能钓的鱼影"
                     f"（现在海面占 {coast.ocean_ratio * 100:.0f}%）；附近明明有鱼却走过的话，"
-                    "确认关了 HDR / 画面滤镜、视角拉远、人在海边沙滩上"
+                    "确认关了 HDR / 画面滤镜、视角拉远、人在海边沙滩上" + (f"（{tag}）" if tag else "")
                 )
 
             # 7.5 前面有木码头：把胀大一圈的码头并进等高线，和沿岸一样贴着它的外圈绕过去
             pier_state = fish_models.analyze_pier_obstacle(pier_mask)
             pier_visible = pier_state.pier_top_y is not None
-            if feet_on_pier_ratio(pier_mask) >= 0.55:
+            if self.unified_pier and feet_on_pier_ratio(pier_mask) >= 0.55:
                 # 已经踩上码头的木板了：先直着退下来
                 self.sprint.sync(frame, now, want=False)
                 self._stop_walking()
@@ -2493,7 +2595,22 @@ class CoastalFishing:
                 self.stall_grace_until = ctx.clock() + 1.2
                 continue
             deck_backoff_streak = 0
-            if not self.contour_pier_active and pier_state.detected and now >= pier_bypass_cooldown_until:
+            if not self.unified_pier and pier_state.detected and now >= pier_bypass_cooldown_until:
+                self.sprint.sync(frame, now, want=False)
+                pier_seen_ticks += 1
+                if pier_seen_ticks >= 2:
+                    pier_seen_ticks = 0
+                    ctx.log("前面有木码头，从内陆绕过去")
+                    bypassed = self._bypass_inland(ocean_side, pier_state.near_feet_px, frame, ocean)
+                    pier_bypass_cooldown_until = ctx.clock() + 10.0
+                    if not bypassed:
+                        ctx.log("从内陆没绕过去，掉头")
+                        new_side = self._do_turnaround(ocean_side)
+                        if new_side is None:
+                            break
+                        ocean_side = new_side
+                    continue
+            elif not self.contour_pier_active and pier_state.detected and now >= pier_bypass_cooldown_until:
                 pier_seen_ticks += 1
                 if pier_seen_ticks >= 2:
                     pier_seen_ticks = 0
@@ -2512,17 +2629,17 @@ class CoastalFishing:
             elif self.contour_pier_active and self.pier_mask_hold_ticks > 0:
                 self.pier_mask_hold_ticks -= 1  # 偶尔一两帧没认出码头：先用上一帧的，免得切进台阶里
                 steer_pier = self.last_pier_mask
-            has_pier = steer_pier is not None
+            has_pier = self.unified_pier and steer_pier is not None
 
             contour_offset_px = max(55.0, self.desired_offset_px) + (65.0 if now < contour_bump_boost_until else 0.0)
             plan = (
                 plan_coastal_contour_2d(
                     steer_ocean,
                     ocean_side,
-                    pier_mask=steer_pier,
+                    pier_mask=steer_pier if self.unified_pier else pier_mask,
                     desired_offset_px=contour_offset_px,
-                    pier_extra_pad_px=52.0,
-                    allow_pier_only=True,
+                    pier_extra_pad_px=52.0 if self.unified_pier else 16.0,
+                    allow_pier_only=self.unified_pier,
                     lookahead_px=135.0 if has_pier else 165.0,
                 )
                 if coast.ocean_ratio >= 0.03 or has_pier
@@ -2695,7 +2812,9 @@ class CoastalFishing:
                 currently_sprinting=is_sprinting(frame),
                 straight_patrol_ticks=straight_patrol_ticks,
             )
-            self.sprint.sync(frame, now, want=want_sprint)
+            if self.options.always_sprint:
+                want_sprint = not castable and fish_confirm_streak == 0 and self.stall_ticks == 0
+            self.sprint.sync(frame, now, want=want_sprint and self.range_retry is None)
 
             # 9. 卡住判断：岸上景物 0.4 秒一比，连续 5 次几乎没动 = 卡住
             # 另外每走 0.65 秒记一次岸上地标，走了 1.8 秒以上地标却没往后退也算卡住（沿栏杆斜滑、左右来回摆）
@@ -2724,9 +2843,16 @@ class CoastalFishing:
 
             if trigger_turnaround:
                 self.sprint.sync(frame, now, want=False)
-                if self.contour_pier_active or pier_state.detected:
+                if self.unified_pier and (self.contour_pier_active or pier_state.detected):
                     self._reset_contour_pier()
                     pier_bypass_cooldown_until = ctx.clock() + 10.0
+                elif not self.unified_pier and pier_state.detected and now >= pier_bypass_cooldown_until:
+                    self._stop_walking()
+                    ctx.log("贴着岸走被码头挡住了，从内陆绕过去")
+                    bypassed = self._bypass_inland(ocean_side, pier_state.near_feet_px, frame, ocean)
+                    pier_bypass_cooldown_until = ctx.clock() + 10.0
+                    if bypassed:
+                        continue
                 stages, min_ocean = select_inland_nudge_budget(
                     quick_stall_streak=self.quick_stall_streak,
                     ocean_ratio=coast.ocean_ratio,
