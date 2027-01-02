@@ -201,7 +201,7 @@ def test_patrol_runs_and_stops(monkeypatch: pytest.MonkeyPatch) -> None:
     assert engine.status.patrol == "coastal" and logs[-1] == "开始海岸巡逻钓鱼"
     made[0].started.wait(2)
     engine._begin_daily()
-    assert engine._daily is None and logs[-1] == "正在巡逻钓鱼，先停下再跑每日一条龙"
+    assert engine._daily is None and logs[-1] == "正在海岸巡逻钓鱼，先停下再跑每日一条龙"
     engine.toggle_patrol("bazaar")  # 正在跑：哪种热键都是停下
     wait_until(lambda: finished(engine._patrol_thread))
     engine._check_patrol()
@@ -296,9 +296,9 @@ def test_daily_jobs_use_their_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     jobs = engine._daily_jobs()
     assert jobs["cook"]().max_times == 3 and jobs["buy_anchor"]().count == 4 and jobs["tea"]().count == 5
     assert jobs["fish"]().config is cfg.fish
-    for key in ("coastal", "bazaar_fish", "pond"):
+    for key in ("coastal", "bazaar_fish", "pond", "gift"):
         jobs[key]()
-    assert modes == ["coastal", "bazaar", "pond"]
+    assert modes == ["coastal", "bazaar", "pond", "gift"]
     claims = {"mail", "events", "footprint", "encyclopedia", "bazaar", "redeem", "close_game"}
     assert set(jobs) | claims == set(TASKS)  # 每个任务都有人做
 

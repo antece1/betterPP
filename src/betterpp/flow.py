@@ -28,6 +28,11 @@ TASKS: dict[str, TaskInfo] = {
         "星空街市每日交游", "星空街市每日交游", "要已经站在星空街市里（还不会自己走过去）：打开街市导览领每日交游"
     ),
     "redeem": TaskInfo("兑换码", "兑换码", "手机 → 设置 → 账号 → 前往兑换，一个个试；用过的、失效的记下来下次不再试"),
+    "gift": TaskInfo(
+        "去好友家放礼物",
+        "去好友家放礼物（测试）",
+        "在大世界里：拜访好友，在赠礼台放友情惊喜礼盒，送完回家。人会换地方，要站好位置的任务（比如钓鱼）排在后面要留意",
+    ),
     "coastal": TaskInfo("海岸巡逻钓鱼", "海岸巡逻钓鱼", "要站在海边沙滩上：沿海岸线走着找鱼影钓，停下来以后再做下一项"),
     "bazaar_fish": TaskInfo(
         "星空街市绕桥钓鱼", "星空街市绕桥钓鱼", "要站在星空街市拱桥附近：在四个桥角之间来回钓，停下来以后再做下一项"
@@ -55,6 +60,7 @@ PRESETS: list[tuple[str, tuple[tuple[str, bool], ...]]] = [
             ("encyclopedia", True),
             ("bazaar", False),
             ("redeem", False),
+            ("gift", False),
             ("close_game", False),
         ),
     ),
@@ -96,6 +102,7 @@ def preset(name: str) -> Flow:
 class FlowsConfig:
     items: list[Flow] = field(default_factory=lambda: [preset(name) for name, _ in PRESETS[:3]])
     current: int = 0
+    gift_added: bool = True  # 已经把「去好友家放礼物」补进以前存的流程了（只补一次，去掉了不再加回来）
 
     @property
     def flow(self) -> Flow:
@@ -110,6 +117,16 @@ class FlowsConfig:
         while f"{name} {n}" in used:
             n += 1
         return f"{name} {n}"
+
+
+def _add_gift(items: list[Flow]) -> None:
+    """以前存的「日常领奖」里补上送礼，不勾。插在一直做不停的任务和关游戏前面，不然轮不到它。"""
+    flow = next((f for f in items if f.name == PRESETS[0][0]), None)
+    if flow is None or flow.find("gift") is not None:
+        return
+    late = (*ENDLESS, "close_game")
+    at = next((i for i, t in enumerate(flow.tasks) if t.key in late), len(flow.tasks))
+    flow.tasks.insert(at, FlowTask("gift", False))
 
 
 def load_flows(raw: object, old_daily: object) -> FlowsConfig:
@@ -130,6 +147,8 @@ def load_flows(raw: object, old_daily: object) -> FlowsConfig:
             flow.time = f["time"]
         items.append(flow)
     if items:
+        if isinstance(raw, dict) and raw.get("gift_added") is not True:
+            _add_gift(items)
         current = raw.get("current") if isinstance(raw, dict) else 0
         valid = isinstance(current, int) and not isinstance(current, bool) and 0 <= current < len(items)
         return FlowsConfig(items, current if valid else 0)

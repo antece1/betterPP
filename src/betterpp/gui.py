@@ -87,7 +87,9 @@ from betterpp.config import (
 )
 from betterpp.engine import Engine
 from betterpp.flow_gui import FlowPanel
+from betterpp.friend_gift import pick_targets
 from betterpp.game_start import GAME_EXE, find_game_exe
+from betterpp.gift_gui import pick_friends
 from betterpp.logfile import LOG_DIR, LogFile, stamp
 from betterpp.music import INSTRUMENTS, Song, all_songs, is_accompaniment, songs_dir, sorted_songs
 from betterpp.ocr import ocr_available
@@ -125,6 +127,7 @@ HOTKEY_ACTIONS = [
     ("fish_coastal", "海岸巡逻钓鱼", "站在海边沙滩上：沿海岸线走着找鱼影钓；正在跑时再按一次停下"),
     ("fish_bazaar", "星空街市绕桥钓鱼", "站在星空街市拱桥附近：在四个桥角之间来回钓；正在跑时再按一次停下"),
     ("fish_pond", "鱼塘巡逻钓鱼", "站在鱼塘边的白线上：沿白线走着找鱼影钓；正在跑时再按一次停下"),
+    ("friend_gift", "去好友家放礼物（测试）", "在大世界里：拜访好友，在赠礼台放友情惊喜礼盒；正在送时再按一次停下"),
     ("daily", "每日一条龙", "跑「每日一条龙」页上选着的那套流程；正在跑时再按一次停下"),
     ("buy_anchor", "快速购买星锚", "在售货柜旁边打开「洛米电视购」买星锚；正在买时再按一次停下"),
     ("collect_all", "一键领取（测试）", "一直点看得到的礼物角标，点完按 Esc 退回手机菜单；正在领时再按一次停下"),
@@ -565,6 +568,59 @@ class App(FluentWindow):
         )
         game.addSettingCard(self.visit_card)
 
+        gift = self.config.gift
+        self.gift_card = ExpandGroupSettingCard(
+            FIF.PEOPLE,
+            "去好友家放礼物（测试）",
+            "手机 → 友呼 → 拜访星球，走到赠礼台放友情惊喜礼盒。今天送过的不再去",
+        )
+        self.gift_btn = PushButton(FIF.PLAY, "去送礼")
+        self.gift_btn.setMinimumWidth(150)
+        self.gift_btn.clicked.connect(lambda: self._patrol("gift"))
+        self.gift_card.addWidget(self.gift_btn)
+        self.gift_max = _SpinBox()
+        self.gift_max.setRange(1, 75)
+        self.gift_max.setValue(gift.max_friends)
+        self.gift_max.valueChanged.connect(self._save_gift)
+        self.gift_card.addGroup(
+            FIF.PEOPLE, "一次送几位", "每位用掉一个友情惊喜礼盒。指定了好友就不看这个，指定几位送几位", self.gift_max
+        )
+        self.gift_names = LineEdit()
+        self.gift_names.setMinimumWidth(260)
+        self.gift_names.setPlaceholderText("比如 1，2，3 或者名字；空着 = 从最上面开始")
+        self.gift_names.setText(gift.names)
+        self.gift_names.editingFinished.connect(self._save_gift)
+        self.gift_card.addGroup(
+            FIF.TAG, "只送指定的好友", "填名单上第几位或者名字，用逗号隔开；也可以在下面打勾选", self.gift_names
+        )
+        picker = QWidget()
+        picker_row = QHBoxLayout(picker)
+        picker_row.setContentsMargins(0, 0, 0, 0)
+        self.gift_scan_btn = PushButton(FIF.PLAY, "识别名单")
+        self.gift_scan_btn.clicked.connect(lambda: self._patrol("gift_scan"))
+        self.gift_pick_btn = PushButton(FIF.PEOPLE, "选好友")
+        self.gift_pick_btn.clicked.connect(self._pick_gift_friends)
+        picker_row.addWidget(self.gift_scan_btn)
+        picker_row.addWidget(self.gift_pick_btn)
+        self.gift_card.addGroup(
+            FIF.SEARCH, "识别好友名字", "在大世界里点「识别名单」，读完好友列表再点「选好友」打勾", picker
+        )
+        self.gift_route = LineEdit()
+        self.gift_route.setMinimumWidth(260)
+        self.gift_route.setPlaceholderText("比如 W0.6 A2")
+        self.gift_route.setText(gift.route)
+        self.gift_route.editingFinished.connect(self._save_gift)
+        self.gift_card.addGroup(
+            FIF.ROTATE,
+            "走到赠礼台的路线",
+            "到码头先拉高视角再走。W0.6 A2 = 按住 W 0.6 秒，再按住 A 2 秒；没走到会自己转着找",
+            self.gift_route,
+        )
+        self.gift_home = _switch(gift.return_home)
+        self.gift_home.checkedChanged.connect(self._save_gift)
+        self.gift_card.addGroup(FIF.HOME, "送完回家", "全部送完以后点「回家」", self.gift_home)
+        game.addSettingCard(self.gift_card)
+
         self.collect_card = SettingCard(
             FIF.HEART,
             "一键领取（测试）",
@@ -641,6 +697,7 @@ class App(FluentWindow):
             "mail": [self.daily_delete_mail],
             "redeem": [self.daily_builtin_codes, codes_card],
             "footprint": [link("等待间隔", "和单独领取时共用", "启动")],
+            "gift": [link("送给谁、送几位", "和单独送礼时共用", "启动")],
             "coastal": [link("钓几条、钓多久", "和单独钓鱼时共用", "钓鱼")],
             "bazaar_fish": [link("钓几条、钓多久", "和单独钓鱼时共用", "钓鱼")],
             "pond": [link("钓几条、钓多久", "和单独钓鱼时共用", "钓鱼")],
@@ -1645,6 +1702,24 @@ class App(FluentWindow):
         self.config.visit.auto = bool(self.visit_auto.isChecked())
         self._save()
 
+    def _pick_gift_friends(self) -> None:
+        g = self.config.gift
+        if not g.known:
+            self.engine.log("还没有好友名单：先点「识别名单」")
+            return
+        chosen = pick_friends(list(g.known), pick_targets(g.names, g.known)[0], self)
+        if chosen is not None:
+            self.gift_names.setText("，".join(chosen))
+            self._save_gift()
+
+    def _save_gift(self, *_args: object) -> None:
+        g = self.config.gift
+        g.max_friends = int(self.gift_max.value())
+        g.names = self.gift_names.text().strip()
+        g.route = self.gift_route.text().strip()
+        g.return_home = bool(self.gift_home.isChecked())
+        self._save()
+
     def _watch_clipboard(self) -> None:
         """「复制了就去」开着时，剪贴板一变就看是不是星空码。拜访途中自己放进去的不算。"""
         version = win32.clipboard_version()
@@ -1704,6 +1779,7 @@ class App(FluentWindow):
             "fish_coastal": (hk.fish_coastal, lambda: self.engine.toggle_patrol("coastal")),
             "fish_bazaar": (hk.fish_bazaar, lambda: self.engine.toggle_patrol("bazaar")),
             "fish_pond": (hk.fish_pond, lambda: self.engine.toggle_patrol("pond")),
+            "friend_gift": (hk.friend_gift, lambda: self.engine.toggle_patrol("gift")),
             "buy_anchor": (hk.buy_anchor, self.engine.toggle_buy),
             "collect_all": (hk.collect_all, self.engine.toggle_collect),
             "share_tea": (hk.share_tea, self.engine.toggle_tea),
@@ -1892,12 +1968,17 @@ class App(FluentWindow):
             ("coastal", self.coastal_btn, "海岸巡逻"),
             ("bazaar", self.bazaar_btn, "绕桥钓鱼"),
             ("pond", self.pond_btn, "鱼塘巡逻"),
+            ("gift", self.gift_btn, "去送礼"),
+            ("gift_scan", self.gift_scan_btn, "识别名单"),
         ):
             running = patrol == mode
             if btn.property("running") != running:
                 btn.setProperty("running", running)
                 btn.setText("停止" if running else idle)
                 btn.setIcon(FIF.PAUSE if running else FIF.PLAY)
+        picks = f"选好友（{len(self.config.gift.known)}）"
+        if self.gift_pick_btn.text() != picks:
+            self.gift_pick_btn.setText(picks)
         self.flow_panel.refresh(st.daily, st.daily_task, st.daily_results)
         fishing = st.fishing
         if self.fish_btn.property("fishing") != fishing:

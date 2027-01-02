@@ -51,6 +51,16 @@ def test_load_drops_bad_data() -> None:
     assert load_flows({"items": []}, None).flow.name == "日常领奖"
 
 
+def test_gift_is_added_once_before_endless_tasks() -> None:
+    """以前存的「日常领奖」补上送礼：不勾，排在钓不停的前面；去掉以后不再加回来。"""
+    tasks = [{"key": "mail"}, {"key": "coastal"}, {"key": "close_game"}]
+    raw = {"items": [{"name": "日常领奖", "tasks": tasks}, {"name": "B", "tasks": tasks}]}
+    first, other = load_flows(raw, None).items
+    assert [(t.key, t.on) for t in first.tasks][:3] == [("mail", True), ("gift", False), ("coastal", True)]
+    assert other.find("gift") is None
+    assert load_flows({**raw, "gift_added": True}, None).flow.find("gift") is None
+
+
 def test_keys_from_here_down() -> None:
     flow = Flow("x", [FlowTask("mail"), FlowTask("events", False), FlowTask("cook")])
     assert flow.keys() == ["mail", "cook"] and flow.keys("events") == ["cook"]
